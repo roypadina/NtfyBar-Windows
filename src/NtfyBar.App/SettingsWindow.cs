@@ -142,7 +142,7 @@ internal sealed class SettingsWindow : PDWindow
                 new PDLine("Windows notifications", allowed == false ? "Off: NtfyBar still copies and saves, but shows nothing." : "", H(8,
                     allowed switch { true => new PDPill("Allowed", PDGlyph.Check, PDRole.Ready), false => new PDPill("Off", PDGlyph.Warning, PDRole.Turn), _ => null },
                     new PDButton("Open Windows Settings…", () => Shell.Open("ms-settings:notifications"), "Allow or stop NtfyBar's notifications there", small: true))),
-                new PDLine("Pause notifications", c.IsPaused(now) ? "Paused " + MuteTime.Words(c.PausedUntil!.Value, now) : "Messages still come in, and are still copied and saved.", pause)),
+                new PDLine("Pause notifications", c.IsPaused(now) ? "Paused " + MuteTime.Words(c.PausedUntil!.Value, now, "until you resume them") + "." : "Messages still come in, and are still copied and saved.", pause)),
             new PDGroup("Sending", "What your other devices see when this PC sends something.", null,
                 shortcut,
                 new PDField("Title", c.Publish.Title, s => _model.Try(x => x.Publish.Title = s.Trim()), "none", "Over each message, usually this PC's name.", 200),

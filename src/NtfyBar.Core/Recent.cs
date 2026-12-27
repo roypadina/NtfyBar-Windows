@@ -132,9 +132,9 @@ public static class MuteTime
     public static DateTimeOffset Tomorrow(DateTimeOffset now) => new(now.LocalDateTime.Date.AddDays(1).AddHours(8));
 
     /// <summary>"until 14:30", "until Sunday 08:00", "until you turn it back on".</summary>
-    public static string Words(DateTimeOffset until, DateTimeOffset now)
+    public static string Words(DateTimeOffset until, DateTimeOffset now, string always = "until you turn it back on")
     {
-        if (until.Year > 9000) return "until you turn it back on";
+        if (until.Year > 9000) return always;
         var t = until.LocalDateTime;
         return "until " + (t.Date == now.LocalDateTime.Date ? t.ToString("t") : $"{t:dddd} {t:t}");
     }

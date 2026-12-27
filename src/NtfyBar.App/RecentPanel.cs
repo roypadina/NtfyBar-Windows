@@ -121,7 +121,7 @@ internal sealed class RecentPanel : DockPanel
         _bar.Children.Clear();
         var now = DateTimeOffset.Now;
         if (Engine.Config.IsPaused(now))
-            _bar.Children.Add(new PDBanner($"Notifications are paused {MuteTime.Words(Engine.Config.PausedUntil!.Value, now)}. Messages still come in here.", PDGlyph.BellOff, PDRole.Waiting, new PDButton("Resume", () => _model.Pause(null), "Show notifications again", small: true)));
+            _bar.Children.Add(new PDBanner($"Notifications are paused {MuteTime.Words(Engine.Config.PausedUntil!.Value, now, "until you resume them")}. Messages still come in here.", PDGlyph.BellOff, PDRole.Waiting, new PDButton("Resume", () => _model.Pause(null), "Show notifications again", small: true)));
         if (Engine.OverallStatus is { } s)
         {
             if (s.State == StreamState.AuthFailed)
@@ -238,7 +238,8 @@ internal sealed class RecentPanel : DockPanel
             var words = new[] { m.Date.LocalDateTime.ToString("f"), m.Tags.Count > 0 && !item.Sent ? "tags: " + string.Join(", ", m.Tags) : "", m.PriorityValue switch { 5 => "urgent", 4 => "high priority", 2 => "low priority", 1 => "lowest priority", _ => "" } };
             facts = V(3, item.Link is { } link ? new PDSelectable(link, PDFont.Meta, PDColor.Accent) : null, Text(string.Join(" · ", words.Where(w => w.Length > 0)), PDFont.Small, PDColor.SecondaryInk, wrap: true));
         }
-        var row = new PDRow(Sign(item), title, strong: !item.Read && !(open && untitled && !isFile), over: over, when: m.Date.LocalDateTime.ToString("t"), isNew: !item.Read, line: line.Children.Count > 0 ? line : null,
+        // An open message without a title: only its whole text, not its first words twice.
+        var row = new PDRow(Sign(item), open && untitled && !isFile ? "" : title, strong: !item.Read, over: over, when: m.Date.LocalDateTime.ToString("t"), isNew: !item.Read, line: line.Children.Count > 0 ? line : null,
             actions: Actions(item, isFile), trailing: PDMenu.Button(() => MenuFor(item), "More: mute, delete"), details: facts, titleLines: untitled && !isFile ? 2 : 1)
         {
             Toggle = () => Toggle(item),

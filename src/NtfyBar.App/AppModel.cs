@@ -125,7 +125,7 @@ internal sealed class AppModel : IDisposable
         get
         {
             var status = Engine.OverallStatus?.Describe() ?? (Engine.Config.Topics.Count == 0 ? "no topics yet" : "every topic is off");
-            return Engine.Config.IsPaused(DateTimeOffset.Now) ? $"{status}, paused {MuteTime.Words(Engine.Config.PausedUntil!.Value, DateTimeOffset.Now)}" : status;
+            return Engine.Config.IsPaused(DateTimeOffset.Now) ? $"{status}, paused {MuteTime.Words(Engine.Config.PausedUntil!.Value, DateTimeOffset.Now, "until resumed")}" : status;
         }
     }
 

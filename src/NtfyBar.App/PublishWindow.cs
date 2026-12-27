@@ -23,7 +23,7 @@ internal sealed class PublishWindow : PDWindow
     private int _priority = 3;
     private bool _sending;
 
-    public PublishWindow(AppModel model) : base("Publish", new Border(), 500, 560, resizes: false)
+    public PublishWindow(AppModel model) : base("Publish", new Border(), 500, 586, resizes: false)
     {
         _model = model;
         _title = model.Engine.Config.Publish.Title;

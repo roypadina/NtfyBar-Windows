@@ -226,7 +226,8 @@ internal sealed class RecentPanel : DockPanel
         var isFile = item.Message.Kind is ClipKind.Image or ClipKind.File or ClipKind.ExpiredAttachment;
         var body = item.Text ?? m.Message ?? "";
         // ntfy fills in "You received a file: …" when a file came without words.
-        if (isFile && body.StartsWith("You received a file", StringComparison.Ordinal)) body = "";
+        // Others, this app too, send its name as the message.
+        if (isFile && (body.StartsWith("You received a file", StringComparison.Ordinal) || body.Trim() == AppModel.AttachmentName(item))) body = "";
         var title = m.Title is { Length: > 0 } t && !item.Sent ? t : isFile ? AppModel.AttachmentName(item) : OneLine(body);
         var untitled = title == OneLine(body) || (isFile && title == AppModel.AttachmentName(item));
 
@@ -236,9 +237,9 @@ internal sealed class RecentPanel : DockPanel
         var line = V(3);
         if (isFile)
         {
-            var name = title == AppModel.AttachmentName(item) ? "" : AppModel.AttachmentName(item) + " · ";
-            var state = item.Message.Kind == ClipKind.ExpiredAttachment ? "no longer on the server" : item.Path is not null ? "saved" : "not downloaded";
-            line.Children.Add(Text(name + (m.Attachment?.Size is { } size and > 0 ? Size(size) + " · " : "") + state, PDFont.Body, PDColor.SecondaryInk));
+            var name = title == AppModel.AttachmentName(item) ? "" : AppModel.AttachmentName(item);
+            var state = item.Message.Kind == ClipKind.ExpiredAttachment ? "no longer on the server" : item.Sent ? "" : item.Path is not null ? "saved" : "not downloaded";
+            line.Children.Add(Text(string.Join(" · ", new[] { name, m.Attachment?.Size is { } size and > 0 ? Size(size) : "", state }.Where(w => w.Length > 0)), PDFont.Body, PDColor.SecondaryInk));
             if (body.Length > 0) line.Children.Add(open ? new PDSelectable(body, PDFont.Body) : Said(OneLine(body), PDFont.Body, PDColor.SecondaryInk, lines: 2));
         }
         else if (open) line.Children.Add(new PDSelectable(body, PDFont.Body));

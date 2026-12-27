@@ -60,7 +60,7 @@ public class EngineTests
         body.Send(Msg.Open(T));
         body.Send(Msg.Line("old1", T - 3600));                                  // stale catch-up
         body.Send(Msg.Line("old2", T - 600));                                   // stale catch-up
-        body.Send(Msg.Line("fresh", T - 60));                                   // catch-up inside 120 s
+        body.Send(Msg.Line("fresh", T - 60));                                   // catch-up inside 300 s
         body.Send(Msg.Line("old3", T - 3600, topic: "other-topic"));            // processMissed topic
         body.Send(Msg.Line("mine", T + 1, extra: ""","tags":["ntfybar-win"]"""));
         body.Send(Msg.Line("pic", T + 2, message: null,

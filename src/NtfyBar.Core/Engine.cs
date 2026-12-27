@@ -124,7 +124,7 @@ public sealed class Engine : IDisposable
         ApplyStreams();
     }
 
-    /// <summary>After wake from sleep or a network change. Streams stopped by 401/403/3xx stay stopped.</summary>
+    /// <summary>After wake from sleep or a network change; also retries streams stopped by 401/403/3xx, within their budget.</summary>
     public void ReconnectAll()
     {
         foreach (var (stream, _) in _streams.Values) stream.ReconnectNow();

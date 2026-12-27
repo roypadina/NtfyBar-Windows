@@ -44,8 +44,8 @@ public class ClipTests
 
     [Theory]
     [InlineData(false, 99999, false, false, Handling.Live)]    // live, any age
-    [InlineData(true, 120, false, false, Handling.Live)]       // catch-up inside the freshness window
-    [InlineData(true, 121, false, false, Handling.Missed)]     // too old
+    [InlineData(true, 300, false, false, Handling.Live)]       // catch-up inside the freshness window
+    [InlineData(true, 301, false, false, Handling.Missed)]     // too old
     [InlineData(true, 3600, false, true, Handling.Live)]       // processMissed
     [InlineData(false, 0, true, false, Handling.OwnEcho)]      // own echo wins
     [InlineData(true, 3600, true, true, Handling.OwnEcho)]

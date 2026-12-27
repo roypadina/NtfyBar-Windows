@@ -1,3 +1,4 @@
+using System.Net.NetworkInformation;
 using Microsoft.Toolkit.Uwp.Notifications;
 using Microsoft.Win32;
 using NtfyBar.Core;
@@ -26,6 +27,9 @@ internal sealed class TrayContext : ApplicationContext
     private readonly FileBurst _burst = new(FileBurst.DefaultWindow);
     private readonly CancellationTokenSource _quit = new();
     private int _burstNumber;
+    private readonly HashSet<Guid> _warned = [];  // servers whose "can't receive" toast was shown and not yet resolved
+    private readonly System.Windows.Forms.Timer _networkSettled = new() { Interval = 2000 };
+    private SynchronizationContext? _ui;
     private HotKey? _hotKey;
     private string? _hotKeySpec;
     private PublishForm? _publish;
@@ -79,6 +83,14 @@ internal sealed class TrayContext : ApplicationContext
         if (_engine.Config.LaunchAtLogin) SetAutostart(true);  // re-points the entry if the exe moved
         ApplyHotKey();
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        _ui = SynchronizationContext.Current;
+        _networkSettled.Tick += (_, _) =>
+        {
+            _networkSettled.Stop();
+            _log.Info("network changed: reconnecting");
+            _engine.ReconnectAll();
+        };
+        NetworkChange.NetworkAddressChanged += OnNetworkChanged;
 
         _ = SingleInstance.ListenAsync(OnArgs, _log, _quit.Token);
         OnArgs(args);
@@ -112,7 +124,8 @@ internal sealed class TrayContext : ApplicationContext
     private void OnStatusChanged(Guid serverId, StreamStatus status)
     {
         UpdateStatus();
-        if (status.IsTerminal)
+        if (status.State == StreamState.Connected) _warned.Remove(serverId);
+        if (status.IsTerminal && _warned.Add(serverId))  // once per outage: network retries end here again
             Toasts.Show("NtfyBar can't receive", status.Describe(), [new("Settings…", SettingsAction)]);
     }
 
@@ -396,6 +409,7 @@ internal sealed class TrayContext : ApplicationContext
 
     private void OnSettingsSaved()
     {
+        _warned.Clear();  // new settings: say again if they are still refused
         if (_engine.Config.Publish.Hotkey != _hotKeySpec) ApplyHotKey();
         UpdateStatus();
     }
@@ -416,6 +430,13 @@ internal sealed class TrayContext : ApplicationContext
         _engine.ReconnectAll();
     }
 
+    /// <summary>Wi-Fi, cable or VPN changes come in bursts on a pool thread: reconnect once, 2 s after the last one.</summary>
+    private void OnNetworkChanged(object? sender, EventArgs e) => _ui?.Post(_ =>
+    {
+        _networkSettled.Stop();
+        _networkSettled.Start();
+    }, null);
+
     private static Icon LoadIcon(Size? size)
     {
         using var stream = typeof(TrayContext).Assembly.GetManifestResourceStream("NtfyBar.ico")!;
@@ -425,6 +446,8 @@ internal sealed class TrayContext : ApplicationContext
     protected override void ExitThreadCore()
     {
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
+        _networkSettled.Dispose();
         _quit.Cancel();
         _hotKey?.Dispose();
         _engine.Dispose();

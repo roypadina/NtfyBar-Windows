@@ -10,7 +10,7 @@ public enum StreamState
     Connected,
     /// <summary>Waiting for the next attempt; see <see cref="StreamStatus.RetryAt"/>.</summary>
     Reconnecting,
-    /// <summary>401/403: stays stopped until the config changes (retrying bad credentials hammers the server).</summary>
+    /// <summary>401/403: stopped until the config changes, or a wake / network change (at most 5 retries per 10 minutes).</summary>
     AuthFailed,
     /// <summary>3xx: not followed (it would carry credentials elsewhere); the user must enter the final URL.</summary>
     Redirected,
@@ -50,8 +50,8 @@ public sealed record StreamTiming(TimeSpan KeepaliveTimeout, TimeSpan BackoffBas
 
 /// <summary>
 /// One long-lived <c>GET {server}/{t1,t2,…}/json?since=…</c> per server. Reconnects with
-/// exponential backoff, resumes from <see cref="Cursor"/>, drops replayed duplicates, and stops for
-/// good on 401/403/3xx. Events run on the <see cref="SynchronizationContext"/> that called
+/// exponential backoff, resumes from <see cref="Cursor"/>, drops replayed duplicates, and stops on
+/// 401/403/3xx (see <see cref="ReconnectNow"/>). Events run on the <see cref="SynchronizationContext"/> that called
 /// <see cref="Start"/> (the UI thread in the app), on pool threads otherwise.
 /// The <see cref="HttpClient"/> must not follow redirects and must have an infinite timeout.
 /// </summary>
@@ -68,6 +68,7 @@ public sealed class NtfyStream(
     private readonly Func<double> _jitter = jitter ?? Random.Shared.NextDouble;
     private CancellationTokenSource? _run;
     private int _attempt;
+    private readonly Queue<DateTimeOffset> _retries = new();  // wake/network retries of a stopped stream
 
     public StreamStatus Status { get; private set; } = StreamStatus.Stopped;
     /// <summary>Advanced before each <see cref="MessageReceived"/>; persist it to resume after a restart.</summary>
@@ -91,14 +92,31 @@ public sealed class NtfyStream(
         SetStatus(StreamStatus.Stopped);
     }
 
-    /// <summary>Wake from sleep / network change: drop the possibly dead connection and retry now. No-op after 401/403/3xx.</summary>
+    /// <summary>
+    /// Wake from sleep / network change: drop the possibly dead connection and retry now. A stream stopped by
+    /// 401/403/3xx (e.g. a server that refuses requests from outside its network) tries again too, but at most
+    /// 5 times per 10 minutes, so a wrong password doesn't get this IP blocked.
+    /// </summary>
     public void ReconnectNow()
     {
-        if (Status.IsTerminal) return;
+        if (Status.IsTerminal && !AllowRetry())
+        {
+            _log.Info("stopped by the server; retry budget (5 per 10 min) used up, skipping this reconnect");
+            return;
+        }
         _run?.Cancel();
         _run = null;
         _attempt = 0;
         Start();
+    }
+
+    private bool AllowRetry()
+    {
+        var now = DateTimeOffset.UtcNow;
+        while (_retries.TryPeek(out var at) && now - at > TimeSpan.FromMinutes(10)) _retries.Dequeue();
+        if (_retries.Count >= 5) return false;
+        _retries.Enqueue(now);
+        return true;
     }
 
     /// <summary><c>{server}/{t1,t2,…}/json[?since=&lt;unix&gt;]</c>.</summary>
@@ -118,7 +136,7 @@ public sealed class NtfyStream(
             if (ct.IsCancellationRequested) return;
             if (terminal is { } state)
             {
-                _log.Error($"stream stopped: HTTP {httpStatus}; not reconnecting until settings change");
+                _log.Error($"stream stopped: HTTP {httpStatus}; waiting for a settings change, a wake or a network change");
                 SetStatus(new StreamStatus(state, httpStatus));
                 return;
             }

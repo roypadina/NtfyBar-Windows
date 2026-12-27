@@ -101,16 +101,34 @@ internal sealed class SettingsForm : Form
         AddRow(grid, "Password", _pass);
         AddRow(grid, "Access token", _token);
         AddRow(grid, "", Flow(_test, _testResult));
-        AddRow(grid, "Topics", _grid, 100);
+        AddRow(grid, "Topics", _grid);  // never a percent row: in a short window it shrinks under the grid, which then covers the fields below
         AddRow(grid, "", Flow(removeTopic, Hint("Type in the last row to add a topic. Rows without a topic name are not saved.")));
         AddRow(grid, "Device tag", _deviceTag);
         AddRow(grid, "Default title", _title);
         AddRow(grid, "Send hotkey", _hotkey);
         AddRow(grid, "Downloads folder", Pair(_downloads, browse));
         AddRow(grid, "", Flow(_autostart, _sendTo));
-        AddRow(grid, "", Flow(save, cancel, _status));
+        var buttons = Flow(save, cancel, _status);  // outside the scrolling part: always reachable
+        buttons.Dock = DockStyle.Bottom;
+        buttons.Padding = new Padding(10, 4, 10, 8);
         Controls.Add(grid);
+        Controls.Add(buttons);
         ResumeLayout();
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        FitToScreen(this);
+    }
+
+    /// <summary>At 150 % and up a window can be taller than a laptop screen: shrink it to the screen.</summary>
+    internal static void FitToScreen(Form form)
+    {
+        var area = Screen.FromControl(form).WorkingArea;
+        if (form.Height <= area.Height) return;
+        form.MinimumSize = new Size(form.MinimumSize.Width, Math.Min(form.MinimumSize.Height, area.Height));
+        form.Bounds = new Rectangle(form.Left, area.Top, form.Width, area.Height);
     }
 
     private static DataGridView TopicsGrid(BindingList<TopicConfig> topics)
@@ -118,7 +136,7 @@ internal sealed class SettingsForm : Form
         var grid = new DataGridView
         {
             Dock = DockStyle.Fill,
-            MinimumSize = new Size(0, 140),
+            MinimumSize = new Size(0, 170),
             AutoGenerateColumns = false,
             AllowUserToAddRows = true,
             AllowUserToDeleteRows = true,
@@ -129,7 +147,7 @@ internal sealed class SettingsForm : Form
         };
         DataGridViewColumn Text(string header, string property, string tip) => new DataGridViewTextBoxColumn
         {
-            HeaderText = header, DataPropertyName = property, ToolTipText = tip, FillWeight = 100,
+            HeaderText = header, DataPropertyName = property, ToolTipText = tip, FillWeight = 100, MinimumWidth = 105,
             DefaultCellStyle = { DataSourceNullValue = "" },  // a cleared cell writes "", not DBNull
         };
         DataGridViewColumn Check(string header, string property, string tip) => new DataGridViewCheckBoxColumn

@@ -173,7 +173,7 @@ public class StreamConnectionTests
     [InlineData(403, StreamState.AuthFailed)]
     [InlineData(301, StreamState.Redirected)]
     [InlineData(307, StreamState.Redirected)]
-    public async Task AuthErrorsAndRedirectsStopForGood(int code, StreamState expected)
+    public async Task AuthErrorsAndRedirectsStopWithoutBackoff(int code, StreamState expected)
     {
         var h = new Harness();
         h.Server.NextStatus(code);
@@ -182,10 +182,24 @@ public class StreamConnectionTests
         await Task.Delay(100);  // backoff would have retried several times by now
         Assert.Single(h.Server.StreamRequests);
         Assert.Equal(code, h.Stream.Status.HttpStatus);
+    }
 
-        h.Stream.ReconnectNow();  // wake/network change must not retry bad credentials either
+    [Fact]
+    public async Task StoppedStreamRetriesOnWakeOrNetworkChangeAtMostFiveTimes()
+    {
+        var h = new Harness();
+        for (var i = 0; i < 6; i++) h.Server.NextStatus(403);
+        h.Stream.Start();
+        Assert.True(await Wait.Until(() => h.Stream.Status.State == StreamState.AuthFailed));
+        for (var retry = 1; retry <= 5; retry++)
+        {
+            h.Stream.ReconnectNow();
+            Assert.True(await Wait.Until(() => h.Server.StreamRequests.Count == retry + 1 && h.Stream.Status.IsTerminal));
+        }
+        h.Stream.ReconnectNow();  // budget used up
         await Task.Delay(50);
-        Assert.Single(h.Server.StreamRequests);
+        Assert.Equal(6, h.Server.StreamRequests.Count);
+        Assert.Equal(StreamState.AuthFailed, h.Stream.Status.State);
     }
 
     [Fact]

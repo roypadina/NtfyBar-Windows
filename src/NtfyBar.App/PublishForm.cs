@@ -79,6 +79,12 @@ internal sealed class PublishForm : Form
         ResumeLayout();
     }
 
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        SettingsForm.FitToScreen(this);
+    }
+
     /// <summary>Adds files (Send To, drop, Add…); folders are refused, duplicates skipped.</summary>
     public void AddFiles(IEnumerable<string> paths)
     {

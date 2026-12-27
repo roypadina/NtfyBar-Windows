@@ -36,8 +36,8 @@ limited", no connection "server unreachable".
 Subscribe with one stream per server: `GET <server>/<t1,t2,…>/json?since=<last message time>`.
 Expect a `keepalive` about every 45 s; treat 90 s of silence as a dead connection and reconnect
 with exponential backoff (1 s doubling, capped at 60 s). On 401/403 or a redirect, stop until the
-user changes the settings. `since` returns messages with time ≥ the given second, so drop ids
-already seen at that second.
+user changes the settings (a wake or network change may retry, at most 5 times per 10 minutes).
+`since` returns messages with time ≥ the given second, so drop ids already seen at that second.
 
 Classify each message:
 
@@ -60,7 +60,7 @@ never overwrite (`name (2).ext`); skip anything over 100 MB.
 
 - **Catch-up**: a message whose `time` is earlier than the stream's `open` event was cached by the
   server while the receiver was away. Both times come from the server clock.
-- **Freshness window**: a catch-up message at most 120 s old when it arrives is treated as live
+- **Freshness window**: a catch-up message at most 300 s old when it arrives is treated as live
   ("copied on the phone, then opened the laptop").
 - Older catch-up messages are **missed**: list them and show one summary ("3 messages while away");
   never auto-copy them, unless the user enabled "process missed messages" for that topic.

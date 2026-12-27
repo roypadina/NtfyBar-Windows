@@ -143,7 +143,7 @@ sends the **picture** (pictures win over text, same as the Mac).
 ### R6 Catch-up after the PC was off
 1. Tray → **Quit NtfyBar**.
 2. On the phone, share the text "missed one".
-3. Wait **3 minutes** (the 2-minute "still fresh" window must pass).
+3. Wait **6 minutes** (the 5-minute "still fresh" window must pass).
 4. Start `NtfyBar.exe`.
    - Expect: the clipboard is **not** changed; toast "1 item on “Clipboard” while away".
    - Log: `message <id>: Text, Missed`
@@ -171,7 +171,7 @@ sends the **picture** (pictures win over text, same as the Mac).
 3. Click **Save**.
    - Expect: toast "NtfyBar can't receive" / "Sign-in rejected (HTTP 401) — check Settings" with a
      **Settings…** button; tray status line shows the same.
-   - Log: `stream stopped: HTTP 401; not reconnecting until settings change`
+   - Log: `stream stopped: HTTP 401; waiting for a settings change, a wake or a network change`
 4. Click **Settings…** on the toast.
    - Expect: the Settings window opens.
 5. Type the right password.

@@ -28,7 +28,7 @@ public static class Clip
 {
     public const long MaxTextAttachmentBytes = 1024 * 1024;
     /// <summary>A catch-up message at most this old at receipt still counts as live ("copied on the phone, opened the laptop").</summary>
-    public static readonly TimeSpan FreshWindow = TimeSpan.FromSeconds(120);
+    public static readonly TimeSpan FreshWindow = TimeSpan.FromSeconds(300);
 
     private static readonly string[] TextAttachmentNames = ["clip.txt", "attachment.txt"];
 

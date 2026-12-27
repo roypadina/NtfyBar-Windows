@@ -80,7 +80,7 @@ share sheet, Send To): nothing is sent just because you copied something, so the
 Each sender puts its id in the first tag (`ntfybar-win` here), so a device recognises its own
 messages coming back and ignores them.
 
-When the PC was off or asleep, the server replays what it cached. Items at most 2 minutes old are
+When the PC was off or asleep, the server replays what it cached. Items at most 5 minutes old are
 handled as live (copied); older ones are not copied: one toast says "N items … while away" and
 they wait in **Recent**. Attachments expire on the server after a few hours (ntfy default 3 h);
 then the toast says "attachment expired on the server".

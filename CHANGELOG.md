@@ -11,7 +11,7 @@
   with **Open** / **Open folder** toasts; several files within 5 s collapse into one "N files saved"
   toast; expired attachments are reported. Per-topic Notify / Copy text / Download files /
   Copy files / Process missed.
-- Catch-up: items that arrived while the PC was off are copied only when at most 2 minutes old;
+- Catch-up: items that arrived while the PC was off are copied only when at most 5 minutes old;
   older ones go to Recent with one "N items while away" toast. Own sends are recognised (message
   id or the `ntfybar-win` first tag) and never acted on.
 - Send: tray **Send Clipboard** and a global hotkey (default Ctrl+Alt+Shift+C) send the clipboard
@@ -23,7 +23,8 @@
 - Settings window: server, sign-in, topics grid, device tag, default title, hotkey, downloads
   folder, Start with Windows, Send To, **Test connection**; opens on first run. Saving retries a
   stream stopped by a sign-in error.
-- Reconnects after sleep; keepalive watchdog and backoff; resumes with `since` after a restart.
+- Reconnects after sleep and network changes (also retrying a refused sign-in, at most 5 times per
+  10 minutes); keepalive watchdog and backoff; resumes with `since` after a restart.
 - Rolling log in `%LOCALAPPDATA%\NtfyBar\logs` without message text, topic names, hosts or
   credentials; unexpected errors are logged and the app keeps running.
 - `NtfyBar.exe --uninstall` removes autostart, Send To and the notification registration.

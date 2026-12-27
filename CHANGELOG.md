@@ -1,31 +1,31 @@
 # Changelog
 
-## 0.1.0 — Unreleased (first BETA)
+## [Unreleased]
 
-- Shared clipboard with ntfy: subscribes to your topics on one server (no sign-in, username +
-  password, or access token; secrets encrypted with DPAPI) and follows the
-  [shared clipboard protocol](docs/PROTOCOL.md).
-- Receive: text is copied (line breaks as CRLF) with a toast and a **Copy** button; long text sent
-  as `clip.txt` / `attachment.txt` is fetched and copied as text; pictures and files are saved to
-  `Downloads\NtfyBar` (marked as from the internet) and put on the clipboard as a picture or a file,
-  with **Open** / **Open folder** toasts; several files within 5 s collapse into one "N files saved"
-  toast; expired attachments are reported. Per-topic Notify / Copy text / Download files /
-  Copy files / Process missed.
-- Catch-up: items that arrived while the PC was off are copied only when at most 5 minutes old;
-  older ones go to Recent with one "N items while away" toast. Own sends are recognised (message
-  id or the `ntfybar-win` first tag) and never acted on.
-- Send: tray **Send Clipboard** and a global hotkey (default Ctrl+Alt+Shift+C) send the clipboard
-  (files, else picture as PNG, else text) to the last topic; **Publish…** window (topic, title,
-  tags, priority, message, files with Add… and drag and drop, Ctrl+Enter); Explorer **Send To →
-  NtfyBar**. Limits checked before upload: 20 files, 100 MB each.
-- Tray menu: status, Recent (last 20; click copies text or opens the file), Open Downloads,
-  Settings…, Start with Windows, Quit.
-- Settings window: server, sign-in, topics grid, device tag, default title, hotkey, downloads
-  folder, Start with Windows, Send To, **Test connection**; opens on first run. Saving retries a
-  stream stopped by a sign-in error.
-- Reconnects after sleep and network changes (also retrying a refused sign-in, at most 5 times per
-  10 minutes); keepalive watchdog and backoff; resumes with `since` after a restart.
-- Rolling log in `%LOCALAPPDATA%\NtfyBar\logs` without message text, topic names, hosts or
-  credentials; unexpected errors are logged and the app keeps running.
-- `NtfyBar.exe --uninstall` removes autostart, Send To and the notification registration.
-- Self-contained single exe (win-x64) in a zip; CI and releases on Windows.
+### Added
+
+- Share text, pictures and files with other devices through an ntfy topic.
+- Set up a server and topic in Welcome, with an option to save if the connection check fails.
+- Click the tray bell to open a searchable panel with topic and unread filters.
+- Keep the latest 200 messages and their read state across restarts, encrypted for your Windows account.
+- Mark messages read or unread, delete them from the panel and undo deletions.
+- Mute one topic or pause all incoming notifications while copying and saving continue.
+- Set up multiple servers with no sign-in, a username and password, or an access token.
+- Send a test message from the Topics page and check read access from the Servers page.
+- Copy text or open links and files from Windows notification buttons.
+- Send from the clipboard with a global shortcut, or send files through Explorer or `--send`.
+- Use `--uninstall` to remove startup, Send To and notification registration.
+
+### Changed
+
+- Settings has General, Topics, Servers and About pages and remembers your place while the app runs.
+- Publish has a new layout for composing messages and adding files, and keeps your draft if a send fails.
+- The panel and windows follow Windows light and dark mode.
+- Recognized tags appear as symbols in the panel and notifications.
+
+### Fixed
+
+- Marking the search results read leaves unrelated messages unread.
+- Settings warns as soon as a server address uses plain HTTP with sign-in.
+- Passwords and tokens entered by hand in the config file are encrypted on startup.
+- The app reconnects after sleep and network changes, and tries again after a refused sign-in.

@@ -1,140 +1,71 @@
 # NtfyBar for Windows
 
-A Windows tray client for [ntfy](https://ntfy.sh) whose main job is a **shared clipboard** between
-an Android phone, a Mac and a Windows PC: send text, images and files from one device and have them
-on the clipboard of the others. Windows sibling of [NtfyBar for macOS](https://github.com/roypadina/NtfyBar),
-same `config.json` field names and the same [wire protocol](docs/PROTOCOL.md).
+NtfyBar is a beta Windows tray app for [ntfy](https://ntfy.sh). It shows messages from your topics and can share text, pictures and files between a PC, a phone and a Mac. Set each device to use the same server and topic. The clipboard is sent only when you ask.
 
-**Status: BETA (0.x).** Unsigned: Windows SmartScreen warns on first start (see Install).
-Manual test plan: [docs/TESTPLAN.md](docs/TESTPLAN.md).
+## Install and set up
 
-## Install
+1. Download the Windows x64 zip from [Releases](https://github.com/roypadina/NtfyBar-Windows/releases) or use the zip from a Windows CI build.
+2. Unzip it to a folder you can keep, such as `%LOCALAPPDATA%\Programs\NtfyBar`. Startup and Send To use the exe's location. The zip includes a self-contained exe and needs no installer, admin rights or separate .NET runtime.
+3. Open `NtfyBar.exe`. It is unsigned. If SmartScreen appears, use **More info > Run anyway** for a build you trust.
+4. In **Welcome**, enter the ntfy server address, sign-in if needed, and the same topic name as on your other device. On a public server, use a long random topic name and keep it private. Leave **Share the clipboard** on to copy incoming text and save and copy files.
+5. Click **Connect** to check read access and save. If the server is unavailable, **Save Anyway** lets you keep the setup and try later. If you choose **Later**, open the bell and click **Set Up NtfyBar** to return.
 
-1. Download `NtfyBar-win-x64-vX.Y.Z.zip` from [Releases](https://github.com/roypadina/NtfyBar-Windows/releases).
-2. Unzip it to `%LOCALAPPDATA%\Programs\NtfyBar\` (paste that path into Explorer's address bar;
-   create the folder if it is missing). Any folder works, but keep it in one place: Start with
-   Windows and Send To point at the exe.
-3. Double-click `NtfyBar.exe`. The exe is not code-signed, so Windows shows **"Windows protected
-   your PC"**: click **More info → Run anyway**. This happens again after each update.
-4. The NtfyBar icon appears in the tray. If you don't see it, click the **^** arrow next to the
-   clock and drag the icon onto the taskbar.
+## Read and receive
 
-No installer, no admin rights, no .NET runtime needed (the exe is self-contained, x64).
+Click the bell by the clock to open the panel. It may be behind the tray overflow arrow. Right-click it for the menu. The bell shows a dot when there are unread messages.
 
-## First run
+- Search by title, text, file name or topic label. Use **Unread** and, with multiple topics, **All Topics** to narrow the list. Opening a row marks it read. The mark-read button beside search applies to the current results. The tray menu's **Mark All Read** applies to the whole history.
+- Open or copy a message from its row. Files can download on demand. Use the row menu to mute its topic or delete the message from this PC. The panel offers a brief Undo after deletion or marking a group read.
+- Pause incoming notifications from the panel menu or mute a single topic from a row. Messages still arrive and follow the topic's clipboard and download settings.
+- Windows notifications offer **Copy** for text, **Open** for a web link or attachment, and **Open folder** for saved files. Click the notification body for the panel. Files saved in quick succession share one notification, and only the last copied file stays on the clipboard.
+- The server can replay cached messages after a disconnect. Those at most five minutes old are handled like new messages. Older ones appear in the panel with a summary notification if allowed. Your own sends appear as read and do not trigger clipboard changes or incoming notifications.
 
-On the first start the **Settings** window opens:
+## Settings
 
-1. **Server URL**: your ntfy server, e.g. `https://ntfy.example` (or `https://ntfy.sh`).
-2. **Sign-in**: *None*, *Username + password*, or *Access token*. Passwords and tokens are stored
-   encrypted for your Windows user (DPAPI) and are never shown again; leave the box empty to keep the
-   saved one.
-3. **Topics**: one row per topic. *Label* is your name for it (shown in menus and toasts); *Topic*
-   is the ntfy topic name. For a shared-clipboard topic tick all of these:
+- **General** saves changes as you make them. Turn on Start with Windows or Explorer's Send To entry here. If Windows blocks notifications, copying and saving still work. Set a unique device tag for each device so they can tell their own sends apart. The default tag is `ntfybar-win`, the default title is the PC name, and received files go to `Downloads\NtfyBar` in your user folder by default. Restart after editing `config.json` by hand.
+- **Topics** needs **Save** for edits. **Send Test Message** publishes to the saved topic and can appear on other devices. Turn on **Also for messages missed while away** to handle older cached messages like new ones. Removing a topic clears its messages from the panel.
+- **Servers** needs **Save** for edits. Use the final server address because redirects are refused. **Test Connection** checks the draft sign-in and read access to enabled topics on that server. Leave a saved password or token field blank to keep it. Move or remove its topics before removing a server.
+- **About** shows the installed version and links to the source and issue tracker.
 
-   | Column | What it does |
-   |---|---|
-   | Enabled | Subscribe to the topic. |
-   | Notify | Show a toast for each message. |
-   | Copy text | Put received text on the clipboard. |
-   | Download files | Save received files and pictures to the downloads folder. |
-   | Copy files | Put a downloaded file on the clipboard (a picture as a picture). |
-   | Process missed | Also copy/download messages that arrived while the PC was off. Leave it off for a clipboard topic. |
+## Send
 
-4. **Test connection** checks the server, the sign-in and read access to the topics.
-5. Optional: device tag (default `ntfybar-win`, the sender id other devices see), default title
-   (default: the PC's name), the Send Clipboard hotkey, the downloads folder
-   (default `Downloads\NtfyBar`), **Start with Windows**, **Add to Explorer's Send To menu**.
-6. **Save**. The tray tooltip and the first menu line show the connection status.
+**Send Clipboard** in the panel or tray menu and the global shortcut **Ctrl+Alt+Shift+C** use the last enabled send topic, or the only enabled topic. With no such choice, Publish opens. Files on the clipboard take precedence, then a picture as PNG, then text.
 
-## Use
+Use **Publish** to pick an enabled topic and write a message or attach files. Add or drop files onto the window, then click **Send** or press **Ctrl+Enter**. The text goes first, followed by one message per file.
 
-Right-click the tray icon:
-
-| Menu item | What it does |
-|---|---|
-| status line | Connected / Reconnecting… / Sign-in rejected — check Settings |
-| Recent | The last 20 messages. Click: text → copied; file or picture → opened (downloaded first if needed). Your own sends show as "Sent · …". |
-| Send Clipboard to “…” | Sends the clipboard to the topic you last sent to: files (as files) first, else a picture (as PNG), else text. Before the first send it opens Publish…. |
-| Publish… | Compose a message to any topic: title, extra tags, priority, message, files (Add…, or drag files onto the window). **Ctrl+Enter** sends. |
-| Open Downloads | The folder with received files. |
-| Settings… | Everything from First run. |
-| Start with Windows | Starts NtfyBar when you sign in. |
-| Quit NtfyBar | |
-
-- **Hotkey** (default **Ctrl+Alt+Shift+C**): same as Send Clipboard. If another app owns the
-  combination, a toast says so; pick another in Settings.
-- **Explorer → right-click files → Send to → NtfyBar**: sends the files to the topic you last sent
-  to (at most 20 files, 100 MB each; folders: zip them first).
-- **Receiving**: text is copied and a toast shows it with a **Copy** button. Long text (sent as a
-  `clip.txt` / `attachment.txt` attachment) is fetched and copied as text. Pictures and files are saved to
-  the downloads folder and put on the clipboard; their toast has **Open** and **Open folder**.
-  Several files within a few seconds collapse into one "N files saved" toast; the last one is on the
-  clipboard.
-- Every send ends with a silent toast, e.g. *Sent to “Clipboard” · 2 files* or *Couldn't send: server unreachable*.
-
-## How the shared clipboard works
-
-Every device subscribes to the same topic and publishes to it only when you act (hotkey, menu,
-share sheet, Send To): nothing is sent just because you copied something, so there are no loops.
-Each sender puts its id in the first tag (`ntfybar-win` here), so a device recognises its own
-messages coming back and ignores them.
-
-When the PC was off or asleep, the server replays what it cached. Items at most 5 minutes old are
-handled as live (copied); older ones are not copied: one toast says "N items … while away" and
-they wait in **Recent**. Attachments expire on the server after a few hours (ntfy default 3 h);
-then the toast says "attachment expired on the server".
-
-Any app that speaks the [protocol](docs/PROTOCOL.md) can take part: NtfyBar for macOS, the ntfy
-Android app's Share sheet, clipboard managers, phone automation.
+In Explorer, select files and choose **Show more options > Send to > NtfyBar** after enabling the entry in General. In PowerShell, from the app folder, use `.\NtfyBar.exe --send "notes.txt" "photo.png"`. Both use the same topic choice as Send Clipboard and fill in the files if Publish opens. Zip folders first. Each send can include up to 20 files of up to 100 MiB each, subject to the server's limits.
 
 ## Files and privacy
 
-- Settings: `%APPDATA%\NtfyBar\config.json` (password/token encrypted with DPAPI for your Windows
-  user), stream position in `state.json` next to it.
-- Log: `%LOCALAPPDATA%\NtfyBar\logs\ntfybar.log` (rotates at 1 MB). It never contains message text,
-  titles, topic names, the server address or credentials: ids, counts, kinds and HTTP status codes only.
-- Received files: the downloads folder. They are marked as downloaded from the internet, like a
-  browser does, so Windows asks before running a received program and Office opens received
-  documents in Protected View.
-- The topic name works like a password: anyone who knows it (and may read on your server) gets
-  your clipboard. Don't post it in screenshots.
+- `%APPDATA%\NtfyBar\config.json` stores settings, including server addresses, usernames and topic names. Passwords and tokens use Windows DPAPI with CurrentUser scope and are stored as `dpapi:` values.
+- In the same folder, `state.json` stores message timestamps and IDs used to resume each stream. `recent.dat` stores the last 200 messages with their read state, fetched long text and saved file paths. The entire history file uses the same Windows account's DPAPI protection.
+- Received files stay in the configured download folder. The app marks them as internet downloads where the file system supports it. The rolling log at `%LOCALAPPDATA%\NtfyBar\logs\ntfybar.log` records diagnostics such as counts, message IDs and HTTP status codes. It omits message text, titles, topic names, server addresses and credentials.
+- Your ntfy server carries the messages and may cache them and retain attachments. Use HTTPS for sign-in and keep topic names and attachment links private.
+
+The Windows and Mac apps use the same clipboard protocol. Windows uses native notifications and a 200-message panel. The Mac app also has persistent popups, full history, quiet hours, rules, shell commands and plugins. [Mac app](https://github.com/roypadina/NtfyBar) · [Clipboard protocol](docs/PROTOCOL.md)
 
 ## Uninstall
 
-1. Tray icon → **Quit NtfyBar**.
-2. Run `NtfyBar.exe --uninstall` (Win+R, then the full path, e.g.
-   `%LOCALAPPDATA%\Programs\NtfyBar\NtfyBar.exe --uninstall`). It removes Start with Windows, the
-   Send To entry and the notification registration.
-3. Delete the NtfyBar folder, and `%APPDATA%\NtfyBar` (settings) and `%LOCALAPPDATA%\NtfyBar` (logs)
-   if you don't want to keep them. Received files stay in the downloads folder.
+Quit from the tray menu, then run `NtfyBar.exe --uninstall` to remove startup, Send To and notification registration. Delete the program folder. Delete `%APPDATA%\NtfyBar` and `%LOCALAPPDATA%\NtfyBar` if you want to clear settings, history and logs. Remove downloaded files separately.
 
-## Build from source
+## Build, test and take pictures
 
-Needs the [.NET 10 SDK](https://dotnet.microsoft.com/download).
+Use the [.NET 10 SDK](https://dotnet.microsoft.com/download). The WPF windows use the shared design in `external/PadinaDesignSystem`.
 
 ```sh
-dotnet build NtfyBar.sln
-dotnet test
-dotnet publish src/NtfyBar.App -c Release -r win-x64 --self-contained \
-  -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+git clone --recurse-submodules https://github.com/roypadina/NtfyBar-Windows.git
+cd NtfyBar-Windows
+dotnet build NtfyBar.sln -v q -m:1 --disable-build-servers
 ```
 
-The App project builds on macOS/Linux too (`EnableWindowsTargeting`), but release builds come from
-Windows CI (`.github/workflows`), which embeds the icon and the GUI subsystem correctly.
-Live tests against ntfy.sh (random throwaway topic): `NTFYBAR_LIVE_TEST=1 dotnet test --filter Live`.
+The solution builds on macOS and Linux with `EnableWindowsTargeting`. Run Core tests on any supported .NET platform with `dotnet test tests/NtfyBar.Core.Tests`. Run `dotnet test NtfyBar.sln` on Windows to include the WPF tests. Live ntfy.sh tests are opt-in with `NTFYBAR_LIVE_TEST=1`. See the [Windows 11 test plan](docs/TESTPLAN.md).
 
-## Layout
+On Windows, run `dotnet run --project tools/Pictures -c Release -- pictures` to render light and dark PNGs with invented data. CI also uploads the `pictures` artifact. The following command builds the release exe on Windows.
 
-- `src/NtfyBar.Core` — all logic, no Windows APIs: config/state, stream client, classification,
-  own-echo, publisher and sends, attachment downloads, Recent, hotkey parsing, rolling log.
-- `src/NtfyBar.App` — WinForms tray app: icon, menu, toasts, clipboard, Publish and Settings
-  windows, global hotkey, single instance, Send To, autostart, DPAPI.
-- `tests/NtfyBar.Core.Tests` — xUnit tests for Core (fake HTTP handler; no network).
+```sh
+dotnet publish src/NtfyBar.App -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+```
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
-
-Emoji shortcodes come from [ntfy](https://github.com/binwiederhier/ntfy) (Apache-2.0) and
-[GitHub gemoji](https://github.com/github/gemoji) (MIT).
+[MIT](LICENSE). Tag shortcodes come from [ntfy](https://github.com/binwiederhier/ntfy) (Apache-2.0) and [GitHub gemoji](https://github.com/github/gemoji) (MIT).

@@ -28,6 +28,7 @@
 ### Fixed
 
 - Marking the search results read leaves unrelated messages unread.
+- The panel opens in its corner after the display scale or the taskbar changes, without a restart.
 - Settings warns as soon as a server address uses plain HTTP with sign-in.
 - Passwords and tokens entered by hand in the config file are encrypted on startup.
 - The app reconnects after sleep and network changes, and tries again after a refused sign-in.

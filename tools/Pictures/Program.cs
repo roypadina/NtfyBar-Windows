@@ -156,6 +156,7 @@ internal static class Program
         if (hebrew)
         {
             yield return Make("h1", 0, 0, null, "אפשר להביא חלב, לחם וביצים בדרך הביתה? תודה!");
+            yield return Make("h5", 1, 0.2, "🚚 המשלוח בדרך אליך", "החבילה 📦 תגיע היום בין 14:00 ל-16:00. אם אין אף אחד בבית אפשר לבקש מהשליח להשאיר אותה אצל השכנים, או לתאם מועד אחר באתר. ✅", tag: "warning");
             yield return Make("h2", 1, 0.5, "הגיבוי הסתיים", "1,204 קבצים, בלי שגיאות. הגיבוי הבא מתוכנן למחר בשעה 02:00.");
             yield return Make("h3", 2, 1, "A title that a script made out of a whole sentence, and that does not fit", "https://example.com/a/very/long/address/without/any/spaces/that/must/not/push/the/card/wider/than/the/panel?because=it&has=many&parts=in&it=yes", click: "https://example.com");
             yield return Make("h4", 0, 2, null, "חשבונית.pdf", kind: ClipKind.File, file: new("חשבונית דצמבר 2026.pdf", "https://ntfy.example/file/h4.pdf", "application/pdf", 88_000, null), saved: true);

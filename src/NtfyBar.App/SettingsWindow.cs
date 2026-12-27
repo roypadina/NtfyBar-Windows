@@ -76,12 +76,17 @@ internal sealed class SettingsWindow : PDWindow
 {
     private readonly AppModel _model;
     private readonly PDSettings _pages;
+    private bool? _allowed;
 
     public SettingsWindow(AppModel model, string page = "") : base("NtfyBar Settings", new Border(), 940, 700)
     {
         _model = model;
         Content = _pages = Pages(page);
-        Activated += (_, _) => { if (_pages.Open == "General") _pages.Refresh(); };  // Windows' own settings may have changed
+        // Windows' own settings may have changed meanwhile. Only then: a page built anew under the pointer eats the click.
+        Activated += (_, _) =>
+        {
+            if (_pages.Open == "General" && _allowed != _model.NotificationsAllowed) _pages.Refresh();
+        };
     }
 
     public void Go(string page, string group = "") => _pages.Go(page, group);
@@ -108,7 +113,7 @@ internal sealed class SettingsWindow : PDWindow
         }, "NtfyBar must run to get messages.");
         sendTo = new PDToggle("Show in Explorer's Send To menu", Shell.SendToExists, on => { if (!_model.SetSendTo(on)) sendTo!.On = !on; }, "Right-click files, Send to, NtfyBar.");
 
-        var allowed = _model.NotificationsAllowed;
+        var allowed = _allowed = _model.NotificationsAllowed;
         var now = DateTimeOffset.Now;
         PDButton? pause = null;
         pause = c.IsPaused(now) ? new PDButton("Resume", () => { _model.Pause(null); _pages.Refresh(); }, "Show notifications again", small: true)
@@ -174,7 +179,7 @@ internal sealed class SettingsWindow : PDWindow
         var pending = edits.Topics.Values.FirstOrDefault(e => e.IsNew);
         if (edits.Topic is not { } chosen || (Engine.Config.Topic(chosen) is null && pending?.Draft.Id != chosen)) edits.Topic = pending?.Draft.Id ?? Engine.Config.Topics.FirstOrDefault()?.Id;
 
-        var list = new PDList("Topics", id => { edits.Topic = Guid.Parse(id); _pages.Refresh(); }, "Add a topic", AddTopic, "Remove this topic", id => RemoveTopic(Guid.Parse(id)));
+        var list = new PDList("Topics", id => { edits.Topic = Guid.Parse(id); _pages.Refresh(fromTop: true); }, "Add a topic", AddTopic, "Remove this topic", id => RemoveTopic(Guid.Parse(id)));
         void FillList() => list.Set(Engine.Config.Topics.Select(t => new PDListItem($"{t.Id}", t.DisplayLabel, Plan(t), t.Enabled && !t.IsMuted(DateTimeOffset.Now) ? PDGlyph.Bell : PDGlyph.BellOff, !t.Enabled))
             .Concat(pending is null ? [] : [new PDListItem($"{pending.Draft.Id}", pending.Draft.Label.Length > 0 ? pending.Draft.Label : "New topic", "Not saved yet", PDGlyph.Bell)]), $"{edits.Topic}");
         FillList();
@@ -331,7 +336,7 @@ internal sealed class SettingsWindow : PDWindow
         var pending = edits.Servers.Values.FirstOrDefault(e => e.IsNew);
         if (edits.Server is not { } chosen || (Engine.Config.Server(chosen) is null && pending?.Id != chosen)) edits.Server = pending?.Id ?? Engine.Config.Servers.FirstOrDefault()?.Id;
         bool InUse(string id) => Engine.Config.Topics.Any(t => $"{t.ServerId}" == id);
-        var list = new PDList("Servers", id => { edits.Server = Guid.Parse(id); _pages.Refresh(); }, "Add a server", AddServer, "Remove this server", id => RemoveServer(Guid.Parse(id)), id => !InUse(id), "A topic still uses this server: remove or move the topic first");
+        var list = new PDList("Servers", id => { edits.Server = Guid.Parse(id); _pages.Refresh(fromTop: true); }, "Add a server", AddServer, "Remove this server", id => RemoveServer(Guid.Parse(id)), id => !InUse(id), "A topic still uses this server: remove or move the topic first");
         list.Set(Engine.Config.Servers.Select(s => new PDListItem($"{s.Id}", Host(s), s.Auth.Type switch { AuthTypes.Basic => "Username and password", AuthTypes.Token => "Access token", _ => "No sign-in" }, PDGlyph.Globe))
             .Concat(pending is null ? [] : [new PDListItem($"{pending.Id}", "New server", "Not saved yet", PDGlyph.Globe)]), $"{edits.Server}");
         return Beside(list, edits.Server is { } id ? ServerEditor(id)

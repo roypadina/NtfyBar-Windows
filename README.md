@@ -8,7 +8,7 @@ NtfyBar is a beta Windows tray app for [ntfy](https://ntfy.sh). It shows message
 2. Unzip it to a folder you can keep, such as `%LOCALAPPDATA%\Programs\NtfyBar`. Startup and Send To use the exe's location. The zip includes a self-contained exe and needs no installer, admin rights or separate .NET runtime.
 3. Open `NtfyBar.exe`. It is unsigned. If SmartScreen appears, use **More info > Run anyway** for a build you trust.
 4. In **Welcome**, enter the ntfy server address, sign-in if needed, and the same topic name as on your other device. On a public server, use a long random topic name and keep it private. Leave **Share the clipboard** on to copy incoming text and save and copy files.
-5. Click **Connect** to check read access and save. If the server is unavailable, **Save Anyway** lets you keep the setup and try later. If you choose **Later**, open the bell and click **Set Up NtfyBar** to return.
+5. Click **Connect** to check read access and save. If the server is unavailable, **Save Anyway** lets you keep the setup and try later. If you choose **Set Up Later**, open the bell and click **Set Up NtfyBar** to return.
 
 ## Read and receive
 
@@ -22,8 +22,8 @@ Click the bell by the clock to open the panel. It may be behind the tray overflo
 
 ## Settings
 
-- **General** saves changes as you make them. Turn on Start with Windows or Explorer's Send To entry here. If Windows blocks notifications, copying and saving still work. Set a unique device tag for each device so they can tell their own sends apart. The default tag is `ntfybar-win`, the default title is the PC name, and received files go to `Downloads\NtfyBar` in your user folder by default. Restart after editing `config.json` by hand.
-- **Topics** needs **Save** for edits. **Send Test Message** publishes to the saved topic and can appear on other devices. Turn on **Also for messages missed while away** to handle older cached messages like new ones. Removing a topic clears its messages from the panel.
+- **General** saves changes as you make them. Turn on Start with Windows or Explorer's Send To entry here. If Windows blocks notifications, copying and saving still work. Set a unique device tag for each device so they can tell their own sends apart. The default tag is `ntfybar-win`, the default sender name is the PC name, and received files go to `Downloads\NtfyBar` in your user folder by default. Restart after editing `config.json` by hand.
+- **Topics** needs **Save** for edits. **Send Test Message** publishes to the saved topic and can appear on other devices. Turn on **Also what came while away** to handle older cached messages like new ones. Removing a topic clears its messages from the panel.
 - **Servers** needs **Save** for edits. Use the final server address because redirects are refused. **Test Connection** checks the draft sign-in and read access to enabled topics on that server. Leave a saved password or token field blank to keep it. Move or remove its topics before removing a server.
 - **About** shows the installed version and links to the source and issue tracker.
 

@@ -23,11 +23,11 @@ public class SettingsWindowTests
         using var view = Settings(app, "Topics");
         var root = view.Content;
         Click(root, "Add a topic");
-        Find<TextBox>(root, "Topic").Text = "bad/topic";
+        Find<TextBox>(root, "Topic name").Text = "bad/topic";
         Click(root, "Save");
         Assert.Contains("Letters, digits, - and _ only, up to 64.", Words(root));
         Assert.Contains("The topic's name needs a fix", Words(root));
-        Find<TextBox>(root, "Topic").Text = AppFixture.FirstName;
+        Find<TextBox>(root, "Topic name").Text = AppFixture.FirstName;
         Click(root, "Save");
         Assert.Contains("“Workshop” already listens to it.", Words(root));
         Assert.Contains("The topic's name needs a fix", Words(root));
@@ -46,8 +46,8 @@ public class SettingsWindowTests
         using var view = Settings(app, "Topics");
         var root = view.Content;
         Click(root, "Add a Topic");
-        Find<TextBox>(root, "Topic").Text = name;
-        Find<TextBox>(root, "Label").Text = label;
+        Find<TextBox>(root, "Topic name").Text = name;
+        Find<TextBox>(root, "Display name").Text = label;
         Click(root, "Save");
         Assert.Contains("Saved", Words(root));
         var topic = Assert.Single(app.Store.LoadConfig()!.Topics);
@@ -64,22 +64,22 @@ public class SettingsWindowTests
         using var view = Settings(app, "Topics");
         var root = view.Content;
         var id = Assert.Single(app.Config.Topics).Id;
-        Find<TextBox>(root, "Label").Text = "Revised workshop";
-        Find<TextBox>(root, "Topic").Text = "workshop-v2";
+        Find<TextBox>(root, "Display name").Text = "Revised workshop";
+        Find<TextBox>(root, "Topic name").Text = "workshop-v2";
         Select(root, "Pages", "Servers");
         Find<TextBox>(root, "Address");
         Assert.Equal(AppFixture.FirstName, app.Store.LoadConfig()!.Topic(id)!.Topic);
         Assert.Equal("", app.Model.Update(c => c.Topic(id)!.MutedUntil = MuteTime.Always));
         Select(root, "Pages", "Topics");
-        Assert.Equal("Revised workshop", Find<TextBox>(root, "Label").Text);
-        Assert.Equal("workshop-v2", Find<TextBox>(root, "Topic").Text);
+        Assert.Equal("Revised workshop", Find<TextBox>(root, "Display name").Text);
+        Assert.Equal("workshop-v2", Find<TextBox>(root, "Topic name").Text);
         Assert.Contains("Not saved yet", Words(root));
         Click(root, "Save");
         var saved = app.Store.LoadConfig()!.Topic(id)!;
         Assert.Equal("Revised workshop", saved.Label);
         Assert.Equal("workshop-v2", saved.Topic);
         Assert.Equal(MuteTime.Always, saved.MutedUntil);
-        Assert.Contains("Muted until you turn it back on", Words(root));
+        Assert.Contains("Muted until you turn it back on.", Words(root));
     });
 
     /// <summary>Cancel drops a new draft and the next draft starts empty.</summary>
@@ -90,14 +90,14 @@ public class SettingsWindowTests
         using var view = Settings(app, "Topics");
         var root = view.Content;
         Click(root, "Add a topic");
-        Find<TextBox>(root, "Label").Text = "Discard this";
-        Find<TextBox>(root, "Topic").Text = "discard";
+        Find<TextBox>(root, "Display name").Text = "Discard this";
+        Find<TextBox>(root, "Topic name").Text = "discard";
         Click(root, "Cancel");
         Assert.DoesNotContain("New topic", Words(root));
         Assert.Equal(AppFixture.FirstName, Assert.Single(app.Store.LoadConfig()!.Topics).Topic);
         Click(root, "Add a topic");
-        Assert.Empty(Find<TextBox>(root, "Topic").Text);
-        Assert.Empty(Find<TextBox>(root, "Label").Text);
+        Assert.Empty(Find<TextBox>(root, "Topic name").Text);
+        Assert.Empty(Find<TextBox>(root, "Display name").Text);
     });
 
     /// <summary>A new username and password sign-in requires a password before test or save.</summary>

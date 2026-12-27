@@ -4,7 +4,7 @@ Allow 20 minutes after setup. Use a fresh test profile, an unpacked x64 build, a
 
 ## First run (2 min)
 
-1. Start `NtfyBar.exe`, handle SmartScreen if prompted, then click **Later** in Welcome. Expect a bell in the tray or its overflow. Click it and expect **Set Up NtfyBar**.
+1. Start `NtfyBar.exe`, handle SmartScreen if prompted, then click **Set Up Later** in Welcome. Expect a bell in the tray or its overflow. Click it and expect **Set Up NtfyBar**.
 2. Open setup again. Enter the server, sign-in and topic, leave **Share the clipboard** on, then click **Connect** and **Done**. Expect the ready screen, followed by a connected status at the bell. Start the exe again and expect the existing panel to open with one tray icon.
 
 ## Receiving (3 min)

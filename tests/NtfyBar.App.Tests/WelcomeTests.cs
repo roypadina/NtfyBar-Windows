@@ -13,7 +13,7 @@ namespace NtfyBar.App.Tests;
 /// <summary>The welcome flow from the first form through the ready page.</summary>
 public class WelcomeTests
 {
-    private const string Topic = "shared-notes", Ready = "NtfyBar is ready";
+    private const string Topic = "shared-notes", Ready = "The bell is by the clock";
     private const string PollPath = "/" + Topic + "/json";
 
     /// <summary>Bad input never reaches the server or creates a config file.</summary>
@@ -25,7 +25,7 @@ public class WelcomeTests
         using var app = new AppFixture(topics: null);
         using var view = Setup(app);
         Find<TextBox>(view.Content, "Address").Text = address;
-        Find<TextBox>(view.Content, "Name").Text = topic;
+        Find<TextBox>(view.Content, "Topic name").Text = topic;
         Click(view.Content, "Connect");
         Assert.Contains(words, Words(view.Content));
         Assert.Equal(Visibility.Collapsed, Find<ButtonBase>(view.Content, "Save Anyway").Visibility);
@@ -105,7 +105,7 @@ public class WelcomeTests
         var topicId = Assert.Single(app.Config.Topics).Id;
         using var second = Setup(app);
         Assert.Equal(AppFixture.Address, Find<TextBox>(second.Content, "Address").Text);
-        Find<TextBox>(second.Content, "Name").Text = Topic;
+        Find<TextBox>(second.Content, "Topic name").Text = Topic;
         Connect(second.Content);
         var saved = app.Store.LoadConfig()!;
         Assert.Equal(serverId, Assert.Single(saved.Servers).Id);
@@ -118,7 +118,7 @@ public class WelcomeTests
     private static void Fill(DependencyObject root)
     {
         Find<TextBox>(root, "Address").Text = AppFixture.Address;
-        Find<TextBox>(root, "Name").Text = Topic;
+        Find<TextBox>(root, "Topic name").Text = Topic;
     }
 
     private static void Connect(DependencyObject root)

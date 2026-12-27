@@ -165,10 +165,10 @@ public class RecentPanelTests
         using var app = new AppFixture(topics: 0);
         using var view = Panel(app, messages: false);
         var root = view.Content;
-        Assert.Contains("No topics yet", Words(Assert.Single(Parts<PDEmpty>(root))));
+        Assert.Contains("Share between your devices", Words(Assert.Single(Parts<PDEmpty>(root))));
         Assert.False(Find<ButtonBase>(root, "Publish").IsEnabled);
         Assert.Equal("", app.Model.Update(c => c.Topics.Add(new TopicConfig { ServerId = c.Servers[0].Id, Topic = AppFixture.FirstName })));
-        Assert.Contains("No messages yet", Words(Assert.Single(Parts<PDEmpty>(root))));
+        Assert.Contains("Nothing here yet", Words(Assert.Single(Parts<PDEmpty>(root))));
         LoadMessages(app);
         Find<TextBox>(root, "Search titles and messages").Text = "no match";
         Pump();
@@ -180,7 +180,7 @@ public class RecentPanelTests
 
     /// <summary>The panel explains an outage and a refused sign-in separately.</summary>
     [Theory]
-    [InlineData(HttpStatusCode.BadGateway, StreamState.Reconnecting, "No connection to the server. New messages come in once it is back.", "Try Now")]
+    [InlineData(HttpStatusCode.BadGateway, StreamState.Reconnecting, "No connection. Trying again.", "Try Now")]
     [InlineData(HttpStatusCode.Unauthorized, StreamState.AuthFailed, "The server refused the sign-in.", "Open Settings")]
     public void ConnectionBanners(HttpStatusCode status, StreamState state, string words, string action) => Run(() =>
     {
@@ -200,7 +200,7 @@ public class RecentPanelTests
         using var app = new AppFixture(configure: c => c.PausedUntil = c.Topics[1].MutedUntil = MuteTime.Always);
         using var view = Panel(app);
         var panel = (RecentPanel)view.Content;
-        Assert.Contains("Notifications are paused until you resume them. Messages still come in here.", Words(panel));
+        Assert.Contains("Paused until you resume", Words(panel));
         Assert.Single(Parts<PDBanner>(panel));
         PickTopic(panel, AppFixture.SecondLabel);
         Assert.Contains("Garden is muted until you turn it back on.", Words(panel));

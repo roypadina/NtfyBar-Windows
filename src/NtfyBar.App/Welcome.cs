@@ -42,13 +42,14 @@ internal static class Welcome
         }
         anyway = new PDButton("Save Anyway", () => Save(), "Keep these settings and try again later") { Visibility = Visibility.Collapsed };
         connect = new PDButton("Connect", Connect, "Test the connection, then start (Enter)", PDButtonKind.Filled) { IsDefault = true };
-        name = new PDField("Name", "", s => { topic = s.Trim(); Changed(); }, "the same as on your phone", mono: true);
-        var server = new ServerFields(edit, Changed, "Your server", "Your own ntfy server, or the public one. The sign-in is stored encrypted for your Windows account.");
-        return new PDSetupSheet("Welcome to NtfyBar", "Send text, pictures and files from your phone and have them on this PC's clipboard, and the other way round.",
+        name = new PDField("Topic name", "", s => { topic = s.Trim(); name!.Problem = ""; Changed(); }, "the same on every device", mono: true, width: 214,
+            button: new PDButton("Random", () => name!.Box.Text = TopicConfig.RandomName(), "A long name nobody can guess", small: true));
+        var server = new ServerFields(edit, Changed, "Your server", "The free public one is fine to start with, or enter your own ntfy server. A sign-in is stored encrypted for your Windows account.");
+        return new PDSetupSheet("Welcome to NtfyBar", "Share text, pictures and files between your phone and this PC.",
             V(0, V(18, server.Group,
-                new PDGroup("One topic", "A topic is the channel your devices share. Whoever knows its name can use it, so pick one nobody can guess.", null, name,
-                    new PDToggle("Share the clipboard", true, on => shared = on, "Copies text that arrives, and saves and copies files."))), said),
-            [anyway, connect], leading: new PDButton("Later", later, "Close. The bell by the clock brings you back.", PDButtonKind.Plain) { HorizontalAlignment = HorizontalAlignment.Left }, sign: new Image { Source = PDLook.AppIcon, Width = 52, Height = 52, VerticalAlignment = VerticalAlignment.Top });
+                new PDGroup("One topic", "The channel your devices share. On your phone, install the free ntfy app and subscribe to the same name. Pick one nobody can guess.", null, name,
+                    new PDToggle("Share the clipboard", true, on => shared = on, "Text from your phone lands on this PC's clipboard. Files are saved and copied."))), said),
+            [anyway, connect], leading: new PDButton("Set Up Later", later, "Close. The bell by the clock brings you back.") { HorizontalAlignment = HorizontalAlignment.Left }, sign: new Image { Source = PDLook.AppIcon, Width = 52, Height = 52, VerticalAlignment = VerticalAlignment.Top });
 
         async void Connect()
         {
@@ -94,10 +95,10 @@ internal static class Welcome
         UIElement Point(string glyph, string title, string text) => PD.Fill(V(1, Text(title, PDFont.Title), Text(text, PDFont.Body, PDColor.SecondaryInk, wrap: true)), left: new PDSign(PDRole.News, glyph, 34).Margin(0, 2, 14));
         var keys = model.Engine.Config.Publish.Hotkey;
         PDToggle? start = null;
-        start = new PDToggle("Start with Windows", model.Engine.Config.LaunchAtLogin, on => { if (model.SetAutostart(on)) model.Try(c => c.LaunchAtLogin = on); else start!.On = !on; }, "NtfyBar must run to get messages.");
-        return new PDSetupSheet("NtfyBar is ready", "It listens to your topic from now on.",
+        start = new PDToggle("Start with Windows", model.Engine.Config.LaunchAtLogin, on => { if (model.SetAutostart(on)) model.Try(c => c.LaunchAtLogin = on); else start!.On = !on; }, "So messages reach this PC without opening the app.");
+        return new PDSetupSheet(model.Engine.Config.Topics.LastOrDefault() is { } topic ? $"Connected to “{topic.DisplayLabel}”" : "NtfyBar is ready", "What you send to it from your phone shows up here.",
             V(18,
-                Point(PDGlyph.Bell, "The bell is by the clock", "Maybe behind the ^ arrow: drag it onto the taskbar to keep it in sight. Click it for your messages, right-click it for the menu."),
+                Point(PDGlyph.Bell, "The bell is by the clock", "Click it for your messages, right-click it for the menu. Not there? Click the small arrow beside the clock and drag the bell onto the taskbar."),
                 Point(PDGlyph.Clipboard, "Send what you copied", keys.Length > 0 ? $"Press {keys.Replace("+", " + ")} in any app, or use Send Clipboard." : "Use Send Clipboard in the panel."),
                 Point(PDGlyph.File, "Send files", "Click the bell, then Publish, and drop them there."),
                 new PDGroup("", start)),

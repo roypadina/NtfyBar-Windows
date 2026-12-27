@@ -47,7 +47,7 @@ public class PublishWindowTests
         using var app = new AppFixture();
         using var view = Publish(app);
         var root = view.Content;
-        Select(root, "Topic", AppFixture.SecondLabel);
+        Select(root, "Send to", AppFixture.SecondLabel);
         var message = Find<TextBox>(root, "Message");
         message.Text = "Water the seedlings.";
         Find<TextBox>(root, "Tags").Text = " plants, , rain ,";

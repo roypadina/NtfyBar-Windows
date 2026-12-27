@@ -17,7 +17,7 @@ internal sealed class RecentPanel : DockPanel
 
     private readonly AppModel _model;
     private readonly ContentControl _header = new() { Focusable = false }, _footer = new() { Focusable = false };
-    private readonly PDStack _bar = V(8), _list = V(7);
+    private readonly PDStack _bar = V(8), _list = V(6);
     private readonly ScrollViewer _scroll;
     private readonly TextBox _search = new() { MinHeight = 30, Height = 30, Padding = new Thickness(31, 4, 26, 5), FontSize = 13.5 };
     private readonly Border _filters = new();
@@ -103,15 +103,16 @@ internal sealed class RecentPanel : DockPanel
         {
             new PDCount(PDRole.Fix, unread.Count(i => i.Message.Message.PriorityValue == 5), "urgent"),
             new PDCount(PDRole.Turn, unread.Count(i => i.Message.Message.PriorityValue == 4), "high"),
-            new PDCount(PDRole.News, unread.Count(i => i.Message.Message.PriorityValue < 4), "other"),
+            new PDCount(PDRole.News, unread.Count(i => i.Message.Message.PriorityValue < 4), "normal"),
         }.Where(c => c.Count > 0).ToList();
         var on = Engine.Config.Topics.Count(x => x.Enabled);
         var state = Engine.OverallStatus;
         var problem = state is { State: StreamState.AuthFailed or StreamState.Redirected or StreamState.Reconnecting };
         var status = state is null ? on == 0 && Engine.Config.Topics.Count > 0 ? "Every topic is off" : "Not connected yet"
             : state.IsTerminal ? "Not connected" : $"{state.Describe()} · {on} topic{(on == 1 ? "" : "s")}";
-        _header.Content = new PDHeader(unread.Count > 0 ? $"{unread.Count} unread message{(unread.Count == 1 ? "" : "s")}" : _model.Recent.Items.Count == 0 ? "No messages yet" : "All read",
-            counts, status, problem, () => Engine.ReconnectAll(), "Reconnect now (Ctrl+R)", _model.TrayMenu);
+        _header.Content = new PDHeader(unread.Count > 0 ? $"{unread.Count} unread message{(unread.Count == 1 ? "" : "s")}" : on == 0 && Engine.Config.Topics.Count == 0 ? "Not set up yet" : _model.Recent.Items.Count == 0 ? "No messages yet" : "All read",
+            counts, Engine.Config.Topics.Count == 0 ? "" : status, problem, () => Engine.ReconnectAll(), "Reconnect now (Ctrl+R)", _model.TrayMenu,
+            string.Join(", ", counts.Select(c => $"{c.Count} {c.Words}")));
     }
 
     private void Bar()
@@ -122,7 +123,7 @@ internal sealed class RecentPanel : DockPanel
         _bar.Children.Clear();
         var now = DateTimeOffset.Now;
         if (Engine.Config.IsPaused(now))
-            _bar.Children.Add(new PDBanner($"Notifications are paused {MuteTime.Words(Engine.Config.PausedUntil!.Value, now, "until you resume them")}. Messages still come in here.", PDGlyph.BellOff, PDRole.Waiting, new PDButton("Resume", () => _model.Pause(null), "Show notifications again", small: true)));
+            _bar.Children.Add(new PDBanner($"Paused {MuteTime.Words(Engine.Config.PausedUntil!.Value, now, "until you resume")}", PDGlyph.BellOff, PDRole.Waiting, new PDButton("Resume", () => _model.Pause(null), "Show notifications again", small: true)));
         if (Engine.OverallStatus is { } s)
         {
             if (s.State == StreamState.AuthFailed)
@@ -130,11 +131,12 @@ internal sealed class RecentPanel : DockPanel
             else if (s.State == StreamState.Redirected)
                 _bar.Children.Add(new PDBanner("The server moved. Enter its new address.", action: new PDButton("Open Settings", () => _model.ShowSettings("Servers"), "Settings, Servers", small: true)));
             else if (s.State == StreamState.Reconnecting)
-                _bar.Children.Add(new PDBanner("No connection to the server. New messages come in once it is back.", PDGlyph.Offline, action: new PDButton("Try Now", () => Engine.ReconnectAll(), "Reconnect now (Ctrl+R)", small: true)));
+                _bar.Children.Add(new PDBanner("No connection. Trying again.", PDGlyph.Offline, action: new PDButton("Try Now", () => Engine.ReconnectAll(), "Reconnect now (Ctrl+R)", small: true)));
         }
         if (_topic is { } id && Engine.Config.Topic(id) is { } topic && topic.IsMuted(now))
             _bar.Children.Add(new PDBanner($"{topic.DisplayLabel} is muted {MuteTime.Words(topic.MutedUntil!.Value, now)}.", PDGlyph.BellOff, PDRole.Waiting, new PDButton("Unmute", () => _model.Mute(id, null), "Notifications from this topic again", small: true)));
 
+        if (_model.Recent.Items.Count == 0) return;  // nothing to search or filter
         MarkButton();
         if (_mark.Parent is Panel fill) fill.Children.Remove(_mark);
         _bar.Children.Add(PD.Fill(_searchBox, right: _mark));
@@ -195,7 +197,7 @@ internal sealed class RecentPanel : DockPanel
         {
             var unread = _items.Where(i => !i.Read && i.Message.Message.Date.LocalDateTime.Date == day.Key).ToList();
             var title = DayTitle(day.Key, DateTime.Today);
-            _list.Children.Add(new PDHeading(title, unread.Count == 0 ? null : new PDButton("Mark Read", () => MarkRead(unread), $"Mark what is listed under {title} read", PDButtonKind.Plain, small: true)));
+            _list.Children.Add(new PDHeading(title, unread.Count == 0 || unread.Count == _items.Count(i => !i.Read) ? null : new PDButton("Mark Read", () => MarkRead(unread), $"Mark what is listed under {title} read", PDButtonKind.Plain, small: true)));
             foreach (var i in day) _list.Children.Add(Row(i));
         }
     }
@@ -213,8 +215,8 @@ internal sealed class RecentPanel : DockPanel
                 Refresh();
             }, "Clear the filter and the search", PDButtonKind.Filled));
         return Engine.Config.Topics.Count == 0
-            ? new PDEmpty("No topics yet", "Add the ntfy topic you want to follow.", PDGlyph.Bell, PDRole.News, new PDButton("Set Up NtfyBar", () => _model.ShowWelcome(), "Your server, your sign-in and one topic", PDButtonKind.Filled))
-            : new PDEmpty("No messages yet", "Messages from your topics show up here.", PDGlyph.Inbox, PDRole.News);
+            ? new PDEmpty("Share between your devices", "NtfyBar needs a server and one topic, the channel your devices share.", PDGlyph.Bell, PDRole.News, new PDButton("Set Up NtfyBar", () => _model.ShowWelcome(), "Your server, your sign-in and one topic", PDButtonKind.Filled))
+            : new PDEmpty("Nothing here yet", "Send something from the ntfy app on your phone, and it shows up here.", PDGlyph.Inbox, PDRole.News);
     }
 
     private PDRow Row(RecentItem item)

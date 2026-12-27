@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using Microsoft.Win32;
 using NtfyBar.Core;
 using PadinaDesign;
@@ -13,7 +14,7 @@ internal sealed class PublishWindow : PDWindow
 {
     private readonly AppModel _model;
     private readonly List<string> _files = [];
-    private readonly TextBox _message = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 132, VerticalContentAlignment = VerticalAlignment.Top, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    private readonly TextBox _message = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 110, VerticalContentAlignment = VerticalAlignment.Top, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
     private readonly PDGroup _fileGroup;
     private readonly PDSaveBar _bar;
     private readonly PDButton _send;
@@ -22,7 +23,7 @@ internal sealed class PublishWindow : PDWindow
     private int _priority = 3;
     private bool _sending;
 
-    public PublishWindow(AppModel model) : base("Publish", new Border(), 520, 690)
+    public PublishWindow(AppModel model) : base("Publish", new Border(), 500, 560, resizes: false)
     {
         _model = model;
         _title = model.Engine.Config.Publish.Title;
@@ -40,15 +41,15 @@ internal sealed class PublishWindow : PDWindow
         _send = new PDButton("Send", Send, "Send to the topic (Ctrl+Enter)", PDButtonKind.Filled, glyph: PDGlyph.Send);
         _bar = new PDSaveBar(_send);
         var message = new PDGroup("Message");
-        message.Set(new Border { Child = _message, Padding = new Thickness(8, 5, 8, 5) });
+        message.Set(new Border { Child = _message, Padding = new Thickness(5, 1, 5, 1) });
         Content = PD.Fill(new PDPane(
             topics.Count == 0
                 ? new PDGroup("To", new PDNothing("No topics yet.", PDGlyph.Bell, new PDButton("Add a Topic", () => model.ShowSettings("Topics"), "Settings, Topics", small: true)))
-                : new PDGroup("To",
-                    new PDPicker<Guid>("Topic", topics.Select(t => (t.Id, t.DisplayLabel)), _topic!.Value, t => _topic = t),
+                : new PDGroup("",
+                    new PDPicker<Guid>("Send to", topics.Select(t => (t.Id, t.DisplayLabel)), _topic!.Value, t => _topic = t),
                     new PDField("Title", _title, s => _title = s, "none", width: 230),
-                    new PDField("Tags", "", s => _tags = s, "extra ones, with commas", width: 230),
-                    new PDPicker<int>("Priority", [(1, "1 · Min"), (2, "2 · Low"), (3, "3 · Default"), (4, "4 · High"), (5, "5 · Urgent")], 3, p => _priority = p)),
+                    new PDField("Tags", "", s => _tags = s, "optional, e.g. backup, warning", width: 230),
+                    new PDPicker<int>("Priority", [(1, "1 · Min"), (2, "2 · Low"), (3, "3 · Normal"), (4, "4 · High"), (5, "5 · Urgent")], 3, p => _priority = p)),
             message, _fileGroup) { Padding = new Thickness(0, 14, 0, 0) }, bottom: _bar);
 
         AllowDrop = true;

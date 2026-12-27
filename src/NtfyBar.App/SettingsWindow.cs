@@ -110,8 +110,8 @@ internal sealed class SettingsWindow : PDWindow
         start = new PDToggle("Start with Windows", c.LaunchAtLogin, on =>
         {
             if (_model.SetAutostart(on)) _model.Try(x => x.LaunchAtLogin = on); else start!.On = !on;
-        }, "NtfyBar must run to get messages.");
-        sendTo = new PDToggle("Show in Explorer's Send To menu", Shell.SendToExists, on => { if (!_model.SetSendTo(on)) sendTo!.On = !on; }, "Right-click files, Send to, NtfyBar.");
+        }, "Runs by the clock, so messages reach this PC without opening the app.");
+        sendTo = new PDToggle("Show in File Explorer's Send to menu", Shell.SendToExists, on => { if (!_model.SetSendTo(on)) sendTo!.On = !on; }, "Right-click a file, Show more options, Send to, NtfyBar.");
 
         var allowed = _allowed = _model.NotificationsAllowed;
         var now = DateTimeOffset.Now;
@@ -128,7 +128,7 @@ internal sealed class SettingsWindow : PDWindow
         }, recording =>
         {
             if (recording) _model.SuspendHotKey(); else { _model.ApplyHotKey(quiet: true); shortcut!.Problem = _model.HotKeyProblem; }
-        }, "Works in every app. Sends to the topic you last sent to.") { Problem = _model.HotKeyProblem };
+        }, $"Sends what you copied last, from any app, to {(_model.LastTopic is { } last ? $"“{last.DisplayLabel}”, where you sent last" : "the topic you last sent to")}.") { Problem = _model.HotKeyProblem };
 
         PDField? tag = null;
         tag = new PDField("Device tag", c.Publish.DeviceTag, s =>
@@ -137,26 +137,26 @@ internal sealed class SettingsWindow : PDWindow
             var ok = s.Length > 0 && !s.Contains(',') && !s.Contains(' ');
             tag!.Problem = ok ? "" : "One word, no commas. Not saved yet.";
             if (ok) _model.Try(x => x.Publish.DeviceTag = s);
-        }, "ntfybar-win", "Your other devices know this PC by it. Each device needs its own.", 200, mono: true);
+        }, "ntfybar-win", "One word that marks what comes from this PC. Every device needs its own.", 200, mono: true);
 
         var folder = Text(c.DownloadDir, PDFont.Meta, PDColor.SecondaryInk).Tip(c.DownloadDir);
         folder.MaxWidth = 250;
         return new PDPane(
-            new PDGroup("Startup", start, sendTo),
+            new PDGroup("Windows", start, sendTo),
             new PDGroup("Notifications",
-                new PDLine("Windows notifications", allowed == false ? "Off: NtfyBar still copies and saves, but shows nothing." : "", H(8,
+                new PDLine("Windows notifications", allowed == false ? "Off in Windows: NtfyBar still copies and saves, but shows nothing." : "Windows decides whether NtfyBar may show any.", H(8,
                     allowed switch { true => new PDPill("Allowed", PDGlyph.Check, PDRole.Ready), false => new PDPill("Off", PDGlyph.Warning, PDRole.Turn), _ => null },
                     new PDButton("Open Windows Settings…", () => Shell.Open("ms-settings:notifications"), "Allow or stop NtfyBar's notifications there", small: true))),
-                new PDLine("Pause notifications", c.IsPaused(now) ? "Paused " + MuteTime.Words(c.PausedUntil!.Value, now, "until you resume them") + "." : "Messages still come in, and are still copied and saved.", pause)),
-            new PDGroup("Sending", "What your other devices see when this PC sends something.", null,
+                new PDLine("Pause notifications", c.IsPaused(now) ? "Paused " + MuteTime.Words(c.PausedUntil!.Value, now, "until you resume them") + "." : "Hides them for a while. Messages still come in, and are still copied and saved.", pause)),
+            new PDGroup("Sending",
                 shortcut,
-                new PDField("Title", c.Publish.Title, s => _model.Try(x => x.Publish.Title = s.Trim()), "none", "Over each message, usually this PC's name.", 200),
+                new PDField("Sender name", c.Publish.Title, s => _model.Try(x => x.Publish.Title = s.Trim()), "none", "The title over what this PC sends.", 200),
                 tag),
             new PDGroup("Received files",
-                new PDLine("Folder", "", H(8, folder,
+                new PDLine("Save them to", "", H(8, folder,
                     new PDButton("Change…", PickFolder, "Choose where received files and pictures go", small: true),
                     new PDButton("Open", () => Shell.OpenFolder(Engine.Config.DownloadDir), "Open the folder", small: true)))),
-            new PDGroup("Files", new PDBlock(new PDFlow(8,
+            new PDGroup("Advanced", new PDBlock(new PDFlow(8,
                 new PDButton("Edit Config File…", () => Shell.Open(_model.ConfigPath), "Open config.json. NtfyBar reads it when it starts.", small: true),
                 new PDButton("Show Data Folder", () => Shell.OpenFolder(_model.DataFolder), "Settings and messages, for your Windows account only", small: true),
                 new PDButton("Show Log", () => Shell.OpenFolder(FileLog.DefaultDirectory), "It has no message text, names or passwords in it", small: true)))));
@@ -183,25 +183,25 @@ internal sealed class SettingsWindow : PDWindow
         void FillList() => list.Set(Engine.Config.Topics.Select(t => new PDListItem($"{t.Id}", t.DisplayLabel, Plan(t), t.Enabled && !t.IsMuted(DateTimeOffset.Now) ? PDGlyph.Bell : PDGlyph.BellOff, !t.Enabled))
             .Concat(pending is null ? [] : [new PDListItem($"{pending.Draft.Id}", pending.Draft.Label.Length > 0 ? pending.Draft.Label : "New topic", "Not saved yet", PDGlyph.Bell)]), $"{edits.Topic}");
         FillList();
-        return Beside(list, edits.Topic is { } id ? TopicEditor(id, FillList)
-            : new PDEmpty("No topics yet", "Add a topic with +. Use the same topic name as in the ntfy app on your phone.", PDGlyph.Bell, PDRole.News, new PDButton("Add a Topic", AddTopic, "Start listening to a topic", PDButtonKind.Filled)));
+        return edits.Topic is { } id ? Beside(list, TopicEditor(id, FillList))
+            : new PDEmpty("No topics yet", "A topic is a channel your devices share. Use the same name here and in the ntfy app on your phone.", PDGlyph.Bell, PDRole.News, new PDButton("Add a Topic", AddTopic, "Start listening to a topic", PDButtonKind.Filled));
     }
 
     private static UIElement Beside(PDList list, UIElement editor)
     {
-        (list.Width, list.Margin) = (216, new Thickness(24, 4, 0, 24));
+        (list.Width, list.Margin) = (204, new Thickness(24, 4, 0, 24));
         return PD.Fill(editor, left: list);
     }
 
     /// <summary>What a topic does, in a few words; never its name, which is a secret.</summary>
     private static string Plan(TopicConfig t)
     {
-        if (!t.Enabled) return "Off";
+        if (!t.Enabled) return "Off, nothing is received";
         var now = DateTimeOffset.Now;
-        List<string> all = [t.IsMuted(now) ? "Muted" : t.Notify ? "Notification" : "No notification"];
-        if (t.CopyToClipboard) all.Add("copies text");
-        if (t.DownloadAttachments) all.Add(t.CopyAttachment ? "saves and copies files" : "saves files");
-        return string.Join(", ", all);
+        List<string> all = [t.IsMuted(now) ? "Muted" : t.Notify ? "Notifications" : "Silent"];
+        if (t.CopyToClipboard) all.Add("copy text");
+        if (t.DownloadAttachments) all.Add("save files");
+        return string.Join(" · ", all);
     }
 
     private void AddTopic()
@@ -239,6 +239,7 @@ internal sealed class SettingsWindow : PDWindow
         PDSaveBar bar = null!;
         bar = new PDSaveBar(
             edit.IsNew ? new PDButton("Cancel", () => { edits.Topics.Remove(id); edits.Topic = null; _pages.Refresh(); }, "Drop this new topic (Esc)") { IsCancel = true } : null,
+            edit.IsNew ? null : new PDButton("Remove Topic…", () => RemoveTopic(id), "Stop listening to it and delete its messages from this PC"),
             test = new PDButton("Send Test Message", Test, "Sends one to this topic: it shows on your other devices"),
             new PDButton("Save", Save, "Save this topic (Enter)", PDButtonKind.Filled) { IsDefault = true });
         test.IsEnabled = !edit.IsNew;
@@ -250,10 +251,10 @@ internal sealed class SettingsWindow : PDWindow
         }
         if (edit.Dirty && !edit.IsNew) bar.Say("Not saved yet");
 
-        name = new PDField("Topic", d.Topic, s => { d.Topic = s.Trim(); name!.Problem = ""; Touch(); }, "e.g. ntfybar-k3Xq9Lw2…", mono: true, width: 214,
+        name = new PDField("Topic name", d.Topic, s => { d.Topic = s.Trim(); name!.Problem = ""; Touch(); }, "e.g. ntfybar-k3Xq9Lw2…", mono: true, width: 214,
             button: new PDButton("Random", () => name!.Box.Text = TopicConfig.RandomName(), "A long name nobody can guess", small: true));
         PDToggle? copyFiles = null;
-        copyFiles = new PDToggle("Copy the saved file to the clipboard", d.CopyAttachment, on => { d.CopyAttachment = on; Touch(); }, "A picture as a picture, anything else as a file.") { IsEnabled = d.DownloadAttachments };
+        copyFiles = new PDToggle("Copy the saved file, too", d.CopyAttachment, on => { d.CopyAttachment = on; Touch(); }, "A picture as a picture, anything else as a file.") { IsEnabled = d.DownloadAttachments };
         var live = Engine.Config.Topic(id);
         var now = DateTimeOffset.Now;
         PDButton? mute = null;
@@ -262,19 +263,19 @@ internal sealed class SettingsWindow : PDWindow
                 : new PDButton("Mute…", () => PDMenu.Below(mute!, _model.MuteTimes(id).Select(e => e! with { Run = () => { e.Run!(); _pages.Refresh(); } }), right: true), "No notifications from this topic for a while", small: true);
 
         var pane = new PDPane(
-            new PDGroup("Subscription", "Anyone who knows a topic name on a public server can read and send to it. Pick a long random one, and keep it out of screenshots.", null,
-                new PDField("Label", d.Label, s => { d.Label = s.Trim(); Touch(); }, "Shown in the panel and in notifications"),
+            new PDGroup("Topic", "The channel your devices share: the same server and topic name on each. On a public server anyone who knows the name can read it, so use a long random one.", null,
+                new PDField("Display name", d.Label, s => { d.Label = s.Trim(); Touch(); }, "only for this PC"),
                 Engine.Config.Servers.Count > 1 ? new PDPicker<Guid>("Server", Engine.Config.Servers.Select(s => (s.Id, Host(s))), d.ServerId, s => { d.ServerId = s; Touch(); }) : null,
                 name,
-                new PDToggle("Enabled", d.Enabled, on => { d.Enabled = on; Touch(); })),
+                new PDToggle("Listen to this topic", d.Enabled, on => { d.Enabled = on; Touch(); }, "Off: nothing is received.")),
             new PDGroup("When a message arrives",
-                new PDToggle("Show a notification", d.Notify, on => { d.Notify = on; Touch(); }),
-                mute is null ? null : new PDLine("Mute", live!.IsMuted(now) ? "Muted " + MuteTime.Words(live.MutedUntil!.Value, now) : "", mute)),
-            new PDGroup("Also", "For a clipboard shared between your devices, turn on the first three. They work while the topic is muted, too.", null,
-                new PDToggle("Copy the message to the clipboard", d.CopyToClipboard, on => { d.CopyToClipboard = on; Touch(); }),
-                new PDToggle("Save files and pictures", d.DownloadAttachments, on => { d.DownloadAttachments = on; copyFiles!.IsEnabled = on; Touch(); }, $"To {Path.GetFileName(Path.TrimEndingDirectorySeparator(Engine.Config.DownloadDir))}, the folder in General."),
+                new PDToggle("Show a notification", d.Notify, on => { d.Notify = on; Touch(); }, "The message always shows in the panel."),
+                mute is null ? null : new PDLine("Mute for a while", live!.IsMuted(now) ? "Muted " + MuteTime.Words(live.MutedUntil!.Value, now) + "." : "No notifications from this topic. Its messages still come in.", mute)),
+            new PDGroup("Clipboard and files", "Turn these on for a clipboard shared between your devices. They work while the topic is muted, too.", null,
+                new PDToggle("Copy incoming text", d.CopyToClipboard, on => { d.CopyToClipboard = on; Touch(); }, "Replaces what is on this PC's clipboard."),
+                new PDToggle("Save incoming files and pictures", d.DownloadAttachments, on => { d.DownloadAttachments = on; copyFiles!.IsEnabled = on; Touch(); }, $"To {Path.GetFileName(Path.TrimEndingDirectorySeparator(Engine.Config.DownloadDir))}, the folder in General."),
                 copyFiles,
-                new PDToggle("Also for messages missed while away", d.ProcessMissed, on => { d.ProcessMissed = on; Touch(); }, "Off: messages older than five minutes only show in the panel.")));
+                new PDToggle("Also what came while away", d.ProcessMissed, on => { d.ProcessMissed = on; Touch(); }, "Off: messages older than five minutes only show in the panel.")));
         return PD.Fill(pane, bottom: bar);
 
         void Save()
@@ -339,8 +340,8 @@ internal sealed class SettingsWindow : PDWindow
         var list = new PDList("Servers", id => { edits.Server = Guid.Parse(id); _pages.Refresh(fromTop: true); }, "Add a server", AddServer, "Remove this server", id => RemoveServer(Guid.Parse(id)), id => !InUse(id), "A topic still uses this server: remove or move the topic first");
         list.Set(Engine.Config.Servers.Select(s => new PDListItem($"{s.Id}", Host(s), s.Auth.Type switch { AuthTypes.Basic => "Username and password", AuthTypes.Token => "Access token", _ => "No sign-in" }, PDGlyph.Globe))
             .Concat(pending is null ? [] : [new PDListItem($"{pending.Id}", "New server", "Not saved yet", PDGlyph.Globe)]), $"{edits.Server}");
-        return Beside(list, edits.Server is { } id ? ServerEditor(id)
-            : new PDEmpty("No server yet", "Add your own ntfy server, or https://ntfy.sh.", PDGlyph.Globe, PDRole.News, new PDButton("Add a Server", AddServer, "Its address and your sign-in", PDButtonKind.Filled)));
+        return edits.Server is { } id ? Beside(list, ServerEditor(id))
+            : new PDEmpty("No server yet", "Add your own ntfy server, or https://ntfy.sh.", PDGlyph.Globe, PDRole.News, new PDButton("Add a Server", AddServer, "Its address and your sign-in", PDButtonKind.Filled));
     }
 
     private void AddServer()
@@ -371,10 +372,12 @@ internal sealed class SettingsWindow : PDWindow
     {
         var edits = _model.Edits;
         if (!edits.Servers.TryGetValue(id, out var edit)) edits.Servers[id] = edit = new ServerEdit(Engine.Config.Server(id)!);
+        var used = Engine.Config.Topics.Any(t => t.ServerId == id);
         PDButton test = null!;
         PDSaveBar bar = null!;
         bar = new PDSaveBar(
             edit.IsNew ? new PDButton("Cancel", () => { edits.Servers.Remove(id); edits.Server = null; _pages.Refresh(); }, "Drop this new server (Esc)") { IsCancel = true } : null,
+            edit.IsNew ? null : new PDButton("Remove Server…", () => RemoveServer(id), used ? "A topic still uses this server: remove or move the topic first" : "Delete its address and sign-in from this PC") { IsEnabled = !used },
             test = new PDButton("Test Connection", Test, "Asks the server with this sign-in, without saving"),
             new PDButton("Save", Save, "Save this server (Enter)", PDButtonKind.Filled) { IsDefault = true });
         if (edit.Dirty && !edit.IsNew) bar.Say("Not saved yet");
@@ -417,7 +420,7 @@ internal sealed class SettingsWindow : PDWindow
             new Image { Source = PDLook.AppIcon, Width = 72, Height = 72 }.Margin(0, 0, 0, 6),
             Text("NtfyBar", PDFont.Sentence).Heading(2),
             Text($"Version {AppModel.Version} · beta", PDFont.Body, PDColor.SecondaryInk),
-            Text("Messages, text and files between your phone, your Mac and this PC, over ntfy.", PDFont.Body, PDColor.SecondaryInk, wrap: true),
+            Text("Messages, pictures and files between your devices, through any ntfy server.", PDFont.Body, PDColor.SecondaryInk, wrap: true),
             H(8, new PDButton("GitHub", () => Shell.Browse(repo), "Open the source code in the browser"), new PDButton("Report an Issue", () => Shell.Browse(repo + "/issues"), "Open the list of issues in the browser")).Margin(0, 12, 0, 0));
         foreach (FrameworkElement e in middle.Children)
         {
@@ -425,7 +428,7 @@ internal sealed class SettingsWindow : PDWindow
             if (e is TextBlock t) t.TextAlignment = TextAlignment.Center;
         }
         middle.Margin = new Thickness(24, 28, 24, 28);
-        var small = Text("© Roy Padina · MIT. Not affiliated with ntfy.", PDFont.Small, PDColor.SecondaryInk);
+        var small = Text("© Roy Padina · MIT License · An independent app, not made by ntfy.", PDFont.Small, PDColor.SecondaryInk);
         small.HorizontalAlignment = HorizontalAlignment.Center;
         return new PDPane(new PDGroup("", middle), small);
     }
@@ -465,7 +468,7 @@ internal sealed class ServerFields
         List<UIElement?> lines =
         [
             _url,
-            new PDPicker<string>("Sign-in", [(AuthTypes.None, "None"), (AuthTypes.Basic, "Username and password"), (AuthTypes.Token, "Access token")], _edit.Type, t => { _edit.Type = t; Changed(); Lines(); }),
+            new PDPicker<string>("Sign-in", [(AuthTypes.None, "No sign-in"), (AuthTypes.Basic, "Username and password"), (AuthTypes.Token, "Access token")], _edit.Type, t => { _edit.Type = t; Changed(); Lines(); }),
         ];
         if (_edit.Type == AuthTypes.Basic)
         {

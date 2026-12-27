@@ -117,7 +117,7 @@ internal sealed class SettingsWindow : PDWindow
         var now = DateTimeOffset.Now;
         PDButton? pause = null;
         pause = c.IsPaused(now) ? new PDButton("Resume", () => { _model.Pause(null); _pages.Refresh(); }, "Show notifications again", small: true)
-            : new PDButton("Pause…", () => PDMenu.Below(pause!, _model.PauseTimes().Select(e => e! with { Run = () => { e.Run!(); _pages.Refresh(); } }), right: true), "No notifications for a while", small: true);
+            : new PDButton("Pause", () => PDMenu.Below(pause!, _model.PauseTimes().Select(e => e! with { Run = () => { e.Run!(); _pages.Refresh(); } }), right: true), "No notifications for a while", small: true, menu: true);
 
         PDShortcut? shortcut = null;
         shortcut = new PDShortcut("Send Clipboard shortcut", c.Publish.Hotkey, keys =>
@@ -260,7 +260,7 @@ internal sealed class SettingsWindow : PDWindow
         PDButton? mute = null;
         if (live is not null)
             mute = live.IsMuted(now) ? new PDButton("Unmute", () => { _model.Mute(id, null); _pages.Refresh(); }, "Notifications from this topic again", small: true)
-                : new PDButton("Mute…", () => PDMenu.Below(mute!, _model.MuteTimes(id).Select(e => e! with { Run = () => { e.Run!(); _pages.Refresh(); } }), right: true), "No notifications from this topic for a while", small: true);
+                : new PDButton("Mute", () => PDMenu.Below(mute!, _model.MuteTimes(id).Select(e => e! with { Run = () => { e.Run!(); _pages.Refresh(); } }), right: true), "No notifications from this topic for a while", small: true, menu: true);
 
         var pane = new PDPane(
             new PDGroup("Topic", "The channel your devices share: the same server and topic name on each. On a public server anyone who knows the name can read it, so use a long random one.", null,

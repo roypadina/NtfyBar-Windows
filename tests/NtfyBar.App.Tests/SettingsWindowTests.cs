@@ -153,7 +153,7 @@ public class SettingsWindowTests
     });
 
     /// <summary>The same warning should appear when a stored HTTP address is loaded.</summary>
-    [Fact(Skip = "app: the plain HTTP warning is only set after a field changes.")]
+    [Fact]
     public void SavedPlainHttpAddressShowsTheWarningOnOpen() => Run(() =>
     {
         using var app = SignedIn("http://relay.example");
@@ -185,7 +185,7 @@ public class SettingsWindowTests
     });
 
     /// <summary>Device tags accept one word and keep the saved value on invalid edits.</summary>
-    [Fact(Skip = "app: opening General reads the real Windows Send To entry.")]
+    [Fact]
     public void DeviceTagRefusesCommasAndSpaces() => Run(() =>
     {
         using var app = new AppFixture(topics: 0);

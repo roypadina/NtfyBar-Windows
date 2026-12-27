@@ -113,23 +113,7 @@ public class WelcomeTests
         Assert.Equal(2, app.Server.Requests.Count(r => r.Uri.AbsolutePath == PollPath && r.Uri.Query.StartsWith("?poll=1&since=", StringComparison.Ordinal)));
     });
 
-    /// <summary>The welcome window should be able to host its setup and ready sheets.</summary>
-    [Fact(Skip = "app: the auto-sized Welcome window reparents content that still belongs to the window.")]
-    public void WelcomeWindowCanHostTheSetupFlow() => Run(() =>
-    {
-        using var app = new AppFixture(topics: null);
-        using var view = new HiddenView(Welcome.Window(app.Model), Welcome.Width, 720);
-        Fill(view.Content);
-        Connect(view.Content);
-    });
-
-    private static HiddenView Setup(AppFixture app)
-    {
-        // Use the sheets directly so the flow can run while the auto-sized window cannot be constructed.
-        var place = new Border();
-        place.Child = Welcome.Setup(app.Model, () => place.Child = Welcome.Ready(app.Model, () => { }), () => { });
-        return new HiddenView(place, Welcome.Width, 720);
-    }
+    private static HiddenView Setup(AppFixture app) => new(Welcome.Window(app.Model), Welcome.Width, 720);
 
     private static void Fill(DependencyObject root)
     {

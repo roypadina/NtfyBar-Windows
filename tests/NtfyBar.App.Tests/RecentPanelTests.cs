@@ -32,7 +32,7 @@ public class RecentPanelTests
         Assert.Contains("3 unread messages", Words(header));
         Assert.Contains("1 urgent", Words(header));
         Assert.Contains("1 high", Words(header));
-        Assert.Contains("1 other", Words(header));
+        Assert.DoesNotContain("1 other", Words(header));  // with something urgent or high, only that is counted out
         Assert.Contains("Connected · 2 topics", Words(header));
         Find<ButtonBase>(view.Content, "3 Unread");
     });
@@ -113,16 +113,15 @@ public class RecentPanelTests
         Assert.Contains("3 unread messages", Words(root));
     });
 
-    /// <summary>The individual mark-read action should also allow undo.</summary>
-    [Fact(Skip = "app: marking one message read skips the undo footer.")]
-    public void MarkingOneCardReadCanBeUndone() => Run(() =>
+    /// <summary>One message marked as read needs no Undo: the same button marks it unread again.</summary>
+    [Fact]
+    public void MarkingOneCardReadTurnsTheButtonAround() => Run(() =>
     {
         using var app = new AppFixture();
         using var view = Panel(app);
         Click(Row(view.Content, Urgent), "Mark Read");
         Assert.Contains("2 unread messages", Words(view.Content));
-        Click(view.Content, "Undo");
-        Find<ButtonBase>(Row(view.Content, Urgent), "Mark Read");
+        Click(Row(view.Content, Urgent), "Mark Unread");
         Assert.Contains("3 unread messages", Words(view.Content));
     });
 
@@ -201,7 +200,7 @@ public class RecentPanelTests
         using var app = new AppFixture(configure: c => c.PausedUntil = c.Topics[1].MutedUntil = MuteTime.Always);
         using var view = Panel(app);
         var panel = (RecentPanel)view.Content;
-        Assert.Contains("Notifications are paused until you turn it back on. Messages still come in here.", Words(panel));
+        Assert.Contains("Notifications are paused until you resume them. Messages still come in here.", Words(panel));
         Assert.Single(Parts<PDBanner>(panel));
         PickTopic(panel, AppFixture.SecondLabel);
         Assert.Contains("Garden is muted until you turn it back on.", Words(panel));

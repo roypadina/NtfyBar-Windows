@@ -39,7 +39,7 @@ internal sealed class RecentPanel : DockPanel
         PDHint.SetText(_search, "Search titles and messages");
         _search.SetResourceReference(BackgroundProperty, PDColor.Soft);
         _search.Named("Search titles and messages");
-        _search.TextChanged += (_, _) => { _shown = Page; Fill(); };
+        _search.TextChanged += (_, _) => { _shown = Page; MarkButton(); Fill(); };
         var clear = PDButton.OnlyIcon(PDGlyph.Close, "Clear the search", () => _search.Clear(), size: 10);
         (clear.HorizontalAlignment, clear.Width, clear.Height, clear.Margin) = (HorizontalAlignment.Right, 24, 24, new Thickness(0, 0, 3, 0));
         clear.SetBinding(VisibilityProperty, new System.Windows.Data.Binding("Text.Length") { Source = _search, Converter = new Filled() });
@@ -67,6 +67,7 @@ internal sealed class RecentPanel : DockPanel
     }
 
     private readonly Grid _searchBox;
+    private readonly Border _mark = new();
 
     public void Closed()
     {
@@ -134,9 +135,9 @@ internal sealed class RecentPanel : DockPanel
         if (_topic is { } id && Engine.Config.Topic(id) is { } topic && topic.IsMuted(now))
             _bar.Children.Add(new PDBanner($"{topic.DisplayLabel} is muted {MuteTime.Words(topic.MutedUntil!.Value, now)}.", PDGlyph.BellOff, PDRole.Waiting, new PDButton("Unmute", () => _model.Mute(id, null), "Notifications from this topic again", small: true)));
 
-        var unread = Scope().Where(i => !i.Read).ToList();
-        var mark = unread.Count == 0 ? null : new PDButton(Filtered ? $"Mark {unread.Count} Read" : "Mark All Read", () => MarkRead(unread), Filtered ? "Mark what is listed here read" : "Mark every message read", PDButtonKind.Tinted, small: true, glyph: PDGlyph.Check);
-        _bar.Children.Add(PD.Fill(_searchBox, right: mark?.Margin(8)));
+        MarkButton();
+        if (_mark.Parent is Panel fill) fill.Children.Remove(_mark);
+        _bar.Children.Add(PD.Fill(_searchBox, right: _mark));
 
         var ofTopic = _model.Recent.Items.Count(i => !i.Read && (_topic is null || i.Message.Topic.Id == _topic));
         PDChip? pick = null;
@@ -144,6 +145,13 @@ internal sealed class RecentPanel : DockPanel
         _filters.Child = PD.Fill(H(7, new PDChip("All", () => Filter(false), "Show read and unread messages", chosen: !_unreadOnly), new PDChip("Unread", () => Filter(true), "Show unread messages only", ofTopic, _unreadOnly)),
             right: Engine.Config.Topics.Count > 1 ? pick : null);
         _bar.Children.Add(_filters);
+    }
+
+    // On its own: a typed search changes what it marks, and must not rebuild the box the caret is in.
+    private void MarkButton()
+    {
+        var unread = Scope().Where(i => !i.Read).ToList();
+        _mark.Child = unread.Count == 0 ? null : new PDButton(Filtered ? $"Mark {unread.Count} Read" : "Mark All Read", () => MarkRead(unread), Filtered ? "Mark what is listed here read" : "Mark every message read", PDButtonKind.Tinted, small: true, glyph: PDGlyph.Check).Margin(8);
     }
 
     private static string Short(string label) => label.Length > 24 ? label[..23] + "…" : label;

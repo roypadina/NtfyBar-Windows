@@ -452,12 +452,15 @@ internal sealed class ServerFields
 
     private void Changed()
     {
-        _url.Problem = _edit.Type != AuthTypes.None && _edit.Url.Trim().StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? "Plain http sends your password unencrypted." : "";
+        Warn();
         _changed();
     }
 
+    private void Warn() => _url.Problem = _edit.Type != AuthTypes.None && _edit.Url.Trim().StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? "Plain http sends your password unencrypted." : "";
+
     private void Lines()
     {
+        Warn();
         if (_url.Parent is Panel p) p.Children.Remove(_url);
         List<UIElement?> lines =
         [

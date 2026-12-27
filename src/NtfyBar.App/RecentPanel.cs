@@ -220,6 +220,8 @@ internal sealed class RecentPanel : DockPanel
         var title = m.Title is { Length: > 0 } t && !item.Sent ? t : isFile ? AppModel.AttachmentName(item) : OneLine(body);
         var untitled = title == OneLine(body) || (isFile && title == AppModel.AttachmentName(item));
 
+        if (item.Emoji.Length > 0) title = $"{item.Emoji} {title}";
+
         var over = _model.Label(item.Message) + (item.Sent ? " · sent from here" : item.Message.Handling == Handling.Missed ? " · while away" : "");
         var line = V(3);
         if (isFile)
@@ -235,11 +237,11 @@ internal sealed class RecentPanel : DockPanel
         UIElement? facts = null;
         if (open)
         {
-            var words = new[] { m.Date.LocalDateTime.ToString("f"), m.Tags.Count > 0 && !item.Sent ? "tags: " + string.Join(", ", m.Tags) : "", m.PriorityValue switch { 5 => "urgent", 4 => "high priority", 2 => "low priority", 1 => "lowest priority", _ => "" } };
+            var words = new[] { m.Date.LocalDateTime.ToString("f"), item.OtherTags.Count > 0 ? "tags: " + string.Join(", ", item.OtherTags) : "", m.PriorityValue switch { 5 => "urgent", 4 => "high priority", 2 => "low priority", 1 => "lowest priority", _ => "" } };
             facts = V(3, item.Link is { } link ? new PDSelectable(link, PDFont.Meta, PDColor.Accent) : null, Text(string.Join(" · ", words.Where(w => w.Length > 0)), PDFont.Small, PDColor.SecondaryInk, wrap: true));
         }
         // An open message without a title: only its whole text, not its first words twice.
-        var row = new PDRow(Sign(item), open && untitled && !isFile ? "" : title, strong: !item.Read, over: over, when: m.Date.LocalDateTime.ToString("t"), isNew: !item.Read, line: line.Children.Count > 0 ? line : null,
+        var row = new PDRow(Sign(item), open && untitled && !isFile ? item.Emoji : title, strong: !item.Read, over: over, when: m.Date.LocalDateTime.ToString("t"), isNew: !item.Read, line: line.Children.Count > 0 ? line : null,
             actions: Actions(item, isFile), trailing: PDMenu.Button(() => MenuFor(item), "More: mute, delete"), details: facts, titleLines: untitled && !isFile ? 2 : 1)
         {
             Toggle = () => Toggle(item),
@@ -262,6 +264,7 @@ internal sealed class RecentPanel : DockPanel
         {
             5 => new PDSign(Theme.Critical, Theme.OnSignal, PDGlyph.Warning),
             4 => new PDSign(Theme.Warning, Theme.OnSignal, PDGlyph.Important),
+            < 3 when item.Message.Kind == ClipKind.Text => new PDSign(Theme.Info, Theme.OnSignal, PDGlyph.Download),
             _ => new PDSign(Theme.Info, Theme.OnSignal, kind),
         };
     }

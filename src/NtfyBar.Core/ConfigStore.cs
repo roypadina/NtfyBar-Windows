@@ -85,6 +85,7 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
             _log.Error($"config.json unreadable ({e.GetType().Name}); keeping the last good config");
             return null;
         }
+        PlainSecretFound = protector is not null && config.Servers.Any(s => new[] { s.Auth.Pass, s.Auth.Token }.Any(v => v is { Length: > 0 } && !v.StartsWith(SecretPrefix, StringComparison.Ordinal)));
         foreach (var s in config.Servers)
         {
             s.Auth.Pass = Reveal(s.Auth.Pass);
@@ -92,6 +93,9 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
         }
         return config;
     }
+
+    /// <summary>The last <see cref="LoadConfig"/> met a password or token somebody wrote into the file by hand: save it again soon.</summary>
+    public bool PlainSecretFound { get; private set; }
 
     public void SaveConfig(AppConfig config)
     {

@@ -73,6 +73,18 @@ public class RecentTests : IDisposable
         Assert.Empty(new ConfigStore(_dir, new Refuses()).LoadRecent(config));        // another Windows user's file
     }
 
+    [Fact]
+    public void APasswordWrittenByHandIsEncryptedAtTheNextStart()
+    {
+        var store = new ConfigStore(_dir, new Flip());
+        File.WriteAllText(store.ConfigPath, """{"servers":[{"url":"https://ntfy.example","auth":{"type":"token","token":"tk_by_hand"}}],"topics":[]}""");
+        using var engine = new Engine(store);
+        Assert.True(engine.Start());
+        Assert.DoesNotContain("tk_by_hand", File.ReadAllText(store.ConfigPath));
+        Assert.Equal("tk_by_hand", new ConfigStore(_dir, new Flip()).LoadConfig()!.Servers[0].Auth.Token);
+        Assert.Equal("tk_by_hand", engine.Config.Servers[0].Auth.Token);
+    }
+
     [Theory]
     [InlineData("https://a.example/x", "https://a.example/x")]
     [InlineData("file:///c:/windows/system32/calc.exe", null)]

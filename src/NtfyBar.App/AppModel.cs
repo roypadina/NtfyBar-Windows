@@ -332,7 +332,11 @@ internal sealed class AppModel : IDisposable
         return ok;
     }
 
-    private static string Sender(IncomingMessage m) => m.Message.Title is { Length: > 0 } title ? title : m.Topic.DisplayLabel;
+    private static string Sender(IncomingMessage m)
+    {
+        var title = m.Message.Title is { Length: > 0 } t ? t : m.Topic.DisplayLabel;
+        return new RecentItem(m).Emoji is { Length: > 0 } emoji ? $"{emoji} {title}" : title;
+    }
 
     public static string AttachmentName(RecentItem item) => item.Message.Message.Attachment?.Name ?? "Attachment";
 

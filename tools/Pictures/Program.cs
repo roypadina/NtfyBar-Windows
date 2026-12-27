@@ -64,6 +64,7 @@ internal static class Program
     private static readonly (string, Func<FrameworkElement>, double, double, string?)[] All =
     [
         ("panel", () => Panel(Model()), W, H, null),
+        ("panel-mac", () => Panel(Model(then: m => m.Recent.Load([.. m.Recent.Items.Where(i => i.Id is "m1" or "m4" or "m6" or "m7" or "m8")]))), W, H, null),
         ("panel-open", () => Panel(Model(), p => p.Show(open: "m2")), W, H, null),
         ("panel-empty", () => Panel(Model(messages: false)), W, H, null),
         ("panel-new", () => Panel(Model(messages: false, topics: false)), W, H, null),
@@ -118,7 +119,7 @@ internal static class Program
         return content;
     }
 
-    private static AppModel Model(Action<AppConfig>? change = null, bool messages = true, bool topics = true, bool hebrew = false, bool allowed = true, HttpStatusCode answer = HttpStatusCode.OK)
+    private static AppModel Model(Action<AppConfig>? change = null, bool messages = true, bool topics = true, bool hebrew = false, bool allowed = true, HttpStatusCode answer = HttpStatusCode.OK, Action<AppModel>? then = null)
     {
         var store = new ConfigStore(Path.Combine(Work, Guid.NewGuid().ToString("N")));
         var model = new AppModel(store, NullLog.Instance, new MadeUpServer(answer)) { AskWindows = () => allowed };
@@ -139,6 +140,7 @@ internal static class Program
         change?.Invoke(c);
         model.Update(x => (x.Servers, x.Topics, x.Publish, x.DownloadDir, x.LaunchAtLogin, x.PausedUntil) = (c.Servers, c.Topics, c.Publish, c.DownloadDir, c.LaunchAtLogin, c.PausedUntil));
         if (messages && topics) model.Recent.Load(Messages(model.Engine.Config, hebrew));
+        then?.Invoke(model);
         // The made-up server's answers arrive on this thread.
         var until = DateTime.UtcNow.AddMilliseconds(250);
         while (DateTime.UtcNow < until) Application.Current.Dispatcher.Invoke(() => Thread.Sleep(5), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
@@ -148,8 +150,8 @@ internal static class Program
     private static IEnumerable<RecentItem> Messages(AppConfig c, bool hebrew)
     {
         var today = new DateTimeOffset(DateTime.Today.AddHours(19).AddMinutes(33));
-        RecentItem Make(string id, int topic, double hoursAgo, string? title, string text, int priority = 3, bool read = false, ClipKind kind = ClipKind.Text, NtfyAttachment? file = null, Handling handling = Handling.Live, string? click = null, bool saved = false) =>
-            new(new IncomingMessage(c.Topics[topic].ServerId, c.Topics[topic], new NtfyMessage { Id = id, Time = today.AddHours(-hoursAgo).ToUnixTimeSeconds(), Event = "message", Title = title, Message = text, Priority = priority, Attachment = file, Click = click, Tags = ["disk"] }, kind, handling, false, today))
+        RecentItem Make(string id, int topic, double hoursAgo, string? title, string text, int priority = 3, bool read = false, ClipKind kind = ClipKind.Text, NtfyAttachment? file = null, Handling handling = Handling.Live, string? click = null, bool saved = false, string tag = "") =>
+            new(new IncomingMessage(c.Topics[topic].ServerId, c.Topics[topic], new NtfyMessage { Id = id, Time = today.AddHours(-hoursAgo).ToUnixTimeSeconds(), Event = "message", Title = title, Message = text, Priority = priority, Attachment = file, Click = click, Tags = tag.Length > 0 ? [tag] : [] }, kind, handling, false, today))
             { Read = read || handling == Handling.OwnEcho, Path = saved ? @"C:\Users\Sam\Downloads\NtfyBar\" + file!.Name : null };
         if (hebrew)
         {
@@ -159,13 +161,15 @@ internal static class Program
             yield return Make("h4", 0, 2, null, "חשבונית.pdf", kind: ClipKind.File, file: new("חשבונית דצמבר 2026.pdf", "https://ntfy.example/file/h4.pdf", "application/pdf", 88_000, null), saved: true);
             yield break;
         }
-        yield return Make("m1", 1, 0, "Disk almost full", "Volume 1 is at 94%. The nightly snapshot may fail.", 5, click: "https://nas.example/storage");
+        yield return Make("m1", 1, 0, "Disk almost full", "Volume 1 is at 94%. The nightly snapshot may fail.", 5, click: "https://nas.example/storage", tag: "warning");
         yield return Make("m2", 0, 0.4, null, "Meeting notes: move the regatta to Saturday, ask Dana about the sails, and book the harbour for the whole weekend before Friday noon. The second boat needs a new mast; the order takes two weeks.");
         yield return Make("m3", 0, 0.75, null, "", kind: ClipKind.Image, file: new("IMG_2041.jpg", "https://ntfy.example/file/m3.jpg", "image/jpeg", 2_140_000, null), saved: true, read: true);
-        yield return Make("m4", 0, 1.1, "Office PC", "https://example.com/tickets/482", handling: Handling.OwnEcho);
-        yield return Make("m5", 2, 2.2, "Tests failed on feature-branch", "2 of 318 tests failed: SyncTests.testRetry, SyncTests.testBackoff", 4, read: true, handling: Handling.Missed);
-        yield return Make("m6", 3, 21, "Backup finished", "1,204 files, 3.1 GB, no errors.", 2, read: true);
-        yield return Make("m7", 0, 23, null, "", kind: ClipKind.ExpiredAttachment, file: new("floor-plan.pdf", "https://ntfy.example/file/m7.pdf", "application/pdf", 640_000, 1), read: true);
+        yield return Make("m4", 2, 1.1, "main deployed", "Build #482 passed and went live in 3 m 12 s.", click: "https://ci.example/482", tag: "white_check_mark", read: true);
+        yield return Make("m5", 0, 1.3, "Office PC", "https://example.com/tickets/482", handling: Handling.OwnEcho);
+        yield return Make("m6", 3, 1.5, "Backup finished", "1,204 files, 3.1 GB, no errors.", 2, read: true, tag: "floppy_disk");
+        yield return Make("m7", 1, 2.2, "Door sensor offline", "Front door sensor hasn't reported for 15 minutes.", 4, read: true, handling: Handling.Missed, tag: "door");
+        yield return Make("m8", 2, 21, "Tests failed on feature-branch", "2 of 318 tests failed: SyncTests.testRetry, SyncTests.testBackoff", 4, read: true, tag: "x");
+        yield return Make("m9", 0, 23, null, "", kind: ClipKind.ExpiredAttachment, file: new("floor-plan.pdf", "https://ntfy.example/file/m9.pdf", "application/pdf", 640_000, 1), read: true);
     }
 
     /// <summary>Answers a stream with "open" and then stays quiet, or refuses.</summary>

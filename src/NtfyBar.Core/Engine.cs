@@ -92,9 +92,22 @@ public sealed class Engine : IDisposable
         var loaded = _store.LoadConfig();
         if (loaded is not null) Config = loaded;
         _configInvalid = loaded is null;
+        if (loaded is not null && _store.PlainSecretFound) ProtectSecrets(loaded);
         _cursors = _store.LoadState();
         ApplyStreams();
         return loaded is not null;
+    }
+
+    private void ProtectSecrets(AppConfig config)
+    {
+        try
+        {
+            _store.SaveConfig(config);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _log.Warn($"config.json holds a readable password and could not be saved again: {e.GetType().Name}");
+        }
     }
 
     /// <summary>Re-reads config.json. Invalid → keeps the current config and returns false.</summary>

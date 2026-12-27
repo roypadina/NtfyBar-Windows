@@ -18,6 +18,10 @@ public sealed class AppConfig
     /// <summary>Where received files go. Default <c>%USERPROFILE%\Downloads\NtfyBar</c>.</summary>
     public string DownloadDir { get; set; } = DefaultDownloadDir;
     public bool LaunchAtLogin { get; set; }
+    /// <summary>No notifications until then, for every topic; <see cref="MuteTime.Always"/> = until resumed. Copying and saving go on.</summary>
+    public DateTimeOffset? PausedUntil { get; set; }
+
+    public bool IsPaused(DateTimeOffset now) => PausedUntil > now;
 
     public static string DefaultDownloadDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "NtfyBar");
@@ -39,6 +43,7 @@ public sealed class AppConfig
             Publish = o.TryGetProperty("publish", out var p) ? PublishSettings.FromJson(p) : new PublishSettings(),
             DownloadDir = string.IsNullOrWhiteSpace(dir) ? DefaultDownloadDir : dir,
             LaunchAtLogin = o.Get("launchAtLogin", false),
+            PausedUntil = o.Get<DateTimeOffset?>("pausedUntil", null),
         };
     }
 }
@@ -121,12 +126,21 @@ public sealed partial class TopicConfig
     public bool CopyAttachment { get; set; }
     /// <summary>Catch-up messages (older than the freshness window) act like live ones.</summary>
     public bool ProcessMissed { get; set; }
+    /// <summary>No notifications from this topic until then; copying and saving go on.</summary>
+    public DateTimeOffset? MutedUntil { get; set; }
+
+    public bool IsMuted(DateTimeOffset now) => MutedUntil > now;
+
+    public TopicConfig Copy() => (TopicConfig)MemberwiseClone();
 
     [JsonIgnore]
     public string DisplayLabel => Label.Length == 0 ? "Untitled topic" : Label;
 
     /// <summary>ntfy topic names: a comma would subscribe a second topic, <c>/</c> or <c>?</c> would inject into the URL.</summary>
     public static bool IsValidTopicName(string? name) => name is not null && TopicName().IsMatch(name);
+
+    /// <summary>A name nobody can guess: on a public server the name is all that protects a topic.</summary>
+    public static string RandomName() => "ntfybar-" + System.Security.Cryptography.RandomNumberGenerator.GetString("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789", 20);
 
     [GeneratedRegex("^[-_A-Za-z0-9]{1,64}$")]
     private static partial Regex TopicName();
@@ -146,6 +160,7 @@ public sealed partial class TopicConfig
             DownloadAttachments = o.Get("downloadAttachments", d.DownloadAttachments),
             CopyAttachment = o.Get("copyAttachment", d.CopyAttachment),
             ProcessMissed = o.Get("processMissed", d.ProcessMissed),
+            MutedUntil = o.Get<DateTimeOffset?>("mutedUntil", null),
         };
     }
 }

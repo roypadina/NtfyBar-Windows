@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Windows.Forms;
 using NtfyBar.Core;
 
 namespace NtfyBar.App;
@@ -34,7 +35,7 @@ internal sealed class HotKey : NativeWindow, IDisposable
         if (!RegisterHotKey(hotKey.Handle, Id, modifiers | ModNoRepeat, key))
         {
             hotKey.DestroyHandle();
-            error = $"{spec} is already used by another app";
+            error = $"Another app already uses {spec.Replace("+", " + ")}";
             return null;
         }
         error = null;

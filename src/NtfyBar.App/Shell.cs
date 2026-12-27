@@ -12,7 +12,7 @@ internal static class Shell
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValue = "NtfyBar";
 
-    private static string ExePath => Environment.ProcessPath ?? Application.ExecutablePath;
+    private static string ExePath => Environment.ProcessPath ?? throw new InvalidOperationException("no process path");
 
     public static string SendToShortcut =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SendTo), "NtfyBar.lnk");
@@ -67,6 +67,9 @@ internal static class Shell
 
     /// <summary>Explorer with the file selected.</summary>
     public static void Reveal(string path) => Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\""));
+
+    /// <summary>A web page in the browser. The address was checked (<see cref="RecentItem.Link"/>): only http(s) gets here.</summary>
+    public static bool Browse(string url) => Start(new ProcessStartInfo(url) { UseShellExecute = true });
 
     public static void OpenFolder(string dir)
     {

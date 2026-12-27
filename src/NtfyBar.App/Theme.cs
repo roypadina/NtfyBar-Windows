@@ -1,0 +1,62 @@
+using System.Windows;
+using System.Windows.Media.Imaging;
+using PadinaDesign;
+
+namespace NtfyBar.App;
+
+/// <summary>What the shared look has no part for: this app's indigo and the colours of a message's priority (the Mac app's values).</summary>
+internal static class Theme
+{
+    public const string Info = "NB.Info", Warning = "NB.Warning", Critical = "NB.Critical", OnSignal = "NB.SignalInk";
+
+    /// <param name="dark">null: as Windows is. Set for pictures.</param>
+    public static void Start(Application app, bool? dark = null)
+    {
+        PDLook.Add(Info, 0x006A85, 0x3DE1FF);
+        PDLook.Add(Warning, 0x9A5B00, 0xFFB224);
+        PDLook.Add(Critical, 0xC41E17, 0xFF5A4E);
+        PDLook.Add(OnSignal, 0xFFFFFF, 0x0D1221);
+        PDLook.Start(app, "NtfyBar", new PDAccent(0x4A41BD, 0xB4BCFF), Picture(), dark);
+    }
+
+    private static BitmapFrame Picture()
+    {
+        using var stream = Resource();
+        var decoder = new IconBitmapDecoder(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+        return decoder.Frames.OrderByDescending(f => f.PixelWidth).First();
+    }
+
+    /// <summary>The tray icon at the size Windows asks for, with a dot while something is unread.</summary>
+    public static System.Drawing.Icon Tray(bool dot)
+    {
+        var size = System.Windows.Forms.SystemInformation.SmallIconSize;
+        using var stream = Resource();
+        using var icon = new System.Drawing.Icon(stream, size);
+        if (!dot) return (System.Drawing.Icon)icon.Clone();
+        using var picture = icon.ToBitmap();
+        using (var g = System.Drawing.Graphics.FromImage(picture))
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            float d = size.Width * 0.5f, x = size.Width - d;
+            using var edge = new System.Drawing.SolidBrush(System.Drawing.Color.White);
+            using var fill = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(0xE5, 0x48, 0x2F));
+            g.FillEllipse(edge, x, 0, d - 0.5f, d - 0.5f);
+            g.FillEllipse(fill, x + 1, 1, d - 2.5f, d - 2.5f);
+        }
+        var handle = picture.GetHicon();
+        try
+        {
+            using var made = System.Drawing.Icon.FromHandle(handle);
+            return (System.Drawing.Icon)made.Clone();
+        }
+        finally
+        {
+            DestroyIcon(handle);
+        }
+    }
+
+    private static Stream Resource() => typeof(Theme).Assembly.GetManifestResourceStream("NtfyBar.ico")!;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool DestroyIcon(nint handle);
+}

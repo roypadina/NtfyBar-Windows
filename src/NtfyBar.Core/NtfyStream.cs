@@ -28,8 +28,8 @@ public sealed record StreamStatus(StreamState State, int HttpStatus = 0, DateTim
         StreamState.Connected => "Connected",
         StreamState.Connecting => "Connecting…",
         StreamState.Reconnecting => "Reconnecting…",
-        StreamState.AuthFailed => $"Sign-in rejected (HTTP {HttpStatus}) — check Settings",
-        StreamState.Redirected => $"Server redirected (HTTP {HttpStatus}) — enter the final URL in Settings",
+        StreamState.AuthFailed => "The server refused the sign-in",
+        StreamState.Redirected => "The server moved to another address",
         _ => "Stopped",
     };
 }

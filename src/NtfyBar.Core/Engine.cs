@@ -15,13 +15,13 @@ public sealed record ConnectionResult(ConnectionCheck Check, int HttpStatus = 0)
 {
     public string Describe() => Check switch
     {
-        ConnectionCheck.Ok => "OK: the server answered and accepted the sign-in",
-        ConnectionCheck.NotAllowed when HttpStatus == 401 => "Not allowed: sign-in rejected (HTTP 401), check user, password or token",
-        ConnectionCheck.NotAllowed => $"Not allowed: no read access to a topic (HTTP {HttpStatus})",
-        ConnectionCheck.Unreachable => "Unreachable: no answer from the server",
-        ConnectionCheck.Redirected => $"The server redirected (HTTP {HttpStatus}): enter the final URL",
-        ConnectionCheck.InvalidUrl => "The server URL is not valid (example: https://ntfy.example)",
-        _ => $"The server answered HTTP {HttpStatus}",
+        ConnectionCheck.Ok => "The server answered and accepted the sign-in.",
+        ConnectionCheck.NotAllowed when HttpStatus == 401 => "The server refused the sign-in. Check the username and password, or the token.",
+        ConnectionCheck.NotAllowed => "This sign-in may not read the topic. Check the topic name, or ask whoever runs the server.",
+        ConnectionCheck.Unreachable => "No answer from the server. Check the address and your connection.",
+        ConnectionCheck.Redirected => "The server sends us to another address. Enter that one, for example https instead of http.",
+        ConnectionCheck.InvalidUrl => "That is not a server address. Example: https://ntfy.example",
+        _ => $"The server answered with an error (HTTP {HttpStatus}). Is it an ntfy server?",
     };
 }
 

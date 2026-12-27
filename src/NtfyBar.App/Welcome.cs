@@ -1,0 +1,107 @@
+using System.Windows;
+using System.Windows.Controls;
+using NtfyBar.Core;
+using PadinaDesign;
+using static PadinaDesign.PD;
+
+namespace NtfyBar.App;
+
+/// <summary>First start: the server, the sign-in and one topic, tried out before they are saved; then where to find the app.</summary>
+internal static class Welcome
+{
+    public const double Width = 520;
+
+    public static PDWindow Window(AppModel model)
+    {
+        PDWindow? w = null;
+        var place = new Border();
+        place.Child = Setup(model, done: () => place.Child = Ready(model, () => w!.Close()), later: () => w!.Close());
+        w = new PDWindow("Welcome", place, Width);
+        return w;
+    }
+
+    internal static PDSetupSheet Setup(AppModel model, Action done, Action later, Action<ServerEdit>? fill = null)
+    {
+        var known = model.Engine.Config.Servers.FirstOrDefault();
+        var edit = new ServerEdit(known ?? new ServerConfig());
+        fill?.Invoke(edit);
+        var (topic, shared) = ("", true);
+        var said = V(0);
+        PDButton? connect = null, anyway = null;
+        PDField? name = null;
+        void Say(string words, PDRole? role = null)
+        {
+            said.Children.Clear();
+            if (words.Length > 0) said.Children.Add(role is { } r ? new PDBanner(words, r == PDRole.Ready ? PDGlyph.Check : PDGlyph.Warning, r) : Text(words, PDFont.Body, PDColor.SecondaryInk).Margin(4));
+            said.Margin = new Thickness(0, words.Length > 0 ? 16 : 0, 0, 0);
+        }
+        void Changed()
+        {
+            anyway!.Visibility = Visibility.Collapsed;
+            Say("");
+        }
+        anyway = new PDButton("Save Anyway", () => Save(), "Keep these settings and try again later") { Visibility = Visibility.Collapsed };
+        connect = new PDButton("Connect", Connect, "Test the connection, then start (Enter)", PDButtonKind.Filled) { IsDefault = true };
+        name = new PDField("Name", "", s => { topic = s.Trim(); Changed(); }, "the same as on your phone", mono: true);
+        var server = new ServerFields(edit, Changed, "Your server", "Your own ntfy server, or the public one. The sign-in is stored encrypted for your Windows account.");
+        return new PDSetupSheet("Welcome to NtfyBar", "Send text, pictures and files from your phone and have them on this PC's clipboard, and the other way round.",
+            V(0, V(18, server.Group,
+                new PDGroup("One topic", "A topic is the channel your devices share. Whoever knows its name can use it, so pick one nobody can guess.", null, name,
+                    new PDToggle("Share the clipboard", true, on => shared = on, "Copies text that arrives, and saves and copies files."))), said),
+            [anyway, connect], leading: new PDButton("Later", later, "Close. The bell by the clock brings you back.", PDButtonKind.Plain) { HorizontalAlignment = HorizontalAlignment.Left }, sign: new Image { Source = PDLook.AppIcon, Width = 52, Height = 52, VerticalAlignment = VerticalAlignment.Top });
+
+        async void Connect()
+        {
+            if (Check() is not { } s) return;
+            connect!.IsEnabled = false;
+            Say("Asking the server…");
+            var r = await model.Engine.TestConnectionAsync(s, [topic]);
+            connect.IsEnabled = true;
+            if (r.Check == ConnectionCheck.Ok) { Save(); return; }
+            Say(r.Describe(), PDRole.Fix);
+            if (r.Check is ConnectionCheck.Unreachable or ConnectionCheck.NotAllowed or ConnectionCheck.HttpError) anyway!.Visibility = Visibility.Visible;
+        }
+
+        ServerConfig? Check()
+        {
+            var (s, missing) = edit.Build();
+            name!.Problem = "";
+            if (s is null) { Say(missing, PDRole.Fix); return null; }
+            if (TopicConfig.IsValidTopicName(topic)) return s;
+            name.Problem = topic.Length == 0 ? "Enter the topic's name." : "Letters, digits, - and _ only, up to 64.";
+            name.Box.Focus();
+            return null;
+        }
+
+        void Save()
+        {
+            if (Check() is not { } s) return;
+            var problem = model.Update(c =>
+            {
+                var at = c.Servers.FindIndex(x => x.Id == s.Id);
+                if (at < 0) c.Servers.Add(s); else c.Servers[at] = s;
+                var t = c.Topics.FirstOrDefault(x => x.ServerId == s.Id && x.Topic == topic);
+                if (t is null) c.Topics.Add(t = new TopicConfig { ServerId = s.Id, Topic = topic, Label = shared ? "Clipboard" : "Messages" });
+                t.CopyToClipboard = t.DownloadAttachments = t.CopyAttachment = shared;
+                c.Publish.LastTopicId ??= t.Id;
+            });
+            if (problem.Length > 0) Say(problem, PDRole.Fix); else done();
+        }
+    }
+
+    internal static PDSetupSheet Ready(AppModel model, Action close)
+    {
+        UIElement Point(string glyph, string title, string text) => PD.Fill(V(1, Text(title, PDFont.Title), Text(text, PDFont.Body, PDColor.SecondaryInk, wrap: true)), left: new PDSign(PDRole.News, glyph, 34).Margin(0, 2, 14));
+        var keys = model.Engine.Config.Publish.Hotkey;
+        PDToggle? start = null;
+        start = new PDToggle("Start with Windows", model.Engine.Config.LaunchAtLogin, on => { if (model.SetAutostart(on)) model.Try(c => c.LaunchAtLogin = on); else start!.On = !on; }, "NtfyBar must run to get messages.");
+        return new PDSetupSheet("NtfyBar is ready", "It listens to your topic from now on.",
+            V(18,
+                Point(PDGlyph.Bell, "The bell is by the clock", "Maybe behind the ^ arrow: drag it onto the taskbar to keep it in sight. Click it for your messages, right-click it for the menu."),
+                Point(PDGlyph.Clipboard, "Send what you copied", keys.Length > 0 ? $"Press {keys.Replace("+", " + ")} in any app, or use Send Clipboard." : "Use Send Clipboard in the panel."),
+                Point(PDGlyph.File, "Send files", "Click the bell, then Publish, and drop them there."),
+                new PDGroup("", start)),
+            [new PDButton("Open Settings", () => { close(); model.ShowSettings("Topics"); }, "More topics, and what each one does"), new PDButton("Done", close, "Close this window (Enter)", PDButtonKind.Filled) { IsDefault = true, IsCancel = true }],
+            sign: new Image { Source = PDLook.AppIcon, Width = 52, Height = 52, VerticalAlignment = VerticalAlignment.Top });
+    }
+}

@@ -1,5 +1,7 @@
+using System.Windows;
 using Microsoft.Toolkit.Uwp.Notifications;
 using NtfyBar.Core;
+using PadinaDesign;
 
 namespace NtfyBar.App;
 
@@ -22,7 +24,8 @@ internal static class Program
             SingleInstance.Forward(args);
             return;
         }
-        ApplicationConfiguration.Initialize();
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        Theme.Start(app);
         if (uninstall)
         {
             Uninstall(running: !first);
@@ -30,16 +33,26 @@ internal static class Program
         }
 
         var log = new FileLog(FileLog.DefaultDirectory);
-        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-        Application.ThreadException += (_, e) => Report(log, e.Exception);
+        app.DispatcherUnhandledException += (_, e) =>
+        {
+            Report(log, e.Exception);
+            e.Handled = true;
+        };
         AppDomain.CurrentDomain.UnhandledException += (_, e) => log.Error($"fatal error: {Describe(e.ExceptionObject as Exception)}");
         TaskScheduler.UnobservedTaskException += (_, e) =>
         {
             log.Error($"unobserved task error: {Describe(e.Exception)}");
             e.SetObserved();
         };
-        using var tray = new TrayContext(args, log);
-        Application.Run(tray);
+        AppModel? model = null;
+        app.Startup += (_, _) =>
+        {
+            model = new AppModel(new ConfigStore(protector: new DpapiProtector(), log: log), log);
+            model.Start(args);
+        };
+        app.Exit += (_, _) => model?.Dispose();
+        app.SessionEnding += (_, _) => app.Shutdown();
+        app.Run();
     }
 
     /// <summary>A UI-thread exception: logged, at most one toast a minute, the app keeps running (never a dialog loop).</summary>
@@ -69,7 +82,7 @@ internal static class Program
     {
         if (running)
         {
-            MessageBox.Show("Quit NtfyBar from its tray menu first, then run this again.", "NtfyBar", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            PDWindow.Tell(null, "NtfyBar is still running", "Quit it from its menu by the clock first, then run this again.");
             return;
         }
         var failed = new List<string>();
@@ -89,10 +102,9 @@ internal static class Program
                 failed.Add($"{what} ({e.GetType().Name})");
             }
         }
-        MessageBox.Show(failed.Count == 0
-                ? "Removed Start with Windows, the Send To entry and the notification registration.\n\n" +
-                  @"To finish, delete the NtfyBar folder, plus %APPDATA%\NtfyBar (settings) and %LOCALAPPDATA%\NtfyBar (logs) unless you want to keep them."
-                : "Could not remove: " + string.Join(", ", failed),
-            "NtfyBar", MessageBoxButtons.OK, failed.Count == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+        if (failed.Count == 0)
+            PDWindow.Tell(null, "Almost done", "Start with Windows, the Send To entry and the notification registration are removed.\n\n" +
+                @"To finish, delete the NtfyBar folder, plus %APPDATA%\NtfyBar (settings and messages) and %LOCALAPPDATA%\NtfyBar (logs) unless you want to keep them.");
+        else PDWindow.Tell(null, "Not everything could be removed", string.Join(", ", failed));
     }
 }

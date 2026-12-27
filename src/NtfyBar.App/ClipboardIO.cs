@@ -1,6 +1,8 @@
 using System.Collections.Specialized;
+using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using System.Windows.Forms;
 using NtfyBar.Core;
 
 namespace NtfyBar.App;

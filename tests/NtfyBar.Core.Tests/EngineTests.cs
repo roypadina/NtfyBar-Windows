@@ -207,7 +207,7 @@ public class EngineTests
         rig.Server.NextStatus(401);
         var rejected = await rig.Engine.TestConnectionAsync(server, ["example-topic"]);
         Assert.Equal((ConnectionCheck.NotAllowed, 401), (rejected.Check, rejected.HttpStatus));
-        Assert.Contains("sign-in rejected", rejected.Describe());
+        Assert.Contains("refused the sign-in", rejected.Describe());
         rig.Server.NextStatus(301);
         Assert.Equal(ConnectionCheck.Redirected, (await rig.Engine.TestConnectionAsync(server, ["example-topic"])).Check);
         Assert.Equal(ConnectionCheck.InvalidUrl, (await rig.Engine.TestConnectionAsync(new ServerConfig { Url = "ftp://x" }, [])).Check);
@@ -219,7 +219,7 @@ public class EngineTests
         using var rig = new Rig();
         var engine = new Engine(rig.Store, rig.Log, new FakeHandler(_ => throw new HttpRequestException(HttpRequestError.NameResolutionError)));
         var r = await engine.TestConnectionAsync(rig.Config.Servers[0], []);
-        Assert.Equal("Unreachable: no answer from the server", r.Describe());
+        Assert.Equal("No answer from the server. Check the address and your connection.", r.Describe());
         engine.Dispose();
     }
 

@@ -56,6 +56,8 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
     public string Directory { get; } = directory ?? DefaultDirectory;
     public string ConfigPath => Path.Combine(Directory, "config.json");
     public string StatePath => Path.Combine(Directory, "state.json");
+    /// <summary>The panel's messages, encrypted like the secrets: their text can be anything that was ever on a clipboard.</summary>
+    public string RecentPath => Path.Combine(Directory, "recent.dat");
 
     public static string DefaultDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NtfyBar");
@@ -122,6 +124,29 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
     public void SaveState(IReadOnlyDictionary<Guid, StreamCursor> state) =>
         WriteAtomic(StatePath, JsonSerializer.Serialize(state, Json.Options));
 
+    /// <summary>Newest first; topics that are gone take their messages with them. Missing or broken file → none.</summary>
+    public List<RecentItem> LoadRecent(AppConfig config)
+    {
+        try
+        {
+            if (!File.Exists(RecentPath)) return [];
+            var bytes = File.ReadAllBytes(RecentPath);
+            var stored = JsonSerializer.Deserialize<List<StoredRecent>>(protector is null ? bytes : protector.Unprotect(bytes), Json.Compact) ?? [];
+            return [.. stored.Select(r => r.ToItem(config)).OfType<RecentItem>()];
+        }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or CryptographicException or NotSupportedException)
+        {
+            _log.Warn($"recent.dat unreadable ({e.GetType().Name}); starting without earlier messages");
+            return [];
+        }
+    }
+
+    public void SaveRecent(IEnumerable<RecentItem> items)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(items.Select(StoredRecent.From).ToList(), Json.Compact);
+        WriteAtomic(RecentPath, protector is null ? bytes : protector.Protect(bytes));
+    }
+
     private string Hide(string plain) =>
         protector is null || plain.StartsWith(SecretPrefix, StringComparison.Ordinal)
             ? plain
@@ -141,11 +166,13 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
         }
     }
 
-    private void WriteAtomic(string path, string text)
+    private void WriteAtomic(string path, string text) => WriteAtomic(path, new UTF8Encoding(false).GetBytes(text));
+
+    private void WriteAtomic(string path, byte[] bytes)
     {
         System.IO.Directory.CreateDirectory(Directory);
         var tmp = path + ".tmp";
-        File.WriteAllText(tmp, text);
+        File.WriteAllBytes(tmp, bytes);
         File.Move(tmp, path, overwrite: true);
     }
 }

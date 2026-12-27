@@ -29,6 +29,23 @@ internal static class Toasts
         ToastNotificationManagerCompat.OnActivated += e => ui.Post(_ => onActivated(ToastArguments.Parse(e.Argument)), null);
     }
 
+    /// <summary>What Windows' own settings say about our notifications; null when it cannot tell.</summary>
+    public static bool? Allowed
+    {
+        get
+        {
+            try
+            {
+                return ToastNotificationManagerCompat.CreateToastNotifier().Setting == Windows.UI.Notifications.NotificationSetting.Enabled;
+            }
+            catch (Exception e)
+            {
+                _log.Warn($"notification setting unknown: {e.GetType().Name}");
+                return null;
+            }
+        }
+    }
+
     /// <summary>
     /// Up to 2 buttons (more are ignored). A toast with the same <paramref name="tag"/> replaces the
     /// previous one (multi-file bursts). <paramref name="silent"/> = no sound.

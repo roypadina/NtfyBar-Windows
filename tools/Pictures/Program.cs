@@ -1,8 +1,5 @@
 using System.IO;
 using System.Net;
-using System.Net.Http;
-using System.Text;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using NtfyBar.App;
@@ -171,39 +168,5 @@ internal static class Program
         yield return Make("m7", 1, 2.2, "Door sensor offline", "Front door sensor hasn't reported for 15 minutes.", 4, read: true, handling: Handling.Missed, tag: "door");
         yield return Make("m8", 2, 21, "Tests failed on feature-branch", "2 of 318 tests failed: SyncTests.testRetry, SyncTests.testBackoff", 4, read: true, tag: "x");
         yield return Make("m9", 0, 23, null, "", kind: ClipKind.ExpiredAttachment, file: new("floor-plan.pdf", "https://ntfy.example/file/m9.pdf", "application/pdf", 640_000, 1), read: true);
-    }
-
-    /// <summary>Answers a stream with "open" and then stays quiet, or refuses.</summary>
-    private sealed class MadeUpServer(HttpStatusCode answer) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => Task.FromResult(new HttpResponseMessage(answer)
-        {
-            RequestMessage = request,
-            Content = answer == HttpStatusCode.OK ? new StreamContent(new Open()) : new StringContent(""),
-        });
-
-        private sealed class Open : Stream
-        {
-            private readonly MemoryStream _first = new(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { id = "o", time = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), @event = "open", topic = "x" }) + "\n"));
-
-            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
-            {
-                var n = _first.Read(buffer.Span);
-                if (n == 0) await Task.Delay(Timeout.Infinite, ct);
-                return n;
-            }
-
-            public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) => ReadAsync(buffer.AsMemory(offset, count), ct).AsTask();
-            public override int Read(byte[] buffer, int offset, int count) => _first.Read(buffer, offset, count);
-            public override bool CanRead => true;
-            public override bool CanSeek => false;
-            public override bool CanWrite => false;
-            public override long Length => throw new NotSupportedException();
-            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-            public override void Flush() { }
-            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-            public override void SetLength(long value) => throw new NotSupportedException();
-            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-        }
     }
 }

@@ -22,6 +22,7 @@
     <ProjectReference Include="..\..\external\PadinaDesignSystem\windows\PadinaDesign\PadinaDesign.csproj" />
     <PackageReference Include="Microsoft.Toolkit.Uwp.Notifications" Version="7.1.3" />
     <InternalsVisibleTo Include="Pictures" />
+    <InternalsVisibleTo Include="NtfyBar.App.Tests" />
   </ItemGroup>
 
   <ItemGroup>

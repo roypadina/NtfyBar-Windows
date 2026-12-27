@@ -5,6 +5,8 @@ public sealed class RecentItem(IncomingMessage message)
 {
     public const int LabelChars = 60;
 
+    private readonly (string Emoji, IReadOnlyList<string> OtherTags) _tags = SplitTags(message.Message.Tags);
+
     public IncomingMessage Message { get; } = message;
     public string Id => Message.Message.Id;
     /// <summary>Text to copy: the message for <see cref="ClipKind.Text"/>; the downloaded text for <see cref="ClipKind.TextAttachment"/> (null until fetched).</summary>
@@ -14,6 +16,19 @@ public sealed class RecentItem(IncomingMessage message)
     /// <summary>Own messages count as read.</summary>
     public bool Read { get; set; } = message.Handling == Handling.OwnEcho;
     public bool Sent => Message.Handling == Handling.OwnEcho;
+
+    /// <summary>Emoji to show before the title, separated by spaces. Empty when there are none.</summary>
+    public string Emoji => _tags.Emoji;
+    /// <summary>Plain tags with the sender's device tag omitted if it comes first.</summary>
+    public IReadOnlyList<string> OtherTags => _tags.OtherTags;
+
+    private static (string Emoji, IReadOnlyList<string> OtherTags) SplitTags(IReadOnlyList<string> tags)
+    {
+        if (tags is [var first, ..] && (first == "maccyplus" || first?.StartsWith("ntfybar-", StringComparison.Ordinal) == true))
+            tags = [.. tags.Skip(1)];
+        var (emoji, otherTags) = Core.Emoji.Split(tags);
+        return (string.Join(' ', emoji), otherTags);
+    }
 
     /// <summary>The page the message points to; only http(s): anything else could start a program here.</summary>
     public string? Link => Web(Message.Message.Click) ?? Message.Message.Actions.Where(a => a.Action == "view").Select(a => Web(a.Url)).FirstOrDefault(u => u is not null);

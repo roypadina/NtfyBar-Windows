@@ -135,3 +135,6 @@ Live tests against ntfy.sh (random throwaway topic): `NTFYBAR_LIVE_TEST=1 dotnet
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+Emoji shortcodes come from [ntfy](https://github.com/binwiederhier/ntfy) (Apache-2.0) and
+[GitHub gemoji](https://github.com/github/gemoji) (MIT).

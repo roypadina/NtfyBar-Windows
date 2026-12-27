@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="NtfyBar.Core.Tests" />
+    <EmbeddedResource Include="Resources/emoji.txt" />
   </ItemGroup>
 
 </Project>

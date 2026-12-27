@@ -250,6 +250,23 @@ public class RecentPanelTests
         AssertSelected(view.Content, High);
     });
 
+    /// <summary>The header shrinks to one line down the list, and is whole again at the first message.</summary>
+    [Fact]
+    public void HeaderShrinksDownTheList() => Run(() =>
+    {
+        using var app = new AppFixture();
+        LoadMessages(app);
+        using var view = new HiddenView(new RecentPanel(app.Model), RecentPanel.Width0, 330);
+        double Height() => Assert.Single(Parts<PDHeader>(view.Content)).ActualHeight;
+        var whole = Height();
+        Assert.True(whole > 90);
+        for (var i = 0; i < 5; i++) PressKey(view, Key.Down);
+        Assert.Equal(48, Height());
+        for (var i = 0; i < 4; i++) PressKey(view, Key.Up);
+        AssertSelected(view.Content, Urgent);
+        Assert.Equal(whole, Height());
+    });
+
     private static HiddenView Panel(AppFixture app, bool messages = true)
     {
         if (messages) LoadMessages(app);

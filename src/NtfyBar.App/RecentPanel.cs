@@ -16,9 +16,9 @@ internal sealed class RecentPanel : DockPanel
     private const int Page = 40;
 
     private readonly AppModel _model;
-    private readonly ContentControl _header = new() { Focusable = false }, _footer = new() { Focusable = false };
+    private readonly ContentControl _footer = new() { Focusable = false };
     private readonly PDStack _bar = V(8), _list = V(6);
-    private readonly ScrollViewer _scroll;
+    private readonly PDPanelList _body;
     private readonly TextBox _search = new() { MinHeight = 30, Height = 30, Padding = new Thickness(31, 4, 26, 5), FontSize = 13.5 };
     private readonly Border _filters = new();
     private readonly PDLater _undoGone;
@@ -48,20 +48,17 @@ internal sealed class RecentPanel : DockPanel
         _searchBox = new Grid { Children = { _search, glass, clear } };
 
         _list.Margin = new Thickness(14, 0, 14, 14);
-        _scroll = new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
-        _scroll.ScrollChanged += (_, e) =>
+        _body = new PDPanelList(_list) { Bar = new Border { Child = _bar, Padding = new Thickness(14, 10, 14, 8) } };
+        _body.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, e) =>
         {
-            if (_shown >= _items.Count || e.VerticalOffset + e.ViewportHeight < e.ExtentHeight - 200) return;
+            if (e.OriginalSource is not PDScroll || _shown >= _items.Count || e.VerticalOffset + e.ViewportHeight < e.ExtentHeight - 200) return;
             _shown += Page;
             Dispatcher.BeginInvoke(Fill);
-        };
-        var top = V(0, _header, new Border { Child = _bar, Padding = new Thickness(14, 10, 14, 8) });
+        }));
         var foot = new Border { Child = _footer, Padding = new Thickness(14, 10, 14, 11), BorderThickness = new Thickness(0, 1, 0, 0) }.Color(Border.BorderBrushProperty, PDColor.Stroke);
-        SetDock(top, Dock.Top);
         SetDock(foot, Dock.Bottom);
-        Children.Add(top);
         Children.Add(foot);
-        Children.Add(_scroll);
+        Children.Add(_body);
         _model.Changed += Refresh;
         Refresh();
     }
@@ -110,7 +107,7 @@ internal sealed class RecentPanel : DockPanel
         var problem = state is { State: StreamState.AuthFailed or StreamState.Redirected or StreamState.Reconnecting };
         var status = state is null ? on == 0 && Engine.Config.Topics.Count > 0 ? "Every topic is off" : "Not connected yet"
             : state.IsTerminal ? "Not connected" : $"{state.Describe()} · {on} topic{(on == 1 ? "" : "s")}";
-        _header.Content = new PDHeader(unread.Count > 0 ? $"{unread.Count} unread message{(unread.Count == 1 ? "" : "s")}" : on == 0 && Engine.Config.Topics.Count == 0 ? "Not set up yet" : _model.Recent.Items.Count == 0 ? "No messages yet" : "All read",
+        _body.Header = new PDHeader(unread.Count > 0 ? $"{unread.Count} unread message{(unread.Count == 1 ? "" : "s")}" : on == 0 && Engine.Config.Topics.Count == 0 ? "Not set up yet" : _model.Recent.Items.Count == 0 ? "No messages yet" : "All read",
             counts, Engine.Config.Topics.Count == 0 ? "" : status, problem, () => Engine.ReconnectAll(), "Reconnect now (Ctrl+R)", _model.TrayMenu,
             string.Join(", ", counts.Select(c => $"{c.Count} {c.Words}")));
     }
@@ -162,7 +159,7 @@ internal sealed class RecentPanel : DockPanel
     {
         (_unreadOnly, _shown) = (unreadOnly, Page);
         Refresh();
-        _scroll.ScrollToTop();
+        _body.Offset = 0;
     }
 
     private IEnumerable<PDMenuEntry?> TopicMenu()
@@ -170,7 +167,7 @@ internal sealed class RecentPanel : DockPanel
         PDMenuEntry Entry(string title, Guid? id)
         {
             var unread = _model.Recent.Items.Count(i => !i.Read && (id is null || i.Message.Topic.Id == id));
-            return new(title, () => { (_topic, _shown) = (id, Page); Refresh(); _scroll.ScrollToTop(); }, unread > 0 ? $"{unread}" : "", On: _topic == id);
+            return new(title, () => { (_topic, _shown) = (id, Page); Refresh(); _body.Offset = 0; }, unread > 0 ? $"{unread}" : "", On: _topic == id);
         }
         yield return Entry("All Topics", null);
         yield return null;
@@ -450,7 +447,11 @@ internal sealed class RecentPanel : DockPanel
         Reach();
     }
 
-    private void Reach() => Dispatcher.BeginInvoke(() => _list.Children.OfType<PDRow>().FirstOrDefault(r => (string)r.Tag == _cursor)?.BringIntoView(), System.Windows.Threading.DispatcherPriority.Loaded);
+    private void Reach() => Dispatcher.BeginInvoke(() =>
+    {
+        if (_items.Count > 0 && _items[0].Id == _cursor) _body.Offset = 0;  // its heading and the whole header, too
+        else _list.Children.OfType<PDRow>().FirstOrDefault(r => (string)r.Tag == _cursor)?.BringIntoView();
+    }, System.Windows.Threading.DispatcherPriority.Loaded);
 
     private sealed class Filled : System.Windows.Data.IValueConverter
     {

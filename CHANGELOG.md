@@ -21,6 +21,7 @@
 - Settings has General, Topics, Servers and About pages and remembers your place while the app runs.
 - Publish has a new layout for composing messages and adding files, and keeps your draft if a send fails.
 - The panel and windows follow Windows light and dark mode.
+- The panel's header shrinks to one line as the list scrolls, so more messages fit.
 - Recognized tags appear as symbols in the panel and notifications.
 
 ### Fixed

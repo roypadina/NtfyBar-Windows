@@ -19,7 +19,7 @@ internal sealed class RecentPanel : DockPanel
     private readonly ContentControl _footer = new() { Focusable = false };
     private readonly PDStack _bar = V(8), _list = V(6);
     private readonly PDPanelList _body;
-    private readonly TextBox _search = new() { MinHeight = 30, Height = 30, Padding = new Thickness(31, 4, 26, 5), FontSize = 13.5 };
+    private readonly PDSearch _search;
     private readonly Border _filters = new();
     private readonly PDLater _undoGone;
     private bool _unreadOnly;
@@ -36,16 +36,7 @@ internal sealed class RecentPanel : DockPanel
         FocusVisualStyle = null;
         _undoGone = new PDLater(TimeSpan.FromSeconds(10), () => { _undo = null; Footer(); });
 
-        PDHint.SetText(_search, "Search titles and messages");
-        _search.SetResourceReference(BackgroundProperty, PDColor.Soft);
-        _search.Named("Search titles and messages");
-        _search.TextChanged += (_, _) => { _shown = Page; MarkButton(); Fill(); };
-        var clear = PDButton.OnlyIcon(PDGlyph.Close, "Clear the search", () => _search.Clear(), size: 10);
-        (clear.HorizontalAlignment, clear.Width, clear.Height, clear.Margin) = (HorizontalAlignment.Right, 24, 24, new Thickness(0, 0, 3, 0));
-        clear.SetBinding(VisibilityProperty, new System.Windows.Data.Binding("Text.Length") { Source = _search, Converter = new Filled() });
-        var glass = Icon(PDGlyph.Search, 14, PDColor.SecondaryInk);
-        (glass.HorizontalAlignment, glass.Margin, glass.IsHitTestVisible) = (HorizontalAlignment.Left, new Thickness(10, 0, 0, 0), false);
-        _searchBox = new Grid { Children = { _search, glass, clear } };
+        _search = new PDSearch("Search titles and messages", _ => { _shown = Page; MarkButton(); Fill(); }, "Search titles and messages", "Clear the search");
 
         _list.Margin = new Thickness(14, 0, 14, 14);
         _body = new PDPanelList(_list) { Bar = new Border { Child = _bar, Padding = new Thickness(14, 10, 14, 8) } };
@@ -63,7 +54,6 @@ internal sealed class RecentPanel : DockPanel
         Refresh();
     }
 
-    private readonly Grid _searchBox;
     private readonly Border _mark = new();
 
     public void Closed()
@@ -75,12 +65,12 @@ internal sealed class RecentPanel : DockPanel
     /// <summary>For pictures: a message open, a filter, a search.</summary>
     internal void Show(string? open = null, bool unreadOnly = false, Guid? topic = null, string search = "")
     {
-        (_open, _unreadOnly, _topic, _search.Text) = (open, unreadOnly, topic, search);
+        (_open, _unreadOnly, _topic, _search.Value) = (open, unreadOnly, topic, search);
         Refresh();
     }
 
     private Engine Engine => _model.Engine;
-    private bool Filtered => _unreadOnly || _topic is not null || _search.Text.Trim().Length > 0;
+    private bool Filtered => _unreadOnly || _topic is not null || _search.Value.Trim().Length > 0;
 
     private void Refresh()
     {
@@ -116,7 +106,7 @@ internal sealed class RecentPanel : DockPanel
     {
         // The search box stays the same one: it may hold the caret.
         _filters.Child = null;
-        if (_searchBox.Parent is Panel old) old.Children.Remove(_searchBox);
+        if (_search.Parent is Panel old) old.Children.Remove(_search);
         _bar.Children.Clear();
         var now = DateTimeOffset.Now;
         if (Engine.Config.IsPaused(now))
@@ -136,7 +126,7 @@ internal sealed class RecentPanel : DockPanel
         if (_model.Recent.Items.Count == 0) return;  // nothing to search or filter
         MarkButton();
         if (_mark.Parent is Panel fill) fill.Children.Remove(_mark);
-        _bar.Children.Add(PD.Fill(_searchBox, right: _mark));
+        _bar.Children.Add(PD.Fill(_search, right: _mark));
 
         var ofTopic = _model.Recent.Items.Count(i => !i.Read && (_topic is null || i.Message.Topic.Id == _topic));
         PDChip? pick = null;
@@ -178,7 +168,7 @@ internal sealed class RecentPanel : DockPanel
 
     private IEnumerable<RecentItem> Scope()
     {
-        var words = _search.Text.Trim();
+        var words = _search.Value.Trim();
         return _model.Recent.Items.Where(i => (_topic is null || i.Message.Topic.Id == _topic) && i.Matches(words));
     }
 
@@ -208,7 +198,7 @@ internal sealed class RecentPanel : DockPanel
             return new PDEmpty("Nothing to show", "No message fits the filter.", PDGlyph.Filter, PDRole.Quiet, new PDButton("Show All Messages", () =>
             {
                 (_unreadOnly, _topic) = (false, null);
-                _search.Clear();
+                _search.Value = "";
                 Refresh();
             }, "Clear the filter and the search", PDButtonKind.Filled));
         return Engine.Config.Topics.Count == 0
@@ -452,10 +442,4 @@ internal sealed class RecentPanel : DockPanel
         if (_items.Count > 0 && _items[0].Id == _cursor) _body.Offset = 0;  // its heading and the whole header, too
         else _list.Children.OfType<PDRow>().FirstOrDefault(r => (string)r.Tag == _cursor)?.BringIntoView();
     }, System.Windows.Threading.DispatcherPriority.Loaded);
-
-    private sealed class Filled : System.Windows.Data.IValueConverter
-    {
-        public object Convert(object value, Type t, object? p, System.Globalization.CultureInfo c) => value is > 0 ? Visibility.Visible : Visibility.Collapsed;
-        public object ConvertBack(object value, Type t, object? p, System.Globalization.CultureInfo c) => throw new NotSupportedException();
-    }
 }

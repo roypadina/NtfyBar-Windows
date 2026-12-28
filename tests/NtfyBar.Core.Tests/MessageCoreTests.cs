@@ -129,7 +129,7 @@ public class RuleDispatcherTests
         };
         var engine = new RuleEngine([imported], registry);
         Assert.Equal("Apple Shortcuts are unavailable on this PC.", engine.UnavailableReason(imported));
-        Assert.Equal(new Effect.Notify(item, "Builds"), Assert.Single(new Dispatcher(engine).Handle(item, _setup.Config, CoreCases.Now)));
+        Assert.Equal(new Effect.Notify(item, "Builds"), Assert.Single(new MessageDispatcher(engine).Handle(item, _setup.Config, CoreCases.Now)));
         Assert.Equal(new Effect.PlaySound("SystemHand"), Assert.Single(Act("playSound", ("name", "SystemHand")).Effects));
         Assert.True(Act("ignore").SuppressDefaults);
         Assert.Equal(new Effect.RunCommand(new("echo hi", 5), item, "Builds"), Assert.Single(Act("runCommand", ("command", "echo hi"), ("timeoutSec", 5)).Effects));
@@ -173,7 +173,7 @@ public class RuleDispatcherTests
         topic.Alerts["5"] = new(AlertShow.Both, 0, "SystemHand");
         var item = CoreCases.Item(topic, title: "noise", priority: 5, kind: ClipKind.File,
             attachment: new("file", "https://example.com/file", null, 1, null));
-        var dispatcher = new Dispatcher();
+        var dispatcher = new MessageDispatcher();
         var effects = dispatcher.Handle(item, config, CoreCases.Now);
         Assert.Collection(effects, e => Assert.IsType<Effect.Notify>(e),
             e => Assert.Equal(0, Assert.IsType<Effect.Popup>(e).Request.Settings.TimeoutSec),
@@ -191,7 +191,7 @@ public class RuleDispatcherTests
         Assert.Empty(dispatcher.Handle(item, config, CoreCases.Now));
         topic.Alerts["5"] = new(AlertShow.Nothing, 25);
         dispatcher.Rules.Rules = [];
-        Assert.DoesNotContain(dispatcher.Handle(item, config, CoreCases.Now), Dispatcher.IsAlert);
+        Assert.DoesNotContain(dispatcher.Handle(item, config, CoreCases.Now), MessageDispatcher.IsAlert);
     }
 
     [Fact]
@@ -201,7 +201,7 @@ public class RuleDispatcherTests
         var item = CoreCases.Item(topic);
         topic.CopyToClipboard = true;
         topic.Command = new("echo hi");
-        var dispatcher = new Dispatcher(new RuleEngine([new Rule
+        var dispatcher = new MessageDispatcher(new RuleEngine([new Rule
         {
             Conditions = [CoreCases.Step("priority")],
             Actions = [CoreCases.Step("notify"), CoreCases.Step("playSound", ("name", "SystemHand")),
@@ -213,7 +213,7 @@ public class RuleDispatcherTests
         config.PausedUntil = MuteTime.Always;
         Assert.Collection(dispatcher.Handle(item, config, CoreCases.Now), e => Assert.IsType<Effect.Copy>(e), e => Assert.IsType<Effect.Publish>(e));
         config.PausedUntil = CoreCases.Now.AddSeconds(-1);
-        Assert.Contains(dispatcher.Handle(item, config, CoreCases.Now.AddSeconds(1)), Dispatcher.IsAlert);
+        Assert.Contains(dispatcher.Handle(item, config, CoreCases.Now.AddSeconds(1)), MessageDispatcher.IsAlert);
 
         var old = CoreCases.Item(topic, time: CoreCases.T - 301, handling: Handling.Missed);
         Assert.Empty(dispatcher.Handle(old, config, CoreCases.Now));
@@ -222,7 +222,7 @@ public class RuleDispatcherTests
         Assert.Equal(new Effect.SummaryNotification(topic.Id, "Builds", 1), Assert.Single(dispatcher.FlushCatchUp(config, CoreCases.Now.AddSeconds(1))));
         Assert.Empty(dispatcher.FlushCatchUp(config, CoreCases.Now.AddSeconds(1)));
         topic.ProcessMissed = true;
-        Assert.Contains(dispatcher.Handle(old, config, CoreCases.Now.AddSeconds(1)), Dispatcher.IsAlert);
+        Assert.Contains(dispatcher.Handle(old, config, CoreCases.Now.AddSeconds(1)), MessageDispatcher.IsAlert);
         Assert.Empty(dispatcher.Handle(CoreCases.Item(topic, handling: Handling.OwnEcho), config, CoreCases.Now));
         Assert.Empty(dispatcher.Handle(CoreCases.Item(new TopicConfig()), config, CoreCases.Now));
     }
@@ -233,7 +233,7 @@ public class RuleDispatcherTests
         var (config, topic, _) = _setup;
         topic.CopyToClipboard = true;
         topic.Alerts["3"] = new(AlertShow.Both, Sound: "SystemHand");
-        var dispatcher = new Dispatcher();
+        var dispatcher = new MessageDispatcher();
         var item = CoreCases.Item(topic);
         var now = CoreCases.Now;
         for (var i = 0; i < 5; i++) Assert.Equal(4, dispatcher.Handle(item, config, now.AddSeconds(i)).Count);

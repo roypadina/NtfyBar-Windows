@@ -74,7 +74,7 @@ public sealed class Engine : IDisposable
     /// <param name="missedDebounce">Quiet time after the last missed message before <see cref="MissedSummaryReady"/> (default 2 s).</param>
     public Engine(ConfigStore store, ILog? log = null, HttpMessageHandler? handler = null, StreamTiming? timing = null,
         Func<DateTimeOffset>? clock = null, TimeSpan? missedDebounce = null,
-        Dispatcher? dispatcher = null, ICommandRunner? commandRunner = null, TimeSpan? saveDebounce = null, TimeSpan? reloadInterval = null)
+        MessageDispatcher? dispatcher = null, ICommandRunner? commandRunner = null, TimeSpan? saveDebounce = null, TimeSpan? reloadInterval = null)
     {
         _store = store;
         _log = log ?? NullLog.Instance;
@@ -84,7 +84,7 @@ public sealed class Engine : IDisposable
         _saveDebounce = saveDebounce ?? TimeSpan.FromMilliseconds(400);
         _reloadInterval = reloadInterval ?? TimeSpan.FromSeconds(1);
         _commandRunner = commandRunner ?? new CommandRunner();
-        Dispatcher = dispatcher ?? new Dispatcher(new RuleEngine(log: _log));
+        Dispatcher = dispatcher ?? new MessageDispatcher(new RuleEngine(log: _log));
         Commands = new CommandQueue(log: _log);
         History.Changed += OnHistoryChanged;
         _http = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
@@ -101,7 +101,7 @@ public sealed class Engine : IDisposable
 
     public ConfigStore Store => _store;
     public RecentList History { get; } = new(Retention.MaxCount, perTopic: true);
-    public Dispatcher Dispatcher { get; }
+    public MessageDispatcher Dispatcher { get; }
     public RulesFile Rules { get; private set; } = new();
     public CommandQueue Commands { get; }
     public IReadOnlyList<string> MigrationNotes { get; private set; } = [];

@@ -38,8 +38,8 @@ public class MigrationPortTests
             for (var priority = 1; priority <= 5; priority++)
             {
                 var message = CoreCases.Item(original, priority: priority);
-                var before = new Dispatcher(new RuleEngine(rules.Rules)).Handle(message, config, CoreCases.Now);
-                var after = new Dispatcher(new RuleEngine(migrated.Rules.Rules)).Handle(message, migrated.Config, CoreCases.Now);
+                var before = new MessageDispatcher(new RuleEngine(rules.Rules)).Handle(message, config, CoreCases.Now);
+                var after = new MessageDispatcher(new RuleEngine(migrated.Rules.Rules)).Handle(message, migrated.Config, CoreCases.Now);
                 Assert.Equal(before.Select(Semantics), after.Select(Semantics));
             }
         }

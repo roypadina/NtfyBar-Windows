@@ -57,7 +57,7 @@ public sealed class FloodGuard(int threshold = 5, TimeSpan? window = null)
     internal void Forget(Guid topicId) => _topics.Remove(topicId);
 }
 
-public sealed class Dispatcher(RuleEngine? rules = null, FloodGuard? flood = null)
+public sealed class MessageDispatcher(RuleEngine? rules = null, FloodGuard? flood = null)
 {
     private readonly FloodGuard _flood = flood ?? new();
     private readonly Dictionary<Guid, int> _catchUpCounts = [];

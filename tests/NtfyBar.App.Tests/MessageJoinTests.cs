@@ -60,7 +60,7 @@ public class MessageJoinTests
         Assert.True(Assert.Single(app.Toasts).Silent);
         Assert.Equal(["SystemHand"], app.Sounds);
         Assert.Empty(app.Clipboard);
-        Assert.Empty(app.Server.Requests);
+        Assert.Empty(app.Sent);
         Assert.Empty(app.Model.Engine.History.Items);
         Assert.False(app.Model.Engine.Commands.IsRunning);
     });

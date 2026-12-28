@@ -49,6 +49,8 @@ public sealed class HotkeyPlan
     }
     public IReadOnlyList<Binding> Bindings { get; }
     public IReadOnlyDictionary<HotkeySlot, string> Problems { get; }
+    public string? GlobalSend { get; }
+    public string? GlobalSendProblem { get; }
 
     public HotkeyPlan(AppConfig config)
     {
@@ -68,6 +70,15 @@ public sealed class HotkeyPlan
                 else
                     bindings.Add(new(slot, hotkey));
             }
+        if (AlertBand.EmptyToNull(config.Publish.Hotkey?.Trim()) is { } global)
+        {
+            if (!Hotkey.TryParse(global, out var hotkey))
+                GlobalSendProblem = $"“{global}” isn't a shortcut NtfyBar can use.";
+            else if (bindings.Find(b => b.Hotkey == hotkey) is { } duplicate)
+                GlobalSendProblem = $"{hotkey.Text} is already used for {duplicate.Slot.Action.Title()} in {config.Topic(duplicate.Slot.TopicId)?.DisplayLabel}.";
+            else
+                GlobalSend = hotkey.Text;
+        }
         Bindings = bindings;
         Problems = problems;
     }

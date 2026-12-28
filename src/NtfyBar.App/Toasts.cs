@@ -5,6 +5,7 @@ namespace NtfyBar.App;
 
 /// <summary>A toast button: <paramref name="Action"/> + optional <paramref name="Value"/> come back in the activation arguments.</summary>
 internal sealed record ToastButtonSpec(string Label, string Action, string? Value = null);
+internal sealed record ToastNotice(string Title, string? Body, IEnumerable<ToastButtonSpec>? Buttons, string? Tag, bool Silent, string? Activation);
 
 /// <summary>
 /// Thin wrapper over the Community Toolkit compat API (works unpackaged: it registers an AUMID and a
@@ -48,11 +49,12 @@ internal static class Toasts
     /// Up to 2 buttons (more are ignored). A toast with the same <paramref name="tag"/> replaces the
     /// previous one (multi-file bursts). <paramref name="silent"/> = no sound.
     /// </summary>
-    public static bool Show(string title, string? body = null, IEnumerable<ToastButtonSpec>? buttons = null, string? tag = null, bool silent = false)
+    public static bool Show(string title, string? body = null, IEnumerable<ToastButtonSpec>? buttons = null, string? tag = null, bool silent = false, string? activation = null)
     {
         try
         {
             var builder = new ToastContentBuilder().AddText(title);
+            if (activation is not null) builder.AddArgument(ActionKey, activation);
             if (!string.IsNullOrEmpty(body)) builder.AddText(body);
             foreach (var b in (buttons ?? []).Take(2))
             {

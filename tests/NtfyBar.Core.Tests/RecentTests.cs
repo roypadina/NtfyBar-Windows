@@ -44,10 +44,10 @@ public class RecentTests : IDisposable
         var list = new RecentList();
         foreach (var id in new[] { "a", "b", "c" }) list.Add(In(id));
         var b = list.Find("b")!;
-        var at = list.Remove(b);
+        Assert.True(list.Delete(b));
         Assert.Equal(["c", "a"], list.Items.Select(i => i.Id));
-        list.Restore(b, at);
-        list.Restore(b, at);
+        list.Restore(b);
+        list.Restore(b);
         Assert.Equal(["c", "b", "a"], list.Items.Select(i => i.Id));
     }
 

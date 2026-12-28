@@ -168,6 +168,7 @@ internal sealed class HiddenView : IDisposable
     public void Dispose()
     {
         if (Content is RecentPanel panel) panel.Closed();
+        if (Content is HistoryView history) history.Closed();
         _root.Child = null;
         Source.Dispose();
         _window?.Close();

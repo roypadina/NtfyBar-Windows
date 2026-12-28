@@ -16,13 +16,26 @@ internal sealed class AppFixture : IDisposable
     public ConfigStore Store { get; }
     public MadeUpServer Server { get; }
     public AppModel Model { get; }
+    public FakePopups Popups { get; } = new();
+    public List<ToastNotice> Toasts { get; } = [];
+    public List<string> Clipboard { get; } = [];
+    public List<string> Sounds { get; } = [];
     public AppConfig Config => Model.Engine.Config;
 
-    public AppFixture(int? topics = 2, MadeUpServer? server = null, Action<AppConfig>? configure = null)
+    public AppFixture(int? topics = 2, MadeUpServer? server = null, Action<AppConfig>? configure = null, AppModel.RegisterHotkey? registerKey = null,
+        ClipboardContent? outgoingClipboard = null, ICommandRunner? commandRunner = null)
     {
         Store = new ConfigStore(Directory.CreateTempSubdirectory("ntfybar-app-tests-").FullName);
         Server = server ?? new MadeUpServer();
-        Model = new AppModel(Store, NullLog.Instance, Server) { AskWindows = () => true };
+        Model = new AppModel(Store, NullLog.Instance, Popups, Server, commandRunner: commandRunner)
+        {
+            AskWindows = () => true,
+            Toast = note => { Toasts.Add(note); return true; },
+            ReadClipboard = () => outgoingClipboard,
+            PutText = text => { Clipboard.Add(text); return true; },
+            PlaySound = Sounds.Add,
+            RegisterKey = registerKey ?? HotKey.TryRegister,
+        };
         Config.DownloadDir = Path.Combine(Store.Directory, "received");
         Config.Publish.Title = FirstLabel;
         if (topics is null) return;
@@ -42,4 +55,14 @@ internal sealed class AppFixture : IDisposable
         Model.Dispose();
         Directory.Delete(Store.Directory, recursive: true);
     }
+}
+
+internal sealed class FakePopups : IPopups
+{
+    public Dictionary<string, (PopupContent Content, AlertStyle Style, GroupRows Rows)> Visible { get; } = [];
+    public int Count => Visible.Count;
+    public void Show(PopupContent content, AlertStyle style, GroupRows rows) => Visible[content.Key] = (content, style, rows);
+    public void ShowPreview(PopupUrgency urgency, AlertStyle style) { }
+    public void Dismiss(string key) => Visible.Remove(key);
+    public void DismissAll() => Visible.Clear();
 }

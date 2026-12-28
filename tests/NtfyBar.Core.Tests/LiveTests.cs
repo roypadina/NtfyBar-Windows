@@ -78,31 +78,28 @@ public class LiveTests
         using var foreign = new HttpClient();
         Task<HttpResponseMessage> Foreign(string text) => foreign.PostAsJsonAsync("https://ntfy.sh/", new { topic, message = text });
 
-        var got = new ConcurrentQueue<IncomingMessage>();
         var engine = new Engine(store);
-        engine.MessageReceived += got.Enqueue;
         engine.Start();
         Assert.True(await Wait.Until(() => engine.OverallStatus?.State == StreamState.Connected, 10_000));
 
         var sent = DateTime.UtcNow;
         Assert.True((await engine.PublishTextAsync(t.Id, "from me")).Ok);
         (await Foreign("from phone")).EnsureSuccessStatusCode();
-        Assert.True(await Wait.Until(() => got.Count == 2, 10_000));
+        Assert.True(await Wait.Until(() => engine.History.Count() == 2, 10_000));
         Assert.True(DateTime.UtcNow - sent < TimeSpan.FromSeconds(5), "stream must not be buffered");
-        Assert.Equal([("from me", Handling.OwnEcho), ("from phone", Handling.Live)], got.Select(m => (m.Message.Message, m.Handling)));
+        Assert.Equal([("from me", Handling.OwnEcho), ("from phone", Handling.Live)], engine.History.Recent().Reverse().Select(m => (m.Ntfy.Message, m.Message.Handling)));
 
+        var previous = engine.History.Items.Select(m => m.Key).ToHashSet();
         engine.Dispose();
         await Task.Delay(1100);  // ntfy times are whole seconds
         (await Foreign("while away")).EnsureSuccessStatusCode();
         await Task.Delay(1100);
 
-        got.Clear();
         using var again = new Engine(store);
-        again.MessageReceived += got.Enqueue;
         again.Start();
-        Assert.True(await Wait.Until(() => got.Count >= 1, 10_000));
+        Assert.True(await Wait.Until(() => again.History.Count() >= 3, 10_000));
         await Task.Delay(1000);
-        var replay = Assert.Single(got);  // the two earlier ones were not replayed
+        var replay = Assert.Single(again.History.Items, m => !previous.Contains(m.Key)).Message;  // the two earlier ones were not replayed
         Assert.Equal(("while away", true, Handling.Live), (replay.Message.Message, replay.IsCatchUp, replay.Handling));
     }
 }

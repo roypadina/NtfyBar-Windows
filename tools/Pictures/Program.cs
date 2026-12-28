@@ -16,6 +16,7 @@ namespace Pictures;
 internal static class Program
 {
     private static readonly string Work = Directory.CreateTempSubdirectory("ntfybar-pictures").FullName;
+    private static readonly List<AppModel> OpenModels = [];
 
     [STAThread]
     private static int Main(string[] args)
@@ -50,6 +51,11 @@ internal static class Program
                     failed++;
                     Console.WriteLine($"{name}: {e}");
                 }
+                finally
+                {
+                    foreach (var model in OpenModels) model.Dispose();
+                    OpenModels.Clear();
+                }
             }
         }
         Directory.Delete(Work, true);
@@ -63,7 +69,8 @@ internal static class Program
     private static readonly (string, Func<FrameworkElement>, double, double, string?)[] All =
     [
         ("panel", () => Panel(Model()), W, H, null),
-        ("panel-mac", () => Panel(Model(then: m => m.Recent.Load([.. m.Recent.Items.Where(i => i.Id is "m1" or "m4" or "m6" or "m7" or "m8")]))), W, H, null),
+        ("panel-mac", () => Panel(MacMessages()), W, H, null),
+        ("history", () => new HistoryView(MacMessages()), HistoryWindow.Width0, HistoryWindow.Height0, "NtfyBar History"),
         ("panel-open", () => Panel(Model(), p => p.Show(open: "m2")), W, H, null),
         ("panel-empty", () => Panel(Model(messages: false)), W, H, null),
         ("panel-new", () => Panel(Model(messages: false, topics: false)), W, H, null),
@@ -78,7 +85,7 @@ internal static class Program
         ("settings-topics-none", () => Settings("Topics", Model(topics: false)), 940, 700, "NtfyBar Settings"),
         ("settings-servers", () => Settings("Servers"), 940, 700, "NtfyBar Settings"),
         ("settings-about", () => Settings("About"), 940, 700, "NtfyBar Settings"),
-        ("publish", () => Publish("The nightly backup finished.", true), 520, 690, "Publish"),
+        ("publish", () => Publish("Build logs from tonight's run.", true), 520, 690, "Publish"),
         ("publish-empty", () => Publish("", false), 520, 690, "Publish"),
         ("welcome", () => Welcome.Setup(Model(topics: false), () => { }, () => { }), Welcome.Width, 0, "Welcome"),
         ("welcome-sign-in", () => Welcome.Setup(Model(topics: false), () => { }, () => { }, e => (e.Url, e.Type, e.User) = ("https://ntfy.example", AuthTypes.Basic, "sam")), Welcome.Width, 0, "Welcome"),
@@ -107,13 +114,15 @@ internal static class Program
 
     private static FrameworkElement Publish(string message, bool files)
     {
-        var w = new PublishWindow(Model());
+        var w = new PublishWindow(Model(c => c.Publish.LastTopicId = Topics[1]));
         w.Fill(message);
         if (files)
         {
-            var file = Path.Combine(Work, "backup-report.pdf");
-            File.WriteAllBytes(file, new byte[182_000]);
-            w.AddFiles([file]);
+            var log = Path.Combine(Work, "build-482.log");
+            var picture = Path.Combine(Work, "screenshot.png");
+            File.WriteAllText(log, "Build #482 passed.");
+            File.WriteAllBytes(picture, new byte[182_000]);  // the Publish view only displays its name and size
+            w.AddFiles([log, picture]);
         }
         return Take(w);
     }
@@ -129,7 +138,8 @@ internal static class Program
     private static AppModel Model(Action<AppConfig>? change = null, bool messages = true, bool topics = true, bool hebrew = false, bool allowed = true, HttpStatusCode answer = HttpStatusCode.OK, Action<AppModel>? then = null)
     {
         var store = new ConfigStore(Path.Combine(Work, Guid.NewGuid().ToString("N")));
-        var model = new AppModel(store, NullLog.Instance, new MadeUpServer(answer), KitPictures.App(store.Directory)) { AskWindows = () => allowed };
+        var model = new AppModel(store, NullLog.Instance, new PicturePopups(), new MadeUpServer(answer), KitPictures.App(store.Directory)) { AskWindows = () => allowed };
+        OpenModels.Add(model);
         var c = new AppConfig { LaunchAtLogin = true, DownloadDir = @"C:\Users\Sam\Downloads\NtfyBar", Servers = [new ServerConfig { Url = "https://public-ntfy.example" }] };
         if (topics)
         {
@@ -146,7 +156,8 @@ internal static class Program
         c.Publish.Title = "Office PC";
         change?.Invoke(c);
         model.Update(x => (x.Servers, x.Topics, x.Publish, x.DownloadDir, x.LaunchAtLogin, x.PausedUntil) = (c.Servers, c.Topics, c.Publish, c.DownloadDir, c.LaunchAtLogin, c.PausedUntil));
-        if (messages && topics) model.Recent.Load(Messages(model.Engine.Config, hebrew));
+        model.Engine.Start();
+        if (messages && topics) model.Engine.History.Load(Messages(model.Engine.Config, hebrew));
         then?.Invoke(model);
         // The made-up server's answers arrive on this thread.
         var until = DateTime.UtcNow.AddMilliseconds(250);
@@ -154,11 +165,14 @@ internal static class Program
         return model;
     }
 
-    private static IEnumerable<RecentItem> Messages(AppConfig c, bool hebrew)
+    private static AppModel MacMessages() => Model(messages: false, then: model =>
+        model.Engine.History.Load(Messages(model.Engine.Config, hebrew: false, mac: true)));
+
+    private static IEnumerable<RecentItem> Messages(AppConfig c, bool hebrew, bool mac = false)
     {
-        var today = new DateTimeOffset(DateTime.Today.AddHours(19).AddMinutes(33));
+        var today = new DateTimeOffset(mac ? DateTime.Today.AddMinutes(54) : DateTime.Today.AddHours(19).AddMinutes(33));
         RecentItem Make(string id, int topic, double hoursAgo, string? title, string text, int priority = 3, bool read = false, ClipKind kind = ClipKind.Text, NtfyAttachment? file = null, Handling handling = Handling.Live, string? click = null, bool saved = false, string tag = "") =>
-            new(new IncomingMessage(c.Topics[topic].ServerId, c.Topics[topic], new NtfyMessage { Id = id, Time = today.AddHours(-hoursAgo).ToUnixTimeSeconds(), Event = "message", Title = title, Message = text, Priority = priority, Attachment = file, Click = click, Tags = tag.Length > 0 ? [tag] : [] }, kind, handling, false, today))
+            new(new IncomingMessage(c.Topics[topic].ServerId, c.Topics[topic], new NtfyMessage { Id = id, Time = today.AddHours(-hoursAgo).ToUnixTimeSeconds(), Event = "message", Title = title, Message = text, Priority = priority, Attachment = file, Click = click, Tags = tag.Length > 0 ? [tag] : [] }, kind, handling, handling == Handling.Missed, today))
             { Read = read || handling == Handling.OwnEcho, Path = saved ? @"C:\Users\Sam\Downloads\NtfyBar\" + file!.Name : null };
         if (hebrew)
         {
@@ -169,14 +183,27 @@ internal static class Program
             yield return Make("h4", 0, 2, null, "חשבונית.pdf", kind: ClipKind.File, file: new("חשבונית דצמבר 2026.pdf", "https://ntfy.example/file/h4.pdf", "application/pdf", 88_000, null), saved: true);
             yield break;
         }
-        yield return Make("m1", 1, 0, "Disk almost full", "Volume 1 is at 94%. The nightly snapshot may fail.", 5, click: "https://nas.example/storage", tag: "warning");
-        yield return Make("m2", 0, 0.4, null, "Meeting notes: move the regatta to Saturday, ask Dana about the sails, and book the harbour for the whole weekend before Friday noon. The second boat needs a new mast; the order takes two weeks.");
-        yield return Make("m3", 0, 0.75, null, "", kind: ClipKind.Image, file: new("IMG_2041.jpg", "https://ntfy.example/file/m3.jpg", "image/jpeg", 2_140_000, null), saved: true, read: true);
-        yield return Make("m4", 2, 1.1, "main deployed", "Build #482 passed and went live in 3 m 12 s.", click: "https://ci.example/482", tag: "white_check_mark", read: true);
-        yield return Make("m5", 0, 1.3, "Office PC", "https://example.com/tickets/482", handling: Handling.OwnEcho);
+        yield return Make("m1", 1, 0, "Disk almost full", "Volume 1 is at 94%. The nightly snapshot may fail.",
+            5, click: "https://storage.example/volumes", tag: "warning");
+        if (!mac)
+        {
+            yield return Make("m2", 0, 0.4, null, "Meeting notes: move the regatta to Saturday, ask Dana about the sails, and book the harbour for the whole weekend before Friday noon. The second boat needs a new mast; the order takes two weeks.");
+            yield return Make("m3", 0, 0.75, null, "", kind: ClipKind.Image, file: new("IMG_2041.jpg", "https://ntfy.example/file/m3.jpg", "image/jpeg", 2_140_000, null),
+                saved: true, read: true);
+        }
+        yield return Make("m4", 2, mac ? 0.75 : 1.1, "main deployed", "Build #482 passed and went live in 3 m 12 s.",
+            click: "https://ci.example/482", tag: "white_check_mark", read: !mac);
+        if (!mac) yield return Make("m5", 0, 1.3, "Office PC", "https://example.com/tickets/482", handling: Handling.OwnEcho);
         yield return Make("m6", 3, 1.5, "Backup finished", "1,204 files, 3.1 GB, no errors.", 2, read: true, tag: "floppy_disk");
-        yield return Make("m7", 1, 2.2, "Door sensor offline", "Front door sensor hasn't reported for 15 minutes.", 4, read: true, handling: Handling.Missed, tag: "door");
-        yield return Make("m8", 2, 21, "Tests failed on feature-branch", "2 of 318 tests failed: SyncTests.testRetry, SyncTests.testBackoff", 4, read: true, tag: "x");
-        yield return Make("m9", 0, 23, null, "", kind: ClipKind.ExpiredAttachment, file: new("floor-plan.pdf", "https://ntfy.example/file/m9.pdf", "application/pdf", 640_000, 1), read: true);
+        yield return Make("m7", 1, 2.25, "Door sensor offline", "Front door sensor hasn't reported for 15 minutes.", 4,
+            read: true, handling: Handling.Missed, tag: "door");
+        yield return Make("m8", 2, mac ? 3 : 21, "Tests failed on feature-branch", "2 of 318 tests failed: SyncTests.testRetry, SyncTests.testBackoff.",
+            4, read: true, tag: "x");
+        if (mac)
+            yield return Make("m10", 1, 27.75, "Water leak sensor is dry again", "The kitchen sensor reported dry for 30 minutes.",
+                read: true, tag: "droplet");
+        else
+            yield return Make("m9", 0, 23, null, "", kind: ClipKind.ExpiredAttachment,
+                file: new("floor-plan.pdf", "https://ntfy.example/file/m9.pdf", "application/pdf", 640_000, 1), read: true);
     }
 }

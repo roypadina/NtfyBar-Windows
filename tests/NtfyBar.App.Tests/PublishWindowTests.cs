@@ -47,7 +47,7 @@ public class PublishWindowTests
         using var app = new AppFixture();
         using var view = Publish(app);
         var root = view.Content;
-        Select(root, "Send to", AppFixture.SecondLabel);
+        Select(root, "Topic", AppFixture.SecondLabel);
         var message = Find<TextBox>(root, "Message");
         message.Text = "Water the seedlings.";
         Find<TextBox>(root, "Tags").Text = " plants, , rain ,";
@@ -76,6 +76,34 @@ public class PublishWindowTests
         Assert.Equal("Keep this draft.", message.Text);
         Assert.True(Find<ButtonBase>(root, "Send").IsEnabled);
         Assert.Single(app.Server.Requests, r => r.Method == HttpMethod.Post);
+    });
+
+    [Fact]
+    public void PartialSendRetriesOnlyTheFilesThatDidNotGoOut() => Run(() =>
+    {
+        var reject = true;
+        var server = new MadeUpServer(path => path == "/workshop" && reject ? HttpStatusCode.Forbidden : HttpStatusCode.OK);
+        using var app = new AppFixture(server: server);
+        var window = new PublishWindow(app.Model);
+        using var view = new HiddenView(window, 520, 690);
+        var root = view.Content;
+        var message = Find<TextBox>(root, "Message");
+        message.Text = "Send this once.";
+        var path = Path.Combine(app.Store.Directory, "notes.txt");
+        File.WriteAllText(path, "A made-up attachment");
+        window.AddFiles([path]);
+
+        Click(root, "Send");
+        Until(() => Words(root).Any(w => w.Contains("Only what didn't go out is left to send.", StringComparison.Ordinal)), "partial failure");
+        Assert.Empty(message.Text);
+        Assert.Contains("notes.txt", Words(root));
+
+        reject = false;
+        Click(root, "Send");
+        Until(() => Words(root).Contains("Sent to “Workshop” · 1 file"), "retry succeeds");
+        Assert.Single(server.Requests, r => r.Method == HttpMethod.Post);
+        Assert.Equal(2, server.Requests.Count(r => r.Method == HttpMethod.Put));
+        Assert.DoesNotContain("notes.txt", Words(root));
     });
 
     private static HiddenView Publish(AppFixture app) => new(new PublishWindow(app.Model), 520, 690);

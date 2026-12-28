@@ -85,7 +85,15 @@ public class KitLogicTests
             ["serverAuth"] = "true", ["hotkeys"] = "1-2", ["hotkeySend"] = "true", ["clipboardCopy"] = "true",
             ["attachments"] = "true", ["catchUp"] = "true", ["paused"] = "true", ["topicsMuted"] = "true",
             ["topicsSilent"] = "true", ["launchAtLogin"] = "false", ["copyAttachment"] = "true",
-            ["publishCustom"] = "true", ["notifications"] = "true",
+            ["publishCustom"] = "true", ["notifications"] = "true", ["topicCommands"] = "false",
+            ["hotkeyCopy"] = "false", ["hotkeyRun"] = "false", ["latestCommand"] = "false",
+            ["rules"] = "0", ["rulesOn"] = "0", ["quietHours"] = "true", ["quietMax"] = "4",
+            ["quietHoursTimes"] = "default", ["bellOpens"] = "panel", ["panelTopicsHidden"] = "false",
+            ["groupAlwaysExpanded"] = "false", ["plansCustom"] = "false", ["plansImportant"] = "false",
+            ["popups"] = "false", ["sounds"] = "false", ["stickyPopups"] = "false", ["popupOverFull"] = "false",
+            ["popupTopRight"] = "false", ["popupButtonsOff"] = "false", ["pluginCard"] = "false",
+            ["cmdFailAlertOff"] = "false", ["cmdTimeout"] = "default", ["retentionCustom"] = "false",
+            ["styleLow"] = "thread", ["styleDefault"] = "thread", ["styleHigh"] = "hairline", ["styleUrgent"] = "hairline",
         };
         Assert.Equal(expected.OrderBy(pair => pair.Key), facts.OrderBy(pair => pair.Key));
         Assert.False(UsageFacts.Settings(config, false, null, now).ContainsKey("notifications"));

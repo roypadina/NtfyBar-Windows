@@ -57,6 +57,7 @@ public class SystemTests
     public void EndingSavesTheLastMessages() => Run(() =>
     {
         using var app = new AppFixture();
+        app.Model.Engine.Start();
         var topic = app.Config.Topics[0];
         var now = DateTimeOffset.Now;
         app.Model.Engine.History.Add(new IncomingMessage(topic.ServerId, topic, new NtfyMessage { Id = "last", Time = now.ToUnixTimeSeconds(), Event = "message", Message = "Lock the door" },

@@ -133,9 +133,9 @@ public class RecentPanelTests
         using var view = Panel(app);
         var root = view.Content;
         var before = Parts<PDRow>(root).Select(r => r.Tag).ToArray();
-        ChooseMenu(Row(root, High).Menu!(), "Delete");
+        ChooseMenu(Row(root, High).Menu!(), "Delete from History");
         Assert.DoesNotContain(High, Words(root));
-        Assert.Contains("Deleted: Workshop · The morning delivery arrived.", Words(Assert.Single(Parts<PDUndo>(root))));
+        Assert.Contains("Deleted: Morning notes", Words(Assert.Single(Parts<PDUndo>(root))));
         AssertSelected(root, Other);
         Click(root, "Undo");
         Assert.Equal(before, Parts<PDRow>(root).Select(r => r.Tag));
@@ -165,10 +165,10 @@ public class RecentPanelTests
         using var app = new AppFixture(topics: 0);
         using var view = Panel(app, messages: false);
         var root = view.Content;
-        Assert.Contains("Share between your devices", Words(Assert.Single(Parts<PDEmpty>(root))));
+        Assert.Contains("No topics yet", Words(Assert.Single(Parts<PDEmpty>(root))));
         Assert.False(Find<ButtonBase>(root, "Publish").IsEnabled);
         Assert.Equal("", app.Model.Update(c => c.Topics.Add(new TopicConfig { ServerId = c.Servers[0].Id, Topic = AppFixture.FirstName })));
-        Assert.Contains("Nothing here yet", Words(Assert.Single(Parts<PDEmpty>(root))));
+        Assert.Contains("No messages yet", Words(Assert.Single(Parts<PDEmpty>(root))));
         LoadMessages(app);
         Find<TextBox>(root, "Search titles and messages").Text = "no match";
         Pump();
@@ -180,8 +180,8 @@ public class RecentPanelTests
 
     /// <summary>The panel explains an outage and a refused sign-in separately.</summary>
     [Theory]
-    [InlineData(HttpStatusCode.BadGateway, StreamState.Reconnecting, "No connection. Trying again.", "Try Now")]
-    [InlineData(HttpStatusCode.Unauthorized, StreamState.AuthFailed, "The server refused the sign-in.", "Open Settings")]
+    [InlineData(HttpStatusCode.BadGateway, StreamState.Reconnecting, "Connection lost. New messages come in once it is back.", "Try Now")]
+    [InlineData(HttpStatusCode.Unauthorized, StreamState.AuthFailed, "Sign-in failed — check Settings › Servers", "Open Settings")]
     public void ConnectionBanners(HttpStatusCode status, StreamState state, string words, string action) => Run(() =>
     {
         using var app = new AppFixture(server: new MadeUpServer(status));
@@ -190,7 +190,7 @@ public class RecentPanelTests
         var banner = Assert.Single(Parts<PDBanner>(view.Content));
         Assert.Contains(words, Words(banner));
         Assert.True(Find<ButtonBase>(banner, action).IsEnabled);
-        Assert.Contains(state == StreamState.AuthFailed ? "Not connected" : "Reconnecting… · 2 topics", Words(view.Content));
+        Assert.Contains(state == StreamState.AuthFailed ? "Not connected" : "Reconnecting…", Words(view.Content));
     });
 
     /// <summary>Pause and mute banners follow their settings and can be dismissed by their actions.</summary>
@@ -200,7 +200,7 @@ public class RecentPanelTests
         using var app = new AppFixture(configure: c => c.PausedUntil = c.Topics[1].MutedUntil = MuteTime.Always);
         using var view = Panel(app);
         var panel = (RecentPanel)view.Content;
-        Assert.Contains("Paused until you resume", Words(panel));
+        Assert.Contains("Paused until resumed. Messages still come in here.", Words(panel));
         Assert.Single(Parts<PDBanner>(panel));
         PickTopic(panel, AppFixture.SecondLabel);
         Assert.Contains("Garden is muted until you turn it back on.", Words(panel));
@@ -269,6 +269,7 @@ public class RecentPanelTests
 
     private static HiddenView Panel(AppFixture app, bool messages = true)
     {
+        app.Model.Engine.Start();
         if (messages) LoadMessages(app);
         return new HiddenView(new RecentPanel(app.Model), RecentPanel.Width0, RecentPanel.Height0);
     }

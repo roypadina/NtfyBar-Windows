@@ -6,49 +6,53 @@ NtfyBar is a Windows tray app for [ntfy](https://ntfy.sh). It shows messages fro
 
 1. Download and run `NtfyBar-Setup.exe` from [Releases](https://github.com/roypadina/NtfyBar-Windows/releases) on Windows 11. Setup installs for your account and includes the .NET runtime.
 2. Open NtfyBar from Start. In **Welcome**, enter the server address, sign-in if needed, and the same topic name as on your other device. On a public server, use a long random topic name and keep it private. Leave **Share the clipboard** on to copy incoming text and save and copy files.
-3. Click **Connect** to check read access and save. If the server is unavailable, **Save Anyway** lets you keep the setup and try later. You can reopen Welcome from **About NtfyBar** or use **Set Up NtfyBar** in the empty panel.
+3. Click **Connect** to check read access and save. If the server is unavailable, **Save Anyway** lets you keep the setup and try later. You can reopen Welcome from **About NtfyBar** or use **Add a Topic** in the empty panel.
 
 Open **NtfyBar Guide** from the bell's menu, Settings or About for a short tour.
 
 ## Updates
 
-Use **Check for Updates…** in the bell's menu, or open **Settings › General › Software Update**. You can turn on automatic installation there. It waits until the PC is idle and NtfyBar has finished sending and downloading. Updates in the background start without a window. Setup restores the previous version if the updated app fails to start.
+Use **Check for Updates…** in the bell's menu, or open **Settings › General › Software Update**. You can turn on automatic installation there. It waits until the PC is idle and NtfyBar has finished sending, downloading and running commands. Updates in the background start without a window. Setup restores the previous version if the updated app fails to start.
 
 ## Read and receive
 
-Click the bell by the clock to open the panel. It may be behind the tray overflow arrow. Right-click it for the menu. The bell shows a dot when there are unread messages.
+Click the bell by the clock to open the panel. It may be behind the tray overflow arrow. Right-click it for the menu. The bell shows the unread count, up to **9+**, with red for urgent messages. Small icons can show a dot. The tooltip shows the full count. **Settings › General** can swap what left- and right-click do.
 
-- Search by title, text, file name or topic label. Use **Unread** and, with multiple topics, **All Topics** to narrow the list. Opening a row marks it read. The mark-read button beside search applies to the current results. The tray menu's **Mark All Read** applies to the whole history.
-- Open or copy a message from its row. Files can download on demand. Use the row menu to mute its topic or delete the message from this PC. The panel offers a brief Undo after deletion or marking a group read.
+- Search by title, text, file name or topic label. Use **Unread** and **All Topics** to narrow the panel. Scroll down for older messages. Topics left out of the panel are still available in **History**.
+- Opening a row marks it read. The mark-read button beside search applies to the current results, and **Mark Older as Read** applies to matching messages older than the one you picked. The panel and History offer **Undo** for ten seconds after deletion or marking a group read.
+- Open or copy a message from its row. Files can download on demand. Use the row menu to mute its topic, delete it from this PC, show its pop-up again, or go directly to the message in History.
+- Open **History** from the panel or **History…** from the tray menu. Pick a topic or search titles and messages. Double-click a message or select it and press **Enter** to show its pop-up. **Mark All Read** marks every topic. **Clear…** deletes the selected topic's messages, or all messages under **All topics**, even when a search is active.
+- The tray menu's **Recent** submenu has Copy and Open actions for the last eight messages. **Dismiss All Pop-ups** closes the pop-ups.
 - Pause incoming notifications from the panel menu or mute a single topic from a row. Messages still arrive and follow the topic's clipboard and download settings.
 - Windows notifications offer **Copy** for text, **Open** for a web link or attachment, and **Open folder** for saved files. Click the notification body for the panel. Files saved in quick succession share one notification, and only the last copied file stays on the clipboard.
 - The server can replay cached messages after a disconnect. Those at most five minutes old are handled like new messages. Older ones appear in the panel with a summary notification if allowed. Your own sends appear as read and do not trigger clipboard changes or incoming notifications.
 
 ## Settings
 
-- **General** saves changes as you make them. Turn on Start with Windows or Explorer's Send To entry here. If Windows blocks notifications, copying and saving still work. Set a unique device tag for each device so they can tell their own sends apart. The default tag is `ntfybar-win`, the default sender name is the PC name, and received files go to `Downloads\NtfyBar` in your user folder by default. Restart after editing `config.json` by hand.
-- **Topics** needs **Save** for edits. **Send Test Message** publishes to the saved topic and can appear on other devices. Turn on **Also what came while away** to handle older cached messages like new ones. Removing a topic clears its messages from the panel.
+- **General** saves changes as you make them. Turn on Start with Windows or Explorer's Send To entry here. If Windows blocks notifications, copying and saving still work. Set a unique device tag for each device so they can tell their own sends apart. The default tag is `ntfybar-win`, the default sender name is the PC name, and received files go to `Downloads\NtfyBar` in your user folder by default. The app reads valid edits to `config.json` while it runs. Saving in Settings can repair a broken file and keeps a copy as `config.json.invalid` or `rules.json.invalid`.
+- **Topics** needs **Save** for edits. Choose notifications, pop-ups and a sound by message priority. The local test uses an example message to preview the draft plan. Turn on **Also what came while away** to handle older cached messages like new ones. Removing a topic clears its history.
+- A topic can register shortcuts for **Copy latest message**, **Run command on latest message**, and **Send clipboard to this topic**. Commands run in PowerShell. The command shortcut copies its output to the clipboard.
 - **Servers** needs **Save** for edits. Use the final server address because redirects are refused. **Test Connection** checks the draft sign-in and read access to enabled topics on that server. Leave a saved password or token field blank to keep it. Move or remove its topics before removing a server.
 - **About** shows the installed version and opens Welcome, the guide and the report forms. Use **Report a Bug…** or **Request a Feature…** from the bell’s menu to send a report.
 
 ## Send
 
-**Send Clipboard** in the panel or tray menu and the global shortcut **Ctrl+Alt+Shift+C** use the last enabled send topic, or the only enabled topic. With no such choice, Publish opens. Files on the clipboard take precedence, then a picture as PNG, then text.
+**Send Clipboard** in the tray menu and the global shortcut **Ctrl+Alt+Shift+C** use the last enabled send topic, or the only enabled topic. With no such choice, Publish opens. Files on the clipboard take precedence, then a picture as PNG, then text.
 
-Use **Publish** to pick an enabled topic and write a message or attach files. Add or drop files onto the window, then click **Send** or press **Ctrl+Enter**. The text goes first, followed by one message per file.
+Use **Publish** to pick an enabled topic and write a message or attach files. Add or drop files onto the window, then click **Send** or press **Ctrl+Enter**. The text goes first, followed by one message per file. If a send only partly succeeds, Publish keeps the unsent parts for retry.
 
 In Explorer, select files and choose **Show more options > Send to > NtfyBar** after enabling the entry in General. In PowerShell, from the app folder, use `.\NtfyBar.exe --send "notes.txt" "photo.png"`. Both use the same topic choice as Send Clipboard and fill in the files if Publish opens. Zip folders first. Each send can include up to 20 files of up to 100 MiB each, subject to the server's limits.
 
 ## Files and privacy
 
 - `%APPDATA%\NtfyBar\config.json` stores settings, including server addresses, usernames and topic names. Passwords and tokens use Windows DPAPI with CurrentUser scope and are stored as `dpapi:` values.
-- In the same folder, `state.json` stores message timestamps and IDs used to resume each stream. `recent.dat` stores the last 200 messages with their read state, fetched long text and saved file paths. The entire history file uses the same Windows account's DPAPI protection.
+- In the same folder, `state.json` stores message timestamps and IDs used to resume each stream. `recent.dat` stores message history with its read state, fetched long text and saved file paths. History follows each topic’s retention limits, which default to 500 messages and 30 days. The entire history file uses the same Windows account's DPAPI protection.
 - Received files stay in the configured download folder. The app marks them as internet downloads where the file system supports it. The rolling log at `%LOCALAPPDATA%\NtfyBar\logs\ntfybar.log` records diagnostics such as counts, message IDs and HTTP status codes. It omits message text, titles, topic names, server addresses and credentials.
 - In builds with **Settings › General › Usage Data**, daily anonymous reports include app and Windows versions, feature settings, grouped totals and counts, other installed Padina apps, and a random installation ID. The switch clears the ID and pending counts when turned off. **Show the last report** lets you see what was sent. Usage reports omit topic names, server addresses, messages and file paths.
 - Report forms attach app and system details only if you leave that option on. They include whether Windows notifications are allowed, the number of topics and whether notifications are paused. You can review your own report before sending it. Reports can be published as GitHub issues.
 - Your ntfy server carries the messages and may cache them and retain attachments. Use HTTPS for sign-in and keep topic names and attachment links private.
 
-The Windows and Mac apps use the same clipboard protocol. Windows uses native notifications and a 200-message panel. The Mac app also has persistent popups, full history, quiet hours, rules, shell commands and plugins. [Mac app](https://github.com/roypadina/NtfyBar) · [Clipboard protocol](docs/PROTOCOL.md)
+The Windows and Mac apps use the same clipboard protocol and can share message plans. Windows uses Windows notifications, Windows sounds and PowerShell. Apple Shortcuts and Mac plugin providers are unavailable on Windows. [Mac app](https://github.com/roypadina/NtfyBar) · [Clipboard protocol](docs/PROTOCOL.md)
 
 ## Uninstall
 

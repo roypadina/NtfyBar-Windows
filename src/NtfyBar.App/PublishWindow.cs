@@ -46,12 +46,12 @@ internal sealed class PublishWindow : PDWindow
         message.Set(new Border { Child = _message, Padding = new Thickness(5, 1, 5, 1) });
         Content = PD.Fill(new PDPane(
             topics.Count == 0
-                ? new PDGroup("To", new PDNothing("No topics yet.", PDGlyph.Bell, new PDButton("Add a Topic", () => model.ShowSettings("Topics"), "Settings, Topics", small: true)))
+                ? new PDGroup("Topic", new PDNothing("No topics — add one in Settings", PDGlyph.Bell, new PDButton("Add a Topic", () => model.ShowSettings("Topics"), "Settings, Topics", small: true)))
                 : new PDGroup("",
-                    new PDPicker<Guid>("Send to", topics.Select(t => (t.Id, t.DisplayLabel)), _topic!.Value, t => _topic = t),
+                    new PDPicker<Guid>("Topic", topics.Select(t => (t.Id, t.DisplayLabel)), _topic!.Value, t => _topic = t),
                     new PDField("Title", _title, s => { _title = s; _titleEdited = true; }, "none", width: 230),
-                    new PDField("Tags", "", s => _tags = s, "optional, e.g. backup, warning", width: 230),
-                    new PDPicker<int>("Priority", [(1, "1 · Min"), (2, "2 · Low"), (3, "3 · Normal"), (4, "4 · High"), (5, "5 · Urgent")], 3, p => _priority = p)),
+                    new PDField("Tags", "", s => _tags = s, "extra, comma-separated", width: 230),
+                    new PDPicker<int>("Priority", [(1, "1 · Min"), (2, "2 · Low"), (3, "3 · Default"), (4, "4 · High"), (5, "5 · Urgent")], 3, p => _priority = p)),
             message, _fileGroup) { Padding = new Thickness(0, 14, 0, 0) }, bottom: _bar);
 
         AllowDrop = true;
@@ -59,7 +59,7 @@ internal sealed class PublishWindow : PDWindow
         PreviewDragOver += (_, e) =>
         {
             if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
-            (e.Effects, e.Handled) = (DragDropEffects.Copy, true);
+            (e.Effects, e.Handled) = (_sending ? DragDropEffects.None : DragDropEffects.Copy, true);
         };
         PreviewDrop += (_, e) =>
         {
@@ -82,6 +82,7 @@ internal sealed class PublishWindow : PDWindow
     public void AddFiles(IEnumerable<string> paths)
     {
         var all = paths.ToList();
+        if (_sending) return;
         var folders = all.Count(Directory.Exists);
         foreach (var p in all.Where(File.Exists)) if (!_files.Contains(p, StringComparer.OrdinalIgnoreCase)) _files.Add(p);
         Files();
@@ -96,39 +97,49 @@ internal sealed class PublishWindow : PDWindow
 
     private void Files()
     {
-        _fileGroup.Set(_files.Count == 0 ? [new PDNothing("Drop files here, or use Add…")]
+        _fileGroup.Set(_files.Count == 0 ? [new PDNothing("Drop files here, or Add…")]
             : [.. _files.Select(f => new PDLine(Path.GetFileName(f), glyph: PDGlyph.File, control: H(8,
                 Text(RecentPanel.Size(new FileInfo(f) is { Exists: true } i ? i.Length : 0), PDFont.Meta, PDColor.SecondaryInk),
-                PDButton.OnlyIcon(PDGlyph.Close, $"Remove {Path.GetFileName(f)}", () => { _files.Remove(f); Files(); }, size: 11))))]);
+                PDButton.OnlyIcon(PDGlyph.Close, $"Remove {Path.GetFileName(f)}", () => { if (!_sending) { _files.Remove(f); Files(); } }, size: 11))))]);
         Update();
     }
 
     private void Update()
     {
         if (_bar is null) return;
+        _fileGroup.IsEnabled = !_sending;
         _send.IsEnabled = !_sending && _topic is not null && (_files.Count > 0 || _message.Text.Trim().Length > 0);
         if (!_sending) _bar.Say("");
     }
 
     private async void Send()
     {
-        if (_topic is not { } topic) return;
+        if (_sending || _topic is not { } topic) return;
         _sending = true;
         Update();
+        _message.IsReadOnly = true;
         _bar.Say("Sending…");
         var tags = _tags.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        var r = await _model.PublishAsync(topic, _message.Text, null, _files, _title.Trim(), tags, _priority);
+        var draft = _message.Text;
+        var files = _files.ToArray();
+        var r = await _model.PublishAsync(topic, draft, null, files, _title.Trim(), tags, _priority);
         _model.Log.Info($"publish {(r.Ok ? "ok" : "failed")}");
         _sending = false;
-        if (r.Ok)
+        _message.IsReadOnly = false;
+        if (r.Ok || r.Progress.Count > 0)
         {
-            _titleEdited = false;
-            _message.Clear();
+            if (r.Ok) _titleEdited = false;
+            var remaining = r.Progress.Remaining(draft, null, files);
+            _message.Text = r.Ok ? "" : remaining.Text ?? "";
             _files.Clear();
+            if (!r.Ok) _files.AddRange(remaining.Files);
             Files();
         }
         Update();
-        _bar.Say(r.Text, r.Ok ? PDRole.Ready : PDRole.Fix);
+        var status = !r.Ok && r.Progress.Count > 0
+            ? $"{r.Text}. Only what didn't go out is left to send."
+            : r.Text;
+        _bar.Say(status, r.Ok ? PDRole.Ready : PDRole.Fix);
         _message.Focus();
     }
 }

@@ -1,0 +1,296 @@
+using System.Net.Http;
+using System.Text.Json;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using NtfyBar.Core;
+using PadinaDesign;
+using static NtfyBar.App.Tests.Ui;
+
+namespace NtfyBar.App.Tests;
+
+public class MessageJoinTests
+{
+    [Fact]
+    public void EffectsUseThePlanSoundAndSendActionsToTheSameHistoryKey() => Run(() =>
+    {
+        using var app = new AppFixture();
+        var item = Item(app.Config.Topics[0], "same-id", 1, 5);
+        var other = Item(app.Config.Topics[1], "same-id", 0, 3);
+        app.Model.Engine.History.Load([other, item]);
+        var performer = new EffectPerformer(app.Model, app.Popups);
+        performer.Perform([
+            new Effect.Notify(item, "Workshop"),
+            new Effect.PlaySound("SystemHand"),
+            new Effect.Popup(new(item, "Workshop", new PopupSettings())),
+            new Effect.Copy("That worked"),
+        ]);
+
+        Assert.Equal(["SystemHand"], app.Sounds);
+        Assert.Equal(["That worked"], app.Clipboard);
+        var toast = Assert.Single(app.Toasts);
+        Assert.True(toast.Silent);
+        var copy = Assert.Single(toast.Buttons!, b => b.Label == "Copy");
+        Assert.Equal(AppModel.ToastKey(item), copy.Value);
+        app.Model.ActivateToast($"action=copy;value={copy.Value}");
+        Assert.Equal(["That worked", item.Body], app.Clipboard);
+        Assert.True(item.Read);
+        Assert.False(other.Read);
+        var popup = Assert.Single(app.Popups.Visible).Value;
+        Assert.Equal(AlertStyle.Hairline, popup.Style);
+
+        performer.Perform([new Effect.Notify(other, "Garden"), new Effect.SummaryNotification(other.TopicId, "Garden", 3)]);
+        Assert.False(app.Toasts[1].Silent);
+        Assert.Equal("3 messages while away · Garden", app.Toasts[2].Title);
+        Assert.Equal(AppModel.HistoryAction, app.Toasts[2].Activation);
+    });
+
+    [Fact]
+    public void LocalTopicTestOnlyPreviewsAlertsAndSound() => Run(() =>
+    {
+        using var app = new AppFixture();
+        var draft = app.Config.Topics[0].Copy();
+        draft.Alerts["5"] = new(AlertShow.Both, 0, "SystemHand");
+        draft.CopyToClipboard = true;
+        draft.DownloadAttachments = true;
+        draft.Command = new("throw 'a preview must never run this'");
+        app.Model.TestTopic(draft, 5);
+        var popup = Assert.Single(app.Popups.Visible).Value.Content;
+        Assert.Null(popup.TopicId);
+        Assert.All(popup.Buttons, button => Assert.IsType<NtfyBar.Core.PopupAction.Dismiss>(button.Action));
+        Assert.True(Assert.Single(app.Toasts).Silent);
+        Assert.Equal(["SystemHand"], app.Sounds);
+        Assert.Empty(app.Clipboard);
+        Assert.Empty(app.Server.Requests);
+        Assert.Empty(app.Model.Engine.History.Items);
+        Assert.False(app.Model.Engine.Commands.IsRunning);
+    });
+
+    [Fact]
+    public void FileBurstsCountAndLongTextCopiesAsText() => Run(() =>
+    {
+        using var app = new AppFixture();
+        var topic = app.Config.Topics[0];
+        var first = FileItem("first", ClipKind.File, "first.pdf");
+        var second = FileItem("second", ClipKind.File, "second.pdf");
+        var text = FileItem("long", ClipKind.TextAttachment, "clip.txt");
+        app.Model.Engine.History.Load([text, second, first]);
+        var performer = new EffectPerformer(app.Model, app.Popups);
+        performer.Perform([new Effect.Notify(first, "Workshop"), new Effect.Attachment(first, null)]);
+        Until(() => app.Toasts.Count == 1, "the first file to save");
+        performer.Perform([new Effect.Notify(second, "Workshop"), new Effect.Attachment(second, null)]);
+        performer.Perform([new Effect.Attachment(text, 0)]);
+        Until(() => app.Toasts.Count == 2 && app.Clipboard.Count == 1, "files to save and the long message to be copied");
+        Assert.Equal("2 files saved", app.Toasts[1].Title);
+        Assert.Equal(app.Toasts[0].Tag, app.Toasts[1].Tag);
+        Assert.EndsWith("first.pdf", first.Path);
+        Assert.EndsWith("second.pdf", second.Path);
+        Assert.Null(text.Path);
+        Assert.Equal(text.Text, Assert.Single(app.Clipboard));
+
+        RecentItem FileItem(string id, ClipKind kind, string name)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var message = new NtfyMessage
+            {
+                Id = id, Event = "message", Time = now.ToUnixTimeSeconds(),
+                Attachment = new(name, $"https://relay.example/file/{id}", "text/plain", 18, now.AddHours(1).ToUnixTimeSeconds()),
+            };
+            return new(new(topic.ServerId, topic, message, kind, Handling.Live, false, now));
+        }
+    });
+
+    [Fact]
+    public void PanelPagesAndOlderReadUseDurableHistoryAndExcludeHiddenTopics() => Run(() =>
+    {
+        using var app = new AppFixture(configure: c => c.Topics[1].InPanel = false);
+        var topic = app.Config.Topics[0];
+        var visible = Enumerable.Range(0, 120).Select(n => Item(topic, $"message-{n:000}", n)).ToArray();
+        var hidden = Item(app.Config.Topics[1], "hidden", 1);
+        app.Model.Engine.History.Load([.. visible, hidden]);
+        var panel = new RecentPanel(app.Model);
+        using var view = new HiddenView(panel, RecentPanel.Width0, 430);
+        Assert.Equal(50, Parts<PDRow>(panel).Count());
+        panel.LoadMore();
+        Assert.Equal(100, Parts<PDRow>(panel).Count());
+        panel.LoadMore();
+        Assert.Equal(120, Parts<PDRow>(panel).Count());
+        Assert.DoesNotContain("hidden", Words(panel));
+
+        var first = Parts<PDRow>(panel).First();
+        var menu = first.Menu!().OfType<PDMenuEntry>().ToArray();
+        Assert.Contains(menu, e => e.Title == "Show as Pop-up Again");
+        Assert.Contains(menu, e => e.Title == "Show in History");
+        ChooseMenu(menu, "Mark Older as Read");
+        Assert.Single(visible, item => !item.Read);
+        Assert.False(hidden.Read);
+        Click(panel, "Undo");
+        Assert.All(visible, item => Assert.False(item.Read));
+    });
+
+    [Fact]
+    public void HistoryRevealsAnOlderRowAndClearUsesTheTopicEvenWithASearch() => Run(() =>
+    {
+        using var app = new AppFixture(configure: c => c.Topics[1].InPanel = false);
+        var topic = app.Config.Topics[0];
+        var messages = Enumerable.Range(0, 221).Select(n => Item(topic, $"item-{n:000}", n)).ToArray();
+        var hidden = Item(app.Config.Topics[1], "hidden", 1);
+        app.Model.Engine.History.Load([.. messages, hidden]);
+        var history = new HistoryView(app.Model);
+        using var view = new HiddenView(history, HistoryWindow.Width0, HistoryWindow.Height0);
+        Assert.Equal(200, Parts<PDRow>(history).Count());
+        Click(history, "Load More");
+        Assert.Equal(222, Parts<PDRow>(history).Count());
+        history.Reveal(messages[^1]);
+        Pump();
+        var selected = Assert.Single(Parts<PDRow>(history), row => row.Selected);
+        Assert.Equal(messages[^1].Key, selected.Key);
+        Assert.Contains("Unread", AutomationProperties.GetName(selected));
+        selected.Launch!();
+        Assert.True(messages[^1].Read);
+        Assert.Single(app.Popups.Visible);
+
+        var search = Find<TextBox>(history, "Search titles and messages");
+        search.Text = "no matches";
+        Assert.Empty(Parts<PDRow>(history));
+        Click(history, "Mark All Read");
+        Assert.Equal(0, app.Model.Engine.UnreadCount);
+        Click(history, "Undo");
+        Assert.False(hidden.Read);
+        Assert.True(messages[^1].Read);
+        Assert.Contains("All messages in “Workshop”", history.ClearPrompt.Text);
+        history.ClearHistory(history.ClearPrompt.TopicId);
+        Assert.Same(hidden, Assert.Single(app.Model.Engine.History.Items));
+        Select(history, "Topic", "All topics");
+        Assert.Contains("every topic", history.ClearPrompt.Text);
+        history.ClearHistory(history.ClearPrompt.TopicId);
+        Assert.Empty(app.Model.Engine.History.Items);
+    });
+
+    [Fact]
+    public void TopicShortcutClashesAreFoundBeforeWindowsAndRecordingDisablesAll() => Run(() =>
+    {
+        var specs = new List<string>();
+        var active = new List<Action>();
+        IDisposable Register(string spec, Action pressed, out string? error)
+        {
+            specs.Add(spec);
+            active.Add(pressed);
+            error = null;
+            return new Registration(() => active.Remove(pressed));
+        }
+
+        using var app = new AppFixture(configure: c =>
+        {
+            c.Topics[0].CopyLatestHotkey = "Ctrl+Alt+K";
+            c.Topics[1].SendClipboardHotkey = "Alt+Ctrl+K";
+            c.Publish.Hotkey = "Ctrl+Alt+M";
+        }, registerKey: Register);
+        var item = Item(app.Config.Topics[0], "copy-me", 1);
+        app.Model.Engine.History.Insert(item);
+        app.Model.ApplyHotKey(quiet: true);
+        Assert.Equal(["Ctrl+Alt+K", "Ctrl+Alt+M"], specs);
+        Assert.Contains("Workshop", app.Model.HotKeyProblems[new(app.Config.Topics[1].Id, HotkeyAction.SendClipboard)]);
+        active[0]();
+        Assert.Equal(item.Body, Assert.Single(app.Clipboard));
+        app.Model.SuspendHotKey();
+        Assert.Empty(active);
+        app.Model.ApplyHotKey(quiet: true);
+        Assert.Equal(2, active.Count);
+
+        specs.Clear();
+        app.Model.Update(c => c.Publish.Hotkey = "Alt+Ctrl+K");
+        app.Model.ApplyHotKey(quiet: true);
+        Assert.Equal(["Ctrl+Alt+K"], specs);
+        Assert.Contains("Workshop", app.Model.HotKeyProblem);
+    });
+
+    [Fact]
+    public void RunAndSendClipboardShortcutsUseTheirOwnTopic() => Run(() =>
+    {
+        var actions = new Dictionary<string, Action>();
+        IDisposable Register(string spec, Action pressed, out string? error)
+        {
+            actions.Add(spec, pressed);
+            error = null;
+            return new Registration(() => actions.Remove(spec));
+        }
+
+        var command = new FakeCommand();
+        using var app = new AppFixture(configure: c =>
+        {
+            c.Topics[1].RunLatestHotkey = "Ctrl+Alt+R";
+            c.Topics[1].RunLatestCommand = "an invented command";
+            c.Topics[1].SendClipboardHotkey = "Ctrl+Alt+S";
+        }, registerKey: Register, outgoingClipboard: new(ClipboardPayload.Text, [], null, "Sample clipboard text"), commandRunner: command);
+        var topic = app.Config.Topics[1];
+        var latest = Item(topic, "garden-message", 1);
+        app.Model.Engine.History.Load([Item(app.Config.Topics[0], "other-message", 0), latest]);
+        app.Model.ApplyHotKey(quiet: true);
+
+        actions["Ctrl+Alt+R"]();
+        actions["Ctrl+Alt+R"]();
+        Assert.Equal("a command is running", app.Model.BusyWith);
+        var request = Assert.Single(command.Calls);
+        Assert.Equal(("an invented command", 60, latest.Key), (request.Settings.Command, request.Settings.TimeoutSec, request.Item.Key));
+        var finished = app.Model.FinishWork(CancellationToken.None);
+        Assert.False(finished.IsCompleted);
+        command.Result.SetResult(new(0, false, " code 4921\n", ""));
+        Until(() => finished.IsCompletedSuccessfully && app.Clipboard.Count == 1, "a command to finish and copy its output");
+        Assert.Equal("code 4921", Assert.Single(app.Clipboard));
+
+        actions["Ctrl+Alt+S"]();
+        Until(() => app.Server.Requests.Any(r => r.Method == HttpMethod.Post), "the topic's clipboard shortcut sends");
+        using var json = JsonDocument.Parse(Assert.Single(app.Server.Requests, r => r.Method == HttpMethod.Post).Body!);
+        Assert.Equal(AppFixture.SecondName, json.RootElement.GetProperty("topic").GetString());
+        Assert.Equal("Sample clipboard text", json.RootElement.GetProperty("message").GetString());
+    });
+
+    [Fact]
+    public void TraySwapsClicksAndListsEightRecentWithActions() => Run(() =>
+    {
+        using var app = new AppFixture();
+        Assert.Equal(BellOpens.Panel, app.Model.TrayAction(secondary: false));
+        Assert.Equal(BellOpens.Menu, app.Model.TrayAction(secondary: true));
+        app.Model.Update(c => c.BellOpens = BellOpens.Menu);
+        Assert.Equal(BellOpens.Menu, app.Model.TrayAction(secondary: false));
+        Assert.Equal(BellOpens.Panel, app.Model.TrayAction(secondary: true));
+        var topic = app.Config.Topics[0];
+        var items = Enumerable.Range(0, 10).Select(n => Item(topic, $"message-{n}", n)).ToArray();
+        app.Model.Engine.History.Load(items);
+        var performer = new EffectPerformer(app.Model, app.Popups);
+        performer.Perform([new Effect.Popup(new(items[0], "Workshop", new PopupSettings()))]);
+
+        var menu = app.Model.TrayMenu().OfType<PDMenuEntry>().ToArray();
+        var recent = Assert.Single(menu, e => e.Title == "Recent").Items!.OfType<PDMenuEntry>().ToArray();
+        Assert.Equal(8, recent.Length);
+        Assert.All(recent, e => Assert.Equal(["Copy", "Open"], e.Items!.Select(action => action!.Title)));
+        Assert.Contains(menu, e => e.Title == "History…");
+        var dismiss = Assert.Single(menu, e => e.Title == "Dismiss All Pop-ups");
+        Assert.True(dismiss.Enabled);
+        dismiss.Run!();
+        Assert.Empty(app.Popups.Visible);
+    });
+
+    private static RecentItem Item(TopicConfig topic, string id, int minutes, int priority = 3)
+    {
+        var date = DateTimeOffset.UtcNow.AddMinutes(-minutes);
+        var message = new NtfyMessage { Id = id, Event = "message", Time = date.ToUnixTimeSeconds(), Message = id, Priority = priority };
+        return new(new(topic.ServerId, topic, message, ClipKind.Text, Handling.Live, false, date));
+    }
+
+    private sealed class FakeCommand : ICommandRunner
+    {
+        public List<(CommandSettings Settings, RecentItem Item)> Calls { get; } = [];
+        public TaskCompletionSource<CommandResult> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<CommandResult> RunAsync(CommandSettings settings, RecentItem message, TopicConfig topic, CancellationToken ct)
+        {
+            Calls.Add((settings, message));
+            return Result.Task;
+        }
+    }
+
+    private sealed class Registration(Action dispose) : IDisposable
+    {
+        public void Dispose() => dispose();
+    }
+}

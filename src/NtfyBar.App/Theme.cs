@@ -26,22 +26,38 @@ internal static class Theme
         return decoder.Frames.OrderByDescending(f => f.PixelWidth).First();
     }
 
-    /// <summary>The tray icon at the size Windows asks for, with a dot while something is unread.</summary>
-    public static System.Drawing.Icon Tray(bool dot)
+    /// <summary>The tray icon at the size Windows asks for, with an unread badge.</summary>
+    public static System.Drawing.Icon Tray(int count, bool urgent)
     {
         var size = System.Windows.Forms.SystemInformation.SmallIconSize;
         using var stream = Resource();
         using var icon = new System.Drawing.Icon(stream, size);
-        if (!dot) return (System.Drawing.Icon)icon.Clone();
+        if (count == 0) return (System.Drawing.Icon)icon.Clone();
         using var picture = icon.ToBitmap();
         using (var g = System.Drawing.Graphics.FromImage(picture))
         {
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            float d = size.Width * 0.5f, x = size.Width - d;
+            var number = count > 9 ? "9+" : count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var numbered = size.Width >= 16 && size.Height >= 16;
+            float height = numbered ? Math.Max(10, size.Height * 0.56f) : size.Height * 0.5f;
+            float width = height + (numbered && count > 9 ? 4 : 0);
+            float left = size.Width - width;
             using var edge = new System.Drawing.SolidBrush(System.Drawing.Color.White);
-            using var fill = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(0xE5, 0x48, 0x2F));
-            g.FillEllipse(edge, x, 0, d - 0.5f, d - 0.5f);
-            g.FillEllipse(fill, x + 1, 1, d - 2.5f, d - 2.5f);
+            using var fill = new System.Drawing.SolidBrush(urgent
+                ? System.Drawing.Color.FromArgb(0xBE, 0x28, 0x21) : System.Drawing.Color.FromArgb(0x4A, 0x41, 0xBD));
+            g.FillEllipse(edge, left, 0, width, height);
+            g.FillEllipse(fill, left + 0.8f, 0.8f, width - 1.6f, height - 1.6f);
+            if (numbered)
+            {
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                using var font = new System.Drawing.Font("Segoe UI", height * 0.72f, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
+                using var format = new System.Drawing.StringFormat
+                {
+                    Alignment = System.Drawing.StringAlignment.Center,
+                    LineAlignment = System.Drawing.StringAlignment.Center,
+                };
+                g.DrawString(number, font, edge, new System.Drawing.RectangleF(left, 0, width, height), format);
+            }
         }
         var handle = picture.GetHicon();
         try

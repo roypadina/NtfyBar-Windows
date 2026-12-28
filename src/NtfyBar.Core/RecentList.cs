@@ -6,6 +6,8 @@ public readonly record struct HistoryKey(Guid TopicId, string Id);
 public sealed record HistoryFilter(Guid? TopicId = null, bool UnreadOnly = false, [property: JsonIgnore] string Text = "")
 {
     [JsonIgnore]
+    public bool SearchTopicAndAttachment { get; init; }
+    [JsonIgnore]
     public IReadOnlySet<Guid> Hidden { get; init; } = new HashSet<Guid>();
 }
 
@@ -183,7 +185,8 @@ public sealed class RecentList(int capacity = 20, bool perTopic = false)
     private IEnumerable<RecentItem> Matching(HistoryFilter filter, RecentItem? before) =>
         (filter.TopicId is { } id ? TopicNewest(id) : _index.Values.Where(i => !filter.Hidden.Contains(i.TopicId)))
             .Where(i => (!filter.UnreadOnly || !i.Read)
-                && (filter.Text.Length == 0 || i.Title?.Contains(filter.Text, StringComparison.CurrentCultureIgnoreCase) == true
+                && (filter.SearchTopicAndAttachment ? i.Matches(filter.Text) : filter.Text.Length == 0
+                    || i.Title?.Contains(filter.Text, StringComparison.CurrentCultureIgnoreCase) == true
                     || i.Body.Contains(filter.Text, StringComparison.CurrentCultureIgnoreCase))
                 && (before is null || ByTime.Compare(i, before) < 0));
 
@@ -230,21 +233,6 @@ public sealed class RecentList(int capacity = 20, bool perTopic = false)
         }
         Changed?.Invoke();
         return true;
-    }
-
-    public int Remove(RecentItem item)
-    {
-        var at = Items.ToList().FindIndex(i => i.Key == item.Key);
-        if (at < 0 || !Delete(item)) return -1;
-        item.Message.LegacyHistoryEdit?.Invoke(item, false);
-        return at;
-    }
-
-    public void Restore(RecentItem item, int at)
-    {
-        if (at < 0) return;
-        Restore(item);
-        item.Message.LegacyHistoryEdit?.Invoke(item, true);
     }
 
     public void Restore(RecentItem item)

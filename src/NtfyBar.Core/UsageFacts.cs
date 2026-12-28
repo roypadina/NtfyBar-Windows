@@ -5,10 +5,12 @@ public static class UsageFacts
 {
     public const string Never = "Never topics, servers, messages or rules.";
 
-    public static IReadOnlyDictionary<string, string> Settings(AppConfig config, bool startsWithWindows, bool? notifications, DateTimeOffset now)
+    public static IReadOnlyDictionary<string, string> Settings(AppConfig config, bool startsWithWindows, bool? notifications, DateTimeOffset now, RulesFile? rules = null)
     {
         var topics = config.Topics;
-        var hotkey = !string.IsNullOrWhiteSpace(config.Publish.Hotkey);
+        var globalSend = !string.IsNullOrWhiteSpace(config.Publish.Hotkey);
+        var hotkeys = topics.Sum(t => Enum.GetValues<HotkeyAction>().Count(action => t.Hotkey(action) is not null));
+        var bands = topics.SelectMany(t => TopicConfig.Priorities.Select(t.Band)).ToArray();
         var values = new Dictionary<string, string>
         {
             ["topics"] = Bucket(topics.Count),
@@ -16,18 +18,47 @@ public static class UsageFacts
             ["servers"] = Bucket(config.Servers.Count),
             ["selfHosted"] = Flag(config.Servers.Any(s => !string.Equals(s.BaseUri?.Host, "ntfy.sh", StringComparison.OrdinalIgnoreCase))),
             ["serverAuth"] = Flag(config.Servers.Any(s => s.Auth.Type != AuthTypes.None)),
-            ["hotkeys"] = Bucket(hotkey ? 1 : 0),
-            ["hotkeySend"] = Flag(hotkey),
+            ["topicCommands"] = Flag(topics.Any(t => t.Command is not null)),
+            ["hotkeys"] = Bucket(hotkeys + (globalSend ? 1 : 0)),
+            ["hotkeyCopy"] = Flag(topics.Any(t => t.Hotkey(HotkeyAction.CopyLatest) is not null)),
+            ["hotkeyRun"] = Flag(topics.Any(t => t.Hotkey(HotkeyAction.RunLatest) is not null)),
+            ["hotkeySend"] = Flag(globalSend || topics.Any(t => t.Hotkey(HotkeyAction.SendClipboard) is not null)),
+            ["latestCommand"] = Flag(topics.Any(t => !string.IsNullOrWhiteSpace(t.RunLatestCommand))),
             ["clipboardCopy"] = Flag(topics.Any(t => t.CopyToClipboard)),
             ["attachments"] = Flag(topics.Any(t => t.DownloadAttachments)),
             ["catchUp"] = Flag(topics.Any(t => t.ProcessMissed)),
             ["paused"] = Flag(config.IsPaused(now)),
             ["topicsMuted"] = Flag(topics.Any(t => t.IsMuted(now))),
-            ["topicsSilent"] = Flag(topics.Any(t => !t.Notify)),
+            ["topicsSilent"] = Flag(topics.Any(t => !t.NotifiesSomewhere && !t.PopsUpSomewhere)),
+            ["rules"] = Bucket(rules?.Rules.Count ?? 0),
+            ["rulesOn"] = Bucket(rules?.Rules.Count(r => r.Enabled) ?? 0),
+            ["quietHours"] = Flag(config.QuietHours.Enabled),
+            ["quietMax"] = config.QuietHours.MaxPriority.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["quietHoursTimes"] = config.QuietHours.Start == "20:00" && config.QuietHours.End == "09:00" ? "default" : "custom",
+            ["bellOpens"] = config.BellOpens == BellOpens.Menu ? "menu" : "panel",
+            ["panelTopicsHidden"] = Flag(topics.Any(t => !t.InPanel)),
+            ["groupAlwaysExpanded"] = Flag(config.GroupRows == GroupRows.AlwaysExpanded),
+            ["plansCustom"] = Flag(topics.Any(t => t.Plan.Shape == TopicConfig.PlanShape.Custom)),
+            ["plansImportant"] = Flag(topics.Any(t => t.Plan.Shape == TopicConfig.PlanShape.Important)),
+            ["popups"] = Flag(topics.Any(t => t.PopsUpSomewhere)),
+            ["sounds"] = Flag(bands.Any(b => b.Sound is not null)),
+            ["stickyPopups"] = Flag(bands.Any(b => b.ShowsPopup && b.TimeoutSec == 0)),
+            ["popupOverFull"] = Flag(topics.Any(t => t.Popup.Level == PopupLevel.OverFullScreen)),
+            ["popupTopRight"] = Flag(topics.Any(t => t.Popup.Position == PopupPosition.TopRight)),
+            ["popupButtonsOff"] = Flag(topics.Any(t => !t.Popup.ShowCopy || !t.Popup.ShowOpen)),
+            ["pluginCard"] = Flag(topics.Any(t => t.Popup.Card is not null)),
+            ["cmdFailAlertOff"] = Flag(topics.Any(t => t.Command?.NotifyOnFailure == false)),
+            ["cmdTimeout"] = topics.Any(t => (t.Command?.TimeoutSec ?? 30) != 30) ? "custom" : "default",
+            ["retentionCustom"] = Flag(topics.Any(t => t.Retention != new Retention())),
             ["launchAtLogin"] = Flag(startsWithWindows),
             ["copyAttachment"] = Flag(topics.Any(t => t.CopyAttachment)),
             ["publishCustom"] = Flag(config.Publish.DeviceTag != "ntfybar-win" || config.Publish.Title != Environment.MachineName),
         };
+        foreach (var urgency in Enum.GetValues<PopupUrgency>())
+        {
+            var key = urgency.Key();
+            values["style" + char.ToUpperInvariant(key[0]) + key[1..]] = config.AlertStyleFor(urgency).ToString().ToLowerInvariant();
+        }
         if (notifications is { } allowed) values["notifications"] = Flag(allowed);
         return values;
     }

@@ -161,7 +161,7 @@ public class EnginePortTests
     }
 
     [Fact]
-    public async Task EffectsSuppressOldEventsFetchLongTextAndCountPanelUnread()
+    public async Task EffectsFetchLongTextAndCountPanelUnread()
     {
         using var dir = new TempDir();
         var (config, topic, other) = CoreCases.Setup();
@@ -174,10 +174,7 @@ public class EnginePortTests
         var body = new PushStream();
         var handler = new FakeHandler(q => q.RequestUri!.AbsolutePath.EndsWith("/json") ? FakeHandler.Stream(body) : FakeHandler.Status(200, "whole text"));
         var got = new ConcurrentQueue<Effect>();
-        var old = new ConcurrentQueue<string>();
         using var engine = new Engine(store, handler: handler, clock: () => CoreCases.Now, missedDebounce: TimeSpan.FromMilliseconds(35));
-        engine.MessageReceived += incoming => old.Enqueue(incoming.Message.Id);
-        engine.MissedSummaryReady += _ => old.Enqueue("legacy summary");
         engine.OnEffects += effects => { foreach (var e in effects) got.Enqueue(e); };
         engine.Start();
         var t = CoreCases.T;
@@ -189,7 +186,6 @@ public class EnginePortTests
             extra: ""","attachment":{"name":"clip.txt","type":"text/plain","url":"https://ntfy.example/file/clip","size":10}"""));
         body.Send(Msg.Line("hidden", t + 3, topic: other.Topic));
         Assert.True(await Wait.Until(() => got.Count >= 3 && engine.History.Count() == 5));
-        Assert.Empty(old);
         Assert.Equal(["recent", "whole text"], got.OfType<Effect.Copy>().Select(e => e.Text));
         Assert.Equal(new Effect.SummaryNotification(topic.Id, "Builds", 1), Assert.Single(got.OfType<Effect.SummaryNotification>()));
         Assert.Equal((4, 3), (engine.UnreadCount, engine.PanelUnreadCount));
@@ -225,8 +221,11 @@ public class EnginePortTests
         Assert.Throws<IOException>(() => engine.UpdateRules(rules));
         Assert.Equal("{ broken", File.ReadAllText(store.ConfigPath));
         Assert.Equal("[ broken", File.ReadAllText(store.RulesPath));
-        store.SaveRules(rules);
-        Assert.True(engine.ReloadIfChangedOnDisk());
+        engine.UpdateRules(rules, repairInvalid: true);
+        Assert.Equal("[ broken", File.ReadAllText(store.RulesPath + ".invalid"));
+        Assert.NotNull(store.LoadRules());
+        engine.UpdateConfig(config.Clone(), repairInvalid: true);
+        Assert.Equal("{ broken", File.ReadAllText(store.ConfigPath + ".invalid"));
         config.Topics.Remove(other);
         store.SaveConfig(config);
         Assert.True(await Wait.Until(() => engine.Config.Topics.Count == 1 && engine.Rules.Rules[0].Enabled == false, 1800));
@@ -411,7 +410,7 @@ public class EnginePortTests
     }
 
     [Fact]
-    public async Task LegacyPanelDeleteAndUndoReachEngineHistory()
+    public async Task DeleteAndUndoArePersistedByEngineHistory()
     {
         using var dir = new TempDir();
         var (config, topic, _) = CoreCases.Setup();
@@ -419,19 +418,17 @@ public class EnginePortTests
         store.SaveConfig(config);
         var server = new FakeNtfy();
         var body = server.NextStream();
-        var panel = new RecentList(200);
         using var engine = new Engine(store, handler: server.Handler, clock: () => CoreCases.Now);
-        engine.MessageReceived += message => panel.Add(message);
         engine.Start();
         body.Send(Msg.Open(CoreCases.T));
-        body.Send(Msg.Line("legacy", CoreCases.T + 1));
-        Assert.True(await Wait.Until(() => panel.Find("legacy") is not null));
-        var item = panel.Find("legacy")!;
-        var position = panel.Remove(item);
-        Assert.Null(engine.History.Find(topic.Id, "legacy"));
-        panel.Restore(item, position);
-        Assert.NotNull(engine.History.Find(topic.Id, "legacy"));
-        panel.Remove(item);
+        body.Send(Msg.Line("undo", CoreCases.T + 1));
+        Assert.True(await Wait.Until(() => engine.History.Find(topic.Id, "undo") is not null));
+        var item = engine.History.Find(topic.Id, "undo")!;
+        Assert.True(engine.Delete(item));
+        Assert.Null(engine.History.Find(topic.Id, "undo"));
+        engine.Restore(item);
+        Assert.NotNull(engine.History.Find(topic.Id, "undo"));
+        Assert.True(engine.Delete(item));
         engine.Stop();
         Assert.Empty(store.LoadRecent(config));
         Assert.Single(store.ReadHistory(config)!.Value.Deleted);

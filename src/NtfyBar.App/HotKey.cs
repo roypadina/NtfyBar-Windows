@@ -11,7 +11,8 @@ namespace NtfyBar.App;
 internal sealed class HotKey : NativeWindow, IDisposable
 {
     private const int WmHotKey = 0x0312;
-    private const int Id = 1;
+    private static int _nextId;
+    private readonly int _id = Interlocked.Increment(ref _nextId) & 0x3FFF;
     private const uint ModNoRepeat = 0x4000;
     private static readonly IntPtr HwndMessage = new(-3);
 
@@ -32,7 +33,7 @@ internal sealed class HotKey : NativeWindow, IDisposable
             return null;
         }
         var hotKey = new HotKey(pressed);
-        if (!RegisterHotKey(hotKey.Handle, Id, modifiers | ModNoRepeat, key))
+        if (!RegisterHotKey(hotKey.Handle, hotKey._id, modifiers | ModNoRepeat, key))
         {
             hotKey.DestroyHandle();
             error = $"Another app already uses {spec.Replace("+", " + ")}";
@@ -44,13 +45,13 @@ internal sealed class HotKey : NativeWindow, IDisposable
 
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == WmHotKey && m.WParam == Id) _pressed();
+        if (m.Msg == WmHotKey && m.WParam == _id) _pressed();
         base.WndProc(ref m);
     }
 
     public void Dispose()
     {
-        UnregisterHotKey(Handle, Id);
+        UnregisterHotKey(Handle, _id);
         DestroyHandle();
     }
 

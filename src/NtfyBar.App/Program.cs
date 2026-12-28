@@ -108,7 +108,9 @@ internal static class Program
         {
             try
             {
-                await (model = new AppModel(new ConfigStore(protector: new DpapiProtector(), log: log), log)).Start(request.Options, instance.StopTaking);
+                var popups = new Popups((content, button) => model!.PerformPopup(content, button), () => model!.ShowHistory());
+                model = new AppModel(new ConfigStore(protector: new DpapiProtector(), log: log), log, popups);
+                await model.Start(request.Options, instance.StopTaking);
                 starts.Ready(model);
                 if (request.Options.Action == StartAction.Toast && !toast.IsCompleted)
                 {

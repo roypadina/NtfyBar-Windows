@@ -4,7 +4,10 @@ namespace NtfyBar.Core;
 public enum ClipboardPayload { Empty, Files, Image, Text }
 
 /// <summary>Result of one user-initiated send, worded for a toast or the Publish window's status line.</summary>
-public sealed record SendOutcome(bool Ok, string Text);
+public sealed record SendOutcome(bool Ok, string Text)
+{
+    public SendProgress Progress { get; init; } = new();
+}
 
 public static class Outgoing
 {

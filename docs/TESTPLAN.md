@@ -9,7 +9,7 @@ Allow 20 minutes after setup. Use a fresh test profile, an unpacked x64 build, a
 
 ## Receiving (3 min)
 
-3. Send two lines of text from the second client. Expect an unread dot and a new panel row. Paste into Notepad and expect both lines.
+3. Send two lines of text from the second client. Expect an unread count on the bell, or a dot if the icon is too small, and a new panel row. Paste into Notepad and expect both lines.
 4. Send a PNG and paste into Paint. Expect a picture. Send another small file and paste into a different Explorer folder. Expect a copy of the file there and both originals in **Open Downloads**.
 5. Quit from the tray menu, send another text from the second client, and start the app within five minutes. Expect the earlier history and the new text to appear once each. Expect the new text on the clipboard.
 
@@ -18,6 +18,13 @@ Allow 20 minutes after setup. Use a fresh test profile, an unpacked x64 build, a
 6. Send two more messages with different titles. Open the bell, select **Unread**, and open one row. Expect it to stay expanded as the unread count drops. Collapse it and expect it to leave the list. Switch to **All** and mark it unread again.
 7. Search for one title, mark the result read, then undo. Expect the other message's unread state to stay the same. Delete the result and undo. Expect the same row back.
 8. Mute the topic from a row menu and send text to it. Expect the message in the panel and on the clipboard without an incoming notification. Unmute, then pause from the panel menu and repeat. Expect a pause banner and the same delivery. Click **Resume**.
+
+## History and tray
+
+- Send more than 50 made-up messages. Scroll the panel to load older pages. Use **Mark Older as Read** and **Undo**. Leave one topic out of the panel and confirm its messages still show in History.
+- Use **Show in History** on a panel row. Expect the topic and message to be selected. Double-click the row, then use keyboard navigation and Enter. Expect the same pop-up. With Narrator, listen for the topic, priority, unread state and message.
+- With a search typed, use **Clear…** for one test topic. Check that the prompt says it deletes the whole topic on this PC and the other topic survives. Repeat with **All topics** and check the prompt says every topic. Cancel this second clear.
+- Swap the clicks in **Settings › General**. Check both tray buttons, the tooltip, **Recent** with eight entries and their **Copy** and **Open** actions, and **Dismiss All Pop-ups**. Check the unread number at 100%, 150% and 200% scale and an urgent unread message.
 
 ## Notifications (2 min)
 
@@ -30,11 +37,17 @@ Allow 20 minutes after setup. Use a fresh test profile, an unpacked x64 build, a
 12. In **Publish**, enter a title, comma-separated tags and a message, choose a priority, and drop in a small file. Press **Ctrl+Enter**. Expect the second client to receive the message first and the file separately. Expect the message and file list to clear on success.
 13. Enable the Explorer entry in **Settings > General**. Send one file through **Show more options > Send to > NtfyBar**. From PowerShell in the app folder, run `.\NtfyBar.exe --send "test file.txt"` with the path to the other file. Expect both on the second client and one tray icon.
 
+- In a partial-send test, let the text and one file go out, then refuse the next file. Expect only the refused file and any later files in Publish. Allow the upload and retry. Check that the receiver gets each part once.
+
 ## Settings (2 min)
 
 14. In **General**, change the download folder and toggle the Explorer entry off. Expect the new folder after reopening Settings and the entry gone from Explorer. Restore both.
 15. In **Topics**, try saving a topic name with a space, then correct it to the second test topic and save. Expect the invalid name to be rejected and the corrected topic to remain after switching pages. Send to both topics from the second client and expect the panel's topic picker to show only the selected topic.
 16. In **Servers**, leave the saved password or token box blank and click **Test Connection**. Expect success and the secret to stay hidden. Open **About** and expect the app version and source and issue links.
+
+- Give a topic different plans at priority 3 and 5. Repeat the test at both priorities. Expect the selected alert and sound locally, and no network, clipboard, download or command activity. Send an actual priority 5 message with a plan sound and check that the Windows notification does not play its own sound.
+- Assign the same global shortcut to two topics. Check that Settings names the conflict and the latter shortcut does not register. Record a replacement and check that old shortcuts do not fire while recording. Try copy latest, PowerShell command output and send clipboard on their topics.
+- In a throwaway profile, make `config.json` and `rules.json` invalid. Check that reload keeps the bad files. Save from Settings and confirm the repaired file works and the old bytes are saved in its `.invalid` backup.
 
 ## Failures (3 min)
 
@@ -42,9 +55,11 @@ Allow 20 minutes after setup. Use a fresh test profile, an unpacked x64 build, a
 18. Enter a wrong password or token in **Servers** and test it. Expect sign-in to be refused. Save it, then expect a sign-in banner in the panel. Restore the correct secret and save. Expect the connection to recover.
 19. Put the PC to sleep and wake it. Send a new message from the second client after wake. Expect it in the panel once.
 
+- Run a harmless command which starts a child and waits. Confirm the updater reports a running command. Quit once with a short command and once with a command that runs past eight seconds. Check the short command finishes and the longer process tree ends.
+
 ## Look (2 min)
 
-20. At 100% and again at 150% display scale, open the panel, Settings and Publish in both light and dark mode. Expect readable text and usable buttons. Scroll in a short Topics editor and check that Save stays accessible.
+20. At 100% and again at 150% display scale, open the panel, History, Settings and Publish in both light and dark mode. Expect readable text and usable buttons. Scroll in a short Topics editor and check that Save stays accessible.
 21. Send and expand a Hebrew title and message with numbers and a link. Paste Hebrew into Publish as well. Expect legible right-to-left text, numbers in order and no overlap with buttons.
 
 ## What automated tests cover
@@ -52,6 +67,7 @@ Allow 20 minutes after setup. Use a fresh test profile, an unpacked x64 build, a
 - **First run and Settings (2, 15, 16)** use simulated server replies to check setup, validation, saving, draft retention, hidden secrets and connection test results.
 - **Receiving and the panel (3–8, 15)** cover stream replay and duplicate handling, the five-minute rule, attachment handling, stored history and read state, filters, read and delete with Undo, and pause and mute banners. The tests also cover older cached messages and expired attachments without waiting.
 - **Sending and failures (11–13, 17–19)** cover hotkey parsing, file arguments, message and file requests, own sends, Publish draft retention on failure, reconnect logic and connection banners.
+- **History and tray** cover durable paging, mark-older and Undo, revealing a row, clearing by topic, shortcut conflicts, click assignments and menu contents with invented messages.
 - **System (12, 19)** covers files dropped on Publish, a new stream at once after waking, and messages saved when Windows ends the app. Real sleep and a real sign-out still need the PC.
 
 Use the PC checks for the parts that need Windows or an actual server, including tray and Explorer integration, notification clicks, clipboard paste, DPAPI, sleep and wake, and visual layout. For a failure, record the check number, app version, what happened and any relevant lines from `%LOCALAPPDATA%\NtfyBar\logs\ntfybar.log`.

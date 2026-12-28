@@ -18,8 +18,8 @@ public class EngineTests
         public readonly TopicConfig Clipboard;
         public readonly TopicConfig Other;
         public readonly CapturingLog Log = new();
-        public readonly ConcurrentQueue<IncomingMessage> Got = new();
-        public readonly ConcurrentQueue<MissedSummary> Summaries = new();
+        public IReadOnlyList<IncomingMessage> Got => Engine.History.Recent().Reverse().Select(item => item.Message).ToArray();
+        public readonly ConcurrentQueue<Effect.SummaryNotification> Summaries = new();
         public Engine Engine = null!;
 
         public Rig()
@@ -39,8 +39,10 @@ public class EngineTests
         public bool Start()
         {
             Engine = new Engine(Store, Log, Server.Handler, clock: () => Now, missedDebounce: TimeSpan.FromMilliseconds(50));
-            Engine.MessageReceived += Got.Enqueue;
-            Engine.MissedSummaryReady += Summaries.Enqueue;
+            Engine.OnEffects += effects =>
+            {
+                foreach (var summary in effects.OfType<Effect.SummaryNotification>()) Summaries.Enqueue(summary);
+            };
             return Engine.Start();
         }
 
@@ -76,7 +78,7 @@ public class EngineTests
 
         Assert.True(await Wait.Until(() => rig.Summaries.Count == 1));
         var summary = Assert.Single(rig.Summaries);
-        Assert.Equal(("Clipboard", 2), (summary.Topic.Label, summary.Count));
+        Assert.Equal(("Clipboard", 2), (summary.Label, summary.Count));
 
         var request = Assert.Single(rig.Server.StreamRequests);
         Assert.Equal("https://ntfy.example/example-topic,other-topic/json", request.Uri.AbsoluteUri);
@@ -146,7 +148,7 @@ public class EngineTests
 
         var r = await rig.Engine.SendAsync(rig.Other.Id, "hi", [1, 2], [file], title: "", tags: ["work"], priority: 4);
 
-        Assert.Equal(new SendOutcome(true, "Sent to “Other” · 2 files"), r);
+        Assert.Equal(new SendOutcome(true, "Sent to “Other” · 2 files") { Progress = new(true, true, 1) }, r);
         var sends = rig.Server.Handler.Requests.Where(q => q.Method != HttpMethod.Get).ToList();
         Assert.Equal(["/", "/other-topic", "/other-topic"], sends.Select(q => q.Uri.AbsolutePath));
         Assert.Equal(["clip.png", "notes.pdf"], sends.Skip(1).Select(q => q.Query["filename"]));
@@ -155,7 +157,7 @@ public class EngineTests
         Assert.Equal(rig.Other.Id, rig.Engine.Config.Publish.LastTopicId);
         Assert.Equal(rig.Other.Id, rig.Store.LoadConfig()!.Publish.LastTopicId);
 
-        Assert.Equal(new SendOutcome(true, "Sent to “Other”"), await rig.Engine.SendAsync(rig.Other.Id, "text only", null, []));
+        Assert.Equal(new SendOutcome(true, "Sent to “Other”") { Progress = new(TextSent: true) }, await rig.Engine.SendAsync(rig.Other.Id, "text only", null, []));
         Assert.Equal(new SendOutcome(false, "Couldn't send: nothing to send"), await rig.Engine.SendAsync(rig.Other.Id, " \n", null, []));
     }
 
@@ -181,7 +183,7 @@ public class EngineTests
                 : FakeHandler.Status(q.Method == HttpMethod.Put ? 403 : 200)));
             engine.Start();
             var partial = await engine.SendAsync(denied.Clipboard.Id, "hi", [1], []);
-            Assert.Equal(new SendOutcome(false, "Couldn't send: not allowed on this topic (1 of 2 went out)"), partial);
+            Assert.Equal(new SendOutcome(false, "Couldn't send: not allowed on this topic (1 of 2 went out)") { Progress = new(TextSent: true) }, partial);
             engine.Dispose();
         }
         finally
@@ -250,7 +252,7 @@ public class EngineTests
     }
 
     [Fact]
-    public void SaveAfterInvalidConfigLeavesTheBadFileInPlace()
+    public void ExplicitSaveRepairsInvalidConfigAndKeepsTheBadFile()
     {
         using var rig = new Rig();
         File.WriteAllText(rig.Store.ConfigPath, "{ broken");
@@ -259,8 +261,8 @@ public class EngineTests
         c.LaunchAtLogin = true;
         Assert.Throws<IOException>(() => rig.Engine.UpdateConfig(c));
         Assert.Equal("{ broken", File.ReadAllText(rig.Store.ConfigPath));
-        File.Delete(rig.Store.ConfigPath);
-        rig.Engine.UpdateConfig(c);
+        rig.Engine.UpdateConfig(c, repairInvalid: true);
+        Assert.Equal("{ broken", File.ReadAllText(rig.Store.ConfigPath + ".invalid"));
         Assert.True(rig.Store.LoadConfig()!.LaunchAtLogin);
     }
 

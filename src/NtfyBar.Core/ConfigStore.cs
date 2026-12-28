@@ -66,9 +66,6 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
     public string Directory { get; } = directory ?? DefaultDirectory;
     public string ConfigPath => Path.Combine(Directory, "config.json");
     public string RulesPath => Path.Combine(Directory, "rules.json");
-    internal Action<IEnumerable<RecentItem>>? LegacyHistoryWriter { get; set; }
-    internal Action<RecentItem, bool>? LegacyHistoryEditor { get; set; }
-    internal void EditLegacyHistory(RecentItem item, bool restore) => LegacyHistoryEditor?.Invoke(item, restore);
     public string StatePath => Path.Combine(Directory, "state.json");
     /// <summary>The panel's messages, encrypted like the secrets: their text can be anything that was ever on a clipboard.</summary>
     public string RecentPath => Path.Combine(Directory, "recent.dat");
@@ -111,7 +108,7 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
     /// <summary>The last <see cref="LoadConfig"/> met a password or token somebody wrote into the file by hand: save it again soon.</summary>
     public bool PlainSecretFound { get; private set; }
 
-    public void SaveConfig(AppConfig config)
+    public void SaveConfig(AppConfig config, bool preserveInvalid = false)
     {
         var node = JsonSerializer.SerializeToNode(config, Json.ConfigOptions)!;
         foreach (var server in node["servers"]!.AsArray())
@@ -121,7 +118,7 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
                 if (auth[key]?.GetValue<string>() is { Length: > 0 } value)
                     auth[key] = Hide(value);
         }
-        WriteAtomic(ConfigPath, node.ToJsonString(Json.ConfigOptions));
+        WriteAtomic(ConfigPath, node.ToJsonString(Json.ConfigOptions), preserveInvalid);
     }
 
     /// <summary>Server id → cursor. Missing or broken file → empty (it is only a cache).</summary>
@@ -165,15 +162,11 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
         WriteAtomic(BackupPath(path), bytes);
     }
 
-    public void SaveRules(RulesFile rules) => WriteAtomic(RulesPath, JsonSerializer.Serialize(rules, Json.ConfigOptions));
+    public void SaveRules(RulesFile rules, bool preserveInvalid = false) =>
+        WriteAtomic(RulesPath, JsonSerializer.Serialize(rules, Json.ConfigOptions), preserveInvalid);
 
     /// <summary>Newest first, with current topic labels. Accepts the original recent.dat array.</summary>
-    public List<RecentItem> LoadRecent(AppConfig config)
-    {
-        var rows = ReadHistory(config)?.Items ?? [];
-        foreach (var row in rows) row.Message = row.Message with { LegacyHistoryEdit = EditLegacyHistory };
-        return rows;
-    }
+    public List<RecentItem> LoadRecent(AppConfig config) => ReadHistory(config)?.Items ?? [];
 
     internal (List<RecentItem> Items, List<DeletedRecent> Deleted)? ReadHistory(AppConfig config)
     {
@@ -196,15 +189,8 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
         }
     }
 
-    public void SaveRecent(IEnumerable<RecentItem> items)
-    {
-        if (LegacyHistoryWriter is { } writer)
-        {
-            writer(items);
-            return;
-        }
+    public void SaveRecent(IEnumerable<RecentItem> items) =>
         WriteProtectedHistory(JsonSerializer.SerializeToUtf8Bytes(items.Select(StoredRecent.From).ToList(), Json.Compact));
-    }
 
     internal void SaveHistory(StoredHistory history) =>
         WriteProtectedHistory(JsonSerializer.SerializeToUtf8Bytes(history, Json.Compact));
@@ -231,9 +217,10 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
         }
     }
 
-    private void WriteAtomic(string path, string text) => WriteAtomic(path, new UTF8Encoding(false).GetBytes(text));
+    private void WriteAtomic(string path, string text, bool preserveInvalid = false) =>
+        WriteAtomic(path, new UTF8Encoding(false).GetBytes(text), preserveInvalid);
 
-    private void WriteAtomic(string path, byte[] bytes)
+    private void WriteAtomic(string path, byte[] bytes, bool preserveInvalid = false)
     {
         System.IO.Directory.CreateDirectory(Directory);
         var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -244,7 +231,8 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
                 file.Write(bytes);
                 file.Flush(flushToDisk: true);
             }
-            File.Move(tmp, path, overwrite: true);
+            if (preserveInvalid && File.Exists(path)) File.Replace(tmp, path, path + ".invalid");
+            else File.Move(tmp, path, overwrite: true);
         }
         finally
         {

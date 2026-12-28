@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using System.Text;
 
 namespace NtfyBar.Core;
@@ -72,9 +74,17 @@ public sealed class CommandRunner(
             return new(-1, false, "", "Could not start the command");
         }
 
+        // A job keeps track of children on Windows even if their parent has already exited.
+        using var job = OperatingSystem.IsWindows() ? WindowsJob.TryAssign(process) : null;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         // CancelAfter accepts at most UInt32.MaxValue - 1 milliseconds.
         deadline.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(settings.TimeoutSec, 1, 4_294_966)));
+        using var terminate = deadline.Token.Register(() =>
+        {
+            if (job is not null && WindowsJob.TerminateJobObject(job, 1)) return;
+            try { process.Kill(entireProcessTree: true); }
+            catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or AggregateException) { }
+        });
         using var pipes = new CancellationTokenSource();
         var stdout = DrainAsync(process.StandardOutput.BaseStream, pipes.Token);
         var stderr = DrainAsync(process.StandardError.BaseStream, pipes.Token);
@@ -88,8 +98,6 @@ public sealed class CommandRunner(
         catch (OperationCanceledException) when (deadline.IsCancellationRequested)
         {
             timedOut = !ct.IsCancellationRequested;
-            try { process.Kill(entireProcessTree: true); }
-            catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or AggregateException) { }
             await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             pipes.Cancel();
         }
@@ -98,6 +106,35 @@ public sealed class CommandRunner(
         var error = await stderr.ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         return new(process.HasExited ? process.ExitCode : -1, timedOut, output, error);
+    }
+
+    private static class WindowsJob
+    {
+        public static SafeFileHandle? TryAssign(Process process)
+        {
+            var job = CreateJobObject(0, null);
+            if (!job.IsInvalid)
+            {
+                try
+                {
+                    if (AssignProcessToJobObject(job, process.SafeHandle)) return job;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) { }
+            }
+            job.Dispose();
+            return null;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern SafeFileHandle CreateJobObject(nint attributes, string? name);
+
+        [DllImport("kernel32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool AssignProcessToJobObject(SafeFileHandle job, SafeProcessHandle process);
+
+        [DllImport("kernel32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool TerminateJobObject(SafeFileHandle job, uint exitCode);
     }
 
     private static async Task WriteInputAsync(StreamWriter stdin, string text, CancellationToken ct)
@@ -127,10 +164,24 @@ public sealed class CommandRunner(
 
 public sealed class CommandQueue(int capacity = 50, ILog? log = null)
 {
-    public sealed record Job(Guid TopicId, Func<Task<CommandResult>> Run, Action<CommandResult>? OnDone = null);
+    public sealed record Job(Guid TopicId, Func<Task<CommandResult>> Run,
+        Action<CommandResult>? OnDone = null, Action? OnDiscarded = null);
     private readonly object _gate = new();
     private readonly Dictionary<Guid, Queue<(Job Job, SynchronizationContext? Context)>> _waiting = [];
     private int _dropped;
+    private TaskCompletionSource? _idle;
+    public bool IsRunning { get { lock (_gate) return _waiting.Count > 0; } }
+
+    public Task WaitForIdleAsync(CancellationToken stop)
+    {
+        lock (_gate) return _idle?.Task.WaitAsync(stop) ?? Task.CompletedTask;
+    }
+
+    public void DiscardWaiting()
+    {
+        lock (_gate)
+            foreach (var queue in _waiting.Values) queue.Clear();
+    }
     public int Capacity { get; } = Math.Max(1, capacity);
     public int Dropped { get { lock (_gate) return _dropped; } }
 
@@ -142,22 +193,29 @@ public sealed class CommandQueue(int capacity = 50, ILog? log = null)
     public void Enqueue(Job job)
     {
         var work = (job, SynchronizationContext.Current);
+        (Job Job, SynchronizationContext? Context)? discarded = null;
+        bool start;
         lock (_gate)
         {
-            if (_waiting.TryGetValue(job.TopicId, out var queue))
+            start = !_waiting.TryGetValue(job.TopicId, out var queue);
+            if (queue is null)
+            {
+                _idle ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
+                _waiting.Add(job.TopicId, new());
+            }
+            else
             {
                 if (queue.Count == Capacity)
                 {
-                    queue.Dequeue();
+                    discarded = queue.Dequeue();
                     _dropped++;
                     log?.Warn("Command queue full for a topic. Dropped the oldest waiting command.");
                 }
                 queue.Enqueue(work);
-                return;
             }
-            _waiting.Add(job.TopicId, new());
         }
-        _ = DrainAsync(work);
+        if (discarded is { } old && old.Job.OnDiscarded is { } notify) Dispatch(old.Context, notify);
+        if (start) _ = DrainAsync(work);
     }
 
     private async Task DrainAsync((Job Job, SynchronizationContext? Context) work)
@@ -168,13 +226,7 @@ public sealed class CommandQueue(int capacity = 50, ILog? log = null)
             try
             {
                 var result = await work.Job.Run().ConfigureAwait(false);
-                if (work.Job.OnDone is { } callback)
-                {
-                    if (work.Context is { } context)
-                        context.Post(_ => Notify(callback, result), null);
-                    else
-                        Notify(callback, result);
-                }
+                if (work.Job.OnDone is { } callback) Dispatch(work.Context, () => callback(result));
             }
             catch (OperationCanceledException) { }
             catch (Exception ex) { log?.Warn($"Command failed ({ex.GetType().Name})"); }
@@ -182,15 +234,26 @@ public sealed class CommandQueue(int capacity = 50, ILog? log = null)
             {
                 if (_waiting[topicId].TryDequeue(out work)) continue;
                 _waiting.Remove(topicId);
+                if (_waiting.Count == 0)
+                {
+                    _idle?.TrySetResult();
+                    _idle = null;
+                }
                 return;
             }
         }
     }
 
-    private void Notify(Action<CommandResult> callback, CommandResult result)
+    private void Dispatch(SynchronizationContext? context, Action callback)
     {
-        try { callback(result); }
-        catch (Exception ex) { log?.Warn($"Command completion handler failed ({ex.GetType().Name})"); }
+        if (context is null) Notify(null);
+        else context.Post(Notify, null);
+
+        void Notify(object? _)
+        {
+            try { callback(); }
+            catch (Exception ex) { log?.Warn($"Command completion handler failed ({ex.GetType().Name})"); }
+        }
     }
 }
 

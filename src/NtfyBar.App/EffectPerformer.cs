@@ -1,0 +1,148 @@
+using NtfyBar.Core;
+using PopupButtonAction = NtfyBar.Core.PopupAction;
+
+namespace NtfyBar.App;
+
+/// <summary>Performs the effects selected by Core on the app's dispatcher.</summary>
+internal sealed class EffectPerformer(AppModel model, IPopups popups)
+{
+    private readonly FileBurst _burst = new(FileBurst.DefaultWindow);
+    private int _burstNumber;
+
+    public void Perform(IReadOnlyList<Effect> effects, bool preview = false)
+    {
+        if (model.IsEnding) return;
+        var ownSound = effects.OfType<Effect.PlaySound>().Any(e => Sounds.Exists(e.Name));
+        var downloads = effects.OfType<Effect.Attachment>().Select(e => e.Message.Key).ToHashSet();
+        var savedNotices = effects.OfType<Effect.Notify>().Where(e => e.Message.Message.Kind is ClipKind.Image or ClipKind.File)
+            .Select(e => e.Message.Key).Where(downloads.Contains).ToHashSet();
+        foreach (var effect in effects)
+        {
+            switch (effect)
+            {
+                case Effect.Notify(var item, var label):
+                    if (preview) Post(NotificationText.Message(item, label), ownSound);
+                    else if (!savedNotices.Contains(item.Key)) Notify(item, label, ownSound);
+                    break;
+                case Effect.Popup(var request):
+                    var content = PopupContent.ForMessage(request);
+                    if (preview)
+                        content = content with
+                        {
+                            TopicId = null,
+                            MessageId = null,
+                            Buttons = content.Buttons.Select(b => b with { Action = new PopupButtonAction.Dismiss(), Clears = true }).ToArray(),
+                        };
+                    Show(content, count: !preview);
+                    break;
+                case Effect.PlaySound(var name):
+                    model.PlaySound(name);
+                    break;
+                case Effect.SummaryPopup(var topicId, var label, var count) when !preview:
+                    Show(PopupContent.Flood(topicId, label, count), count: false);
+                    break;
+                case Effect.SummaryNotification(_, var label, var count) when !preview:
+                    Post(NotificationText.CatchUp(label, count), silent: true, history: true);
+                    break;
+                case Effect.FloodNotification(_, var label) when !preview:
+                    Post(NotificationText.Flood(label), history: true);
+                    break;
+                case Effect.Copy(var value) when !preview:
+                    model.CopyText(value);
+                    break;
+                case Effect.Attachment(var item, var after) when !preview:
+                    model.TrackDownload(Attachment(item, after, savedNotices.Contains(item.Key), ownSound));
+                    break;
+                case Effect.RunCommand(var settings, var message, var label, var output) when !preview:
+                    model.Engine.RunCommand(settings, message,
+                        reason => Post(new($"Command failed · {label}", reason)),
+                        output is null ? null : result =>
+                        {
+                            if (model.IsEnding) return;
+                            var outcome = output.Result(result, message, label);
+                            if (outcome.Copy is { } text) model.CopyText(text);
+                            if (outcome.Notification is { } note && !model.AlertsMuted(message.TopicId)) Post(note);
+                        });
+                    break;
+                case Effect.OpenUrl(var url) when !preview:
+                    if (SafeOpen.Url(url.OriginalString) is { } safe) Shell.Browse(safe.AbsoluteUri);
+                    break;
+                case Effect.Publish publish when !preview:
+                    model.PublishEffect(publish);
+                    break;
+            }
+        }
+    }
+
+    public void Show(PopupContent content, bool count = false)
+    {
+        if (model.IsEnding) return;
+        var config = model.Engine.Config;
+        popups.Show(content, config.AlertStyleFor(content.Urgency), config.GroupRows);
+        if (count) model.Kit.Delivered();
+    }
+
+    private void Post(NotificationText text, bool silent = false, bool history = false)
+    {
+        if (!model.IsEnding)
+            model.PostToast(text.Title, Body(text), silent: silent, activation: history ? AppModel.HistoryAction : null);
+    }
+
+    private static string Body(NotificationText text) =>
+        string.Join("\n", new[] { text.Subtitle, text.Body }.Where(line => line.Length > 0));
+
+    private bool Deliver(string title, string? body, IEnumerable<ToastButtonSpec>? buttons, string? tag = null, bool silent = false)
+    {
+        if (model.IsEnding || !model.PostToast(title, body, buttons, tag, silent)) return false;
+        if (model.NotificationsAllowed != false) model.Kit.Delivered();
+        return true;
+    }
+
+    private void Notify(RecentItem item, string label, bool silent)
+    {
+        var note = NotificationText.Message(item, label);
+        var key = AppModel.ToastKey(item);
+        if (item.Message.Kind is ClipKind.Image or ClipKind.File)
+        {
+            Deliver(note.Title, AppModel.AttachmentName(item), [new("Open", AppModel.FetchAction, key)], silent: silent);
+            return;
+        }
+        if (item.Message.Kind == ClipKind.ExpiredAttachment)
+        {
+            Deliver(note.Title, $"{AppModel.AttachmentName(item)}: attachment expired on the server", null, silent: silent);
+            return;
+        }
+        List<ToastButtonSpec> buttons = [];
+        if (item.Link is not null) buttons.Add(new("Open", AppModel.LinkAction, key));
+        if (item.Body.Length > 0 || item.Title is { Length: > 0 }) buttons.Add(new("Copy", AppModel.CopyAction, key));
+        Deliver(note.Title, Body(note), buttons, silent: silent);
+    }
+
+    private async Task Attachment(RecentItem item, double? after, bool notify, bool silent)
+    {
+        var started = DateTimeOffset.UtcNow;
+        if (item.Message.Kind == ClipKind.TextAttachment)
+        {
+            if (await model.FetchTextAsync(item, quiet: !notify) is { } text && after is { } gap
+                && await model.WaitUntil(started.AddSeconds(gap)))
+                model.CopyText(text);
+            return;
+        }
+        if (await model.FetchFileAsync(item, quiet: !notify) is not { } path || model.IsEnding) return;
+        var copied = after is { } delay && await model.WaitUntil(started.AddSeconds(delay))
+            && model.CopyFile(path, item.Message.Kind == ClipKind.Image);
+        if (!notify || model.AlertsMuted(item.TopicId) || model.IsEnding) return;
+        var count = _burst.Add(DateTimeOffset.UtcNow);
+        if (count == 1) _burstNumber++;
+        var tag = $"files-{_burstNumber}";
+        if (count == 1)
+        {
+            var title = NotificationText.Message(item, model.Label(item.Message)).Title;
+            Deliver(title, $"{Path.GetFileName(path)} {(copied ? "saved and copied" : "saved")}",
+                [new("Open", AppModel.OpenAction, path), new("Open folder", AppModel.RevealAction, path)], tag, silent);
+        }
+        else
+            Deliver($"{count} files saved", copied ? "The last one is on the clipboard." : null,
+                [new("Open folder", AppModel.RevealAction, path)], tag, silent);
+    }
+}

@@ -5,13 +5,7 @@ namespace NtfyBar.Core;
 /// <summary>A received message with everything the UI needs to act on it.</summary>
 /// <param name="IsCatchUp">Replayed from the server cache (older than the stream's <c>open</c>); see <see cref="Handling"/> for the decision.</param>
 public sealed record IncomingMessage(
-    Guid ServerId, TopicConfig Topic, NtfyMessage Message, ClipKind Kind, Handling Handling, bool IsCatchUp, DateTimeOffset ReceivedAt)
-{
-    internal Action<RecentItem, bool>? LegacyHistoryEdit { get; init; }
-}
-
-/// <summary>"N messages while away" for one topic, raised once a catch-up burst has gone quiet.</summary>
-public sealed record MissedSummary(TopicConfig Topic, int Count);
+    Guid ServerId, TopicConfig Topic, NtfyMessage Message, ClipKind Kind, Handling Handling, bool IsCatchUp, DateTimeOffset ReceivedAt);
 
 public enum ConnectionCheck { Ok, NotAllowed, Unreachable, Redirected, InvalidUrl, HttpError }
 
@@ -71,7 +65,7 @@ public sealed class Engine : IDisposable
     private Action<IReadOnlyList<Effect>>? _onEffects;
 
     /// <param name="handler">Tests pass a fake; the default never follows redirects and keeps no cookies.</param>
-    /// <param name="missedDebounce">Quiet time after the last missed message before <see cref="MissedSummaryReady"/> (default 2 s).</param>
+    /// <param name="missedDebounce">Quiet time after the last missed message before a catch-up summary (default 2 s).</param>
     public Engine(ConfigStore store, ILog? log = null, HttpMessageHandler? handler = null, StreamTiming? timing = null,
         Func<DateTimeOffset>? clock = null, TimeSpan? missedDebounce = null,
         MessageDispatcher? dispatcher = null, ICommandRunner? commandRunner = null, TimeSpan? saveDebounce = null, TimeSpan? reloadInterval = null)
@@ -136,10 +130,6 @@ public sealed class Engine : IDisposable
         _ => 0,
     });
 
-    /// <summary>Transitional app event. Use <see cref="OnEffects"/> and <see cref="History"/> for new callers.</summary>
-    public event Action<IncomingMessage>? MessageReceived;
-    /// <summary>Transitional app event. Use <see cref="OnEffects"/> for new callers.</summary>
-    public event Action<MissedSummary>? MissedSummaryReady;
     public event Action<Guid, StreamStatus>? StatusChanged;
     public event Action? ConfigChanged;
     public event Action? RulesChanged;
@@ -187,10 +177,8 @@ public sealed class Engine : IDisposable
             _lastReconnect = null;
             _lifetime = new CancellationTokenSource();
             var generation = _lifetime;
-            _store.LegacyHistoryWriter = SaveLegacyHistory;
-            _store.LegacyHistoryEditor = EditLegacyHistory;
             _maintenance = new Timer(_ => OnContext(generation, Maintain), null, _reloadInterval, _reloadInterval);
-            _saveTimer = new Timer(_ => OnContext(generation, SavePending), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            _saveTimer = new Timer(_ => OnContext(generation, () => SavePending()), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             _missedTimer = new Timer(_ => OnContext(generation, FlushMissed), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             _reconnectTimer = new Timer(_ => OnContext(generation, ReconnectTrailing), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             PurgeHistory();
@@ -284,24 +272,31 @@ public sealed class Engine : IDisposable
     }
 
     /// <summary>Saves config and applies its subscriptions after checking the disk file can be read.</summary>
-    public void UpdateConfig(AppConfig config)
+    public void UpdateConfig(AppConfig config, bool repairInvalid = false)
     {
         lock (_gate)
         {
-            if (_store.LoadConfig() is null) throw new IOException("config.json contains an invalid external edit");
-            _store.SaveConfig(config);
+            var invalid = _store.LoadConfig() is null;
+            if (invalid && !repairInvalid) throw new IOException("config.json contains an invalid external edit");
+            _store.SaveConfig(config, preserveInvalid: invalid);
+            if (!_validConfig && !Config.Topics.Any() && _store.ReadHistory(config) is { } persisted)
+            {
+                History.Load(persisted.Items, persisted.Deleted);
+                _savedHistoryVersion = History.Version;
+            }
             _validConfig = true;
             _configBytes = ReadConfigBytes(_store.ConfigPath);
             ApplyConfig(config);
         }
     }
 
-    public void UpdateRules(RulesFile rules)
+    public void UpdateRules(RulesFile rules, bool repairInvalid = false)
     {
         lock (_gate)
         {
-            if (_store.LoadRules() is null) throw new IOException("rules.json contains an invalid external edit");
-            _store.SaveRules(rules);
+            var invalid = _store.LoadRules() is null;
+            if (invalid && !repairInvalid) throw new IOException("rules.json contains an invalid external edit");
+            _store.SaveRules(rules, preserveInvalid: invalid);
             _rulesBytes = ReadConfigBytes(_store.RulesPath);
             SetRules(rules);
         }
@@ -391,7 +386,8 @@ public sealed class Engine : IDisposable
         }
     }
 
-    public void RunCommand(CommandSettings settings, RecentItem message, Action<string>? onFailure = null, Action<CommandResult>? onResult = null)
+    public void RunCommand(CommandSettings settings, RecentItem message, Action<string>? onFailure = null,
+        Action<CommandResult>? onResult = null, Action? onDiscarded = null)
     {
         lock (_gate)
         {
@@ -402,7 +398,7 @@ public sealed class Engine : IDisposable
                 onResult?.Invoke(result);
                 if (!result.Succeeded && settings.NotifyOnFailure)
                     onFailure?.Invoke(result.TimedOut ? $"timed out after {settings.TimeoutSec} s" : $"exit code {result.ExitCode}");
-            }));
+            }, onDiscarded));
         }
     }
 
@@ -448,6 +444,7 @@ public sealed class Engine : IDisposable
             if (_lifetime is null) return;
             var lifetime = _lifetime;
             _lifetime = null;
+            Commands.DiscardWaiting();
             lifetime.Cancel();
             lifetime.Dispose();
             _maintenance?.Dispose();
@@ -460,8 +457,6 @@ public sealed class Engine : IDisposable
             _streams.Clear();
             Dispatcher.FlushCatchUp(Config, _clock());
             SavePending();
-            _store.LegacyHistoryWriter = null;
-            _store.LegacyHistoryEditor = null;
         }
     }
 
@@ -506,7 +501,7 @@ public sealed class Engine : IDisposable
         var progress = new SendProgress();
         SendOutcome Failed(PublishResult r) =>
             new SendOutcome(false, $"Couldn't send: {r.Describe()}" +
-                (progress.Count > 0 ? $" ({progress.Count} of {total} went out)" : "")).Track(progress);
+                (progress.Count > 0 ? $" ({progress.Count} of {total} went out)" : "")) { Progress = progress };
 
         if (png?.LongLength > Publisher.MaxFileBytes) return Failed(new PublishResult(PublishStatus.TooLarge));
         if (files.Count > 0 && Publisher.CheckFiles(files) is { } refused) return Failed(refused);
@@ -533,7 +528,7 @@ public sealed class Engine : IDisposable
         }
         RememberTopic(topicId);
         var fileCount = files.Count + (png is null ? 0 : 1);
-        return new SendOutcome(true, $"Sent to “{Config.Topic(topicId)?.DisplayLabel}”" + (fileCount == 0 ? "" : $" · {fileCount} {(fileCount == 1 ? "file" : "files")}")).Track(progress);
+        return new SendOutcome(true, $"Sent to “{Config.Topic(topicId)?.DisplayLabel}”" + (fileCount == 0 ? "" : $" · {fileCount} {(fileCount == 1 ? "file" : "files")}")) { Progress = progress };
     }
 
     private void RememberTopic(Guid topicId)
@@ -604,6 +599,24 @@ public sealed class Engine : IDisposable
         {
             _log.Info("connection test timed out");
             return new ConnectionResult(ConnectionCheck.Unreachable);
+        }
+    }
+
+    public async Task<bool> PerformHttpActionAsync(NtfyAction action, CancellationToken ct = default)
+    {
+        using var request = HttpAction.RequestFor(action);
+        if (request is null) return false;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        try
+        {
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            return response.IsSuccessStatusCode;
+        }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or InvalidOperationException)
+        {
+            _log.Info($"notification action failed ({e.GetType().Name})");
+            return false;
         }
     }
 
@@ -704,15 +717,7 @@ public sealed class Engine : IDisposable
             if (!inserted) return;
             PurgeTopicRows(topic, now);
 
-            if (_onEffects is null)
-            {
-                // Legacy AppModel performs its own clipboard, download and toast effects.
-                if (handling == Handling.Missed) Dispatch(item);
-                MessageReceived?.Invoke(incoming with { LegacyHistoryEdit = _store.EditLegacyHistory });
-                return;
-            }
-
-            if (handling == Handling.Live && incoming.Kind == ClipKind.TextAttachment)
+            if (handling == Handling.Live && topic.CopyToClipboard && incoming.Kind == ClipKind.TextAttachment)
             {
                 _ = DispatchTextAsync(item, _lifetime);
                 return;
@@ -757,13 +762,7 @@ public sealed class Engine : IDisposable
     private void FlushMissed()
     {
         var effects = Dispatcher.FlushCatchUp(Config, _clock());
-        if (_onEffects is { } publish)
-        {
-            if (effects.Count > 0) publish(effects);
-        }
-        else
-            foreach (var summary in effects.OfType<Effect.SummaryNotification>())
-                if (Config.Topic(summary.TopicId) is { } topic) MissedSummaryReady?.Invoke(new MissedSummary(topic, summary.Count));
+        if (effects.Count > 0) _onEffects?.Invoke(effects);
     }
 
     private void OnHistoryChanged()
@@ -784,7 +783,15 @@ public sealed class Engine : IDisposable
 
     private bool _saveScheduled;
 
-    private void SavePending()
+    public void FlushHistory()
+    {
+        lock (_gate)
+        {
+            if (_validConfig) SavePending(strict: true);
+        }
+    }
+
+    private void SavePending(bool strict = false)
     {
         _saveScheduled = false;
         try
@@ -800,47 +807,10 @@ public sealed class Engine : IDisposable
             _durableCursors = _cursors.ToDictionary(p => p.Key, p => p.Value.Copy());
             _cursorDirty = false;
         }
-        catch (Exception e) when (IsStorageError(e))
+        catch (Exception e) when (!strict && IsStorageError(e))
         {
             _log.Warn($"history or state not saved ({e.GetType().Name}); keeping the last disk bookmark");
             ScheduleSave();
-        }
-    }
-
-    private void SaveLegacyHistory(IEnumerable<RecentItem> items)
-    {
-        lock (_gate)
-        {
-            if (_onEffects is not null) return;
-            var changed = false;
-            foreach (var item in items)
-            {
-                if (History.Find(item.TopicId, item.Id) is not { } row) continue;
-                if (row.Read == item.Read && row.Text == item.Text && row.Path == item.Path) continue;
-                row.Read = item.Read;
-                row.Text = item.Text;
-                row.Path = item.Path;
-                changed = true;
-            }
-            if (changed) History.Touch();
-        }
-    }
-
-    private void EditLegacyHistory(RecentItem item, bool restore)
-    {
-        lock (_gate)
-        {
-            if (_onEffects is not null || Config.Topic(item.TopicId) is not { } topic) return;
-            if (restore)
-            {
-                var row = new RecentItem(item.Message with { Topic = topic, LegacyHistoryEdit = null })
-                {
-                    Read = item.Read, Text = item.Text, Path = item.Path,
-                };
-                Restore(row);
-            }
-            else
-                Delete(item);
         }
     }
 

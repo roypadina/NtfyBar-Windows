@@ -1,6 +1,7 @@
 using System.Net.Http;
 using System.Net.NetworkInformation;
 using System.Windows;
+using PopupButtonAction = NtfyBar.Core.PopupAction;
 using Microsoft.Toolkit.Uwp.Notifications;
 using Microsoft.Win32;
 using NtfyBar.Core;
@@ -10,17 +11,18 @@ using PadinaKit;
 namespace NtfyBar.App;
 
 /// <summary>
-/// The app: engine messages → clipboard, files, notifications and the panel's list; sending; and the windows. Everything runs on the UI thread:
-/// engine events, notification clicks and a second launch's arguments arrive there. Nothing touches the tray or the screen before <see cref="Start"/>.
+/// Connects the engine to Windows effects, history views and user actions.
+/// Engine events, notification clicks and a second launch's arguments arrive on the UI thread.
 /// </summary>
 internal sealed class AppModel : IDisposable
 {
     // Notification button actions. Value: a message id (copy, fetch, link) or a saved file path (open, reveal).
-    private const string CopyAction = "copy", FetchAction = "fetch", LinkAction = "link", OpenAction = "open", RevealAction = "reveal", SettingsAction = "settings";
-    private const int Kept = 200;
+    internal const string CopyAction = "copy", FetchAction = "fetch", LinkAction = "link", OpenAction = "open", RevealAction = "reveal", SettingsAction = "settings", HistoryAction = "history";
 
     private readonly ConfigStore _store;
-    private readonly FileBurst _burst = new(FileBurst.DefaultWindow);
+    private readonly EffectPerformer _performer;
+    private readonly UndoOffer _undo = new();
+    private readonly Dictionary<HistoryKey, Task<string?>> _texts = [], _files = [];
     private readonly CancellationTokenSource _quit = new();
     private readonly CancellationTokenSource _sessionEnd = new();
     private readonly HashSet<Task> _sends = [], _downloads = [];
@@ -28,24 +30,30 @@ internal sealed class AppModel : IDisposable
     private bool _ending, _disposed, _started, _configOk, _openingWindow;
     private DateTimeOffset _panelOpened;
     private readonly HashSet<Guid> _warned = [];  // servers whose "can't receive" notification was shown and not yet resolved
-    private readonly PDLater _networkSettled, _saveRecent;
-    private int _burstNumber;
-    private PDTray? _tray;
-    private bool _dot;
-    private HotKey? _hotKey;
+    private readonly PDLater _networkSettled;
+    private readonly System.Windows.Threading.DispatcherTimer _pauseEnds = new();
+    private TrayIcon? _tray;
+    private (int Count, bool Urgent) _badge;
+    private readonly List<IDisposable> _hotKeys = [];
+    private readonly HashSet<Guid> _runningLatest = [];
+    private HotkeyPlan? _appliedHotkeys;
+    private bool _recordingHotKey;
     private PDPanelWindow? _panel;
     private RecentPanel? _panelView;
     private SettingsWindow? _settings;
     private PublishWindow? _publish;
+    private HistoryWindow? _history;
     private PDWindow? _welcome;
 
     public Engine Engine { get; }
     public KitParts Kit { get; }
     public bool IsEnding => _ending;
     public bool ShowsWindow => _panel is not null || Application.Current.Windows.OfType<Window>().Any(w => w.IsVisible);
-    public string? BusyWith => UpdateActivity.BusyWith(_sends.Count, _downloads.Count, _publish?.HasDraft == true);
+    public string? BusyWith => UpdateActivity.BusyWith(_sends.Count, _downloads.Count, _publish?.HasDraft == true, Engine.Commands.IsRunning);
     public ILog Log { get; }
-    public RecentList Recent { get; } = new(Kept);
+    public RecentList Recent => Engine.History;
+    public IPopups Popups { get; }
+    internal UndoOffer Undo => _undo;
     /// <summary>Settings being edited: not stored before Save, and still there when the window opens again.</summary>
     public SettingsEdits Edits { get; } = new();
     public string ConfigPath => _store.ConfigPath;
@@ -54,24 +62,24 @@ internal sealed class AppModel : IDisposable
     /// <summary>Messages, settings or the connection changed.</summary>
     public event Action? Changed;
 
-    public AppModel(ConfigStore store, ILog log, HttpMessageHandler? handler = null, KitApp? pictureApp = null)
+    public AppModel(ConfigStore store, ILog log, IPopups popups, HttpMessageHandler? handler = null, KitApp? pictureApp = null,
+        ICommandRunner? commandRunner = null)
     {
         (_store, Log) = (store, log);
-        Engine = new Engine(store, log, handler);
+        Engine = new Engine(store, log, handler, commandRunner: commandRunner);
+        Popups = popups;
+        _performer = new(this, popups);
         _networkSettled = new PDLater(TimeSpan.FromSeconds(2), () =>
         {
             Log.Info("network changed: reconnecting");
             Engine.ReconnectAll();
         });
-        _saveRecent = new PDLater(TimeSpan.FromMilliseconds(400), () => SaveRecent());
-        Recent.Changed += () =>
-        {
-            if (_started && !_ending) _saveRecent.Start();
-            Tell();
-        };
+        _pauseEnds.Tick += (_, _) => { ScheduleResume(); Tell(); };
+        Engine.History.Changed += Tell;
+        Engine.ConfigChanged += ConfigChanged;
+        Engine.RulesChanged += Tell;
         Engine.StatusChanged += OnStatusChanged;
-        Engine.MessageReceived += OnMessage;
-        Engine.MissedSummaryReady += OnMissedSummary;
+        Engine.OnEffects += effects => _performer.Perform(effects);
         Kit = new(this, handler is not null || pictureApp is not null, pictureApp);
     }
 
@@ -79,16 +87,14 @@ internal sealed class AppModel : IDisposable
     {
         _stopTaking = stopTaking;
         Log.Info($"NtfyBar {Version} starting");
-        _tray = new PDTray(Theme.Tray(false), TogglePanel, TrayMenu);
+        _tray = new TrayIcon(Theme.Tray(0, false), TrayClick, TrayMenu);
         if (options.Background) _ = ShowTrayAgain();
 
-        // Load recent messages before the stream or an activation can reach them.
-        var config = _store.LoadConfig();
-        if (config is not null) Recent.Load(_store.LoadRecent(config));
         _configOk = Engine.Start();
         _started = true;
+        ScheduleResume();
         if (!_configOk && !options.Quiet)
-            Toasts.Show("NtfyBar: config.json is not valid", "Fix it (or delete it) and restart. Nothing was overwritten.");
+            PostToast("NtfyBar: config.json is not valid", "Open Settings to save a new configuration.", [new("Settings", SettingsAction)]);
         TrySystem("Start with Windows", () => Shell.FollowAutostart(Engine.Config.LaunchAtLogin), quiet: options.Quiet);
         ApplyHotKey(quiet: options.Quiet);
         Tell();
@@ -96,7 +102,7 @@ internal sealed class AppModel : IDisposable
         SystemEvents.SessionSwitch += OnSessionSwitch;
         NetworkChange.NetworkAddressChanged += OnNetworkChanged;
 
-        await Kit.Begin(options, Kit.WelcomeShown || config?.Topics.Count > 0 || options.UpdatedFrom is not null || options.UpdateFailed is not null);
+        await Kit.Begin(options, Kit.WelcomeShown || Engine.Config.Topics.Count > 0 || options.UpdatedFrom is not null || options.UpdateFailed is not null);
         if (_ending) return;
         if (options.Action == StartAction.Open)
         {
@@ -145,11 +151,18 @@ internal sealed class AppModel : IDisposable
 
     private void Tell()
     {
-        var unread = Recent.Unread;
+        if (_ending) return;
+        var unread = Engine.PanelUnread;
+        var count = unread.Sum(row => row.Count);
         if (_tray is not null)
         {
-            _tray.Tip = unread > 0 ? $"NtfyBar: {StatusLine}, {unread} unread" : $"NtfyBar: {StatusLine}";
-            if (_dot != unread > 0) _tray.Icon = Theme.Tray(_dot = unread > 0);
+            var badge = (Math.Min(count, 10), unread.Any(row => row.Priority == 5));
+            _tray.Tip = count == 0 ? $"NtfyBar, {StatusLine}" : $"NtfyBar, {count} unread, {StatusLine}";
+            if (_badge != badge)
+            {
+                _tray.Icon = Theme.Tray(badge.Item1, badge.Item2);
+                _badge = badge;
+            }
         }
         Changed?.Invoke();
     }
@@ -163,43 +176,70 @@ internal sealed class AppModel : IDisposable
     public string Label(IncomingMessage m) => (Engine.Config.Topic(m.Topic.Id) ?? m.Topic).DisplayLabel;
 
     /// <summary>"Connected", "Notifications paused until 14:30": one line for the menu and the icon's tooltip.</summary>
-    public string StatusLine
+    public string StatusLine => StatusSummary.Line(Engine.Config, Engine.StreamStates, DateTimeOffset.Now);
+
+    internal bool AlertsMuted(Guid topicId) => Engine.Config.IsPaused(DateTimeOffset.Now)
+        || Engine.Config.Topic(topicId) is not { Enabled: true } topic || topic.IsMuted(DateTimeOffset.Now);
+
+    internal Func<ToastNotice, bool> Toast { get; init; } = notice =>
+        Toasts.Show(notice.Title, notice.Body, notice.Buttons, notice.Tag, notice.Silent, notice.Activation);
+    internal Func<ClipboardContent?> ReadClipboard { get; init; } = ClipboardIO.Read;
+    internal Func<string, bool> PutText { get; init; } = ClipboardIO.SetText;
+    internal Action<string> PlaySound { get; init; } = Sounds.Play;
+    internal bool PostToast(string title, string? body = null, IEnumerable<ToastButtonSpec>? buttons = null,
+        string? tag = null, bool silent = false, string? activation = null) =>
+        Toast(new(title, body, buttons, tag, silent, activation));
+
+    private void ConfigChanged()
     {
-        get
-        {
-            var status = Engine.OverallStatus?.Describe() ?? (Engine.Config.Topics.Count == 0 ? "no topics yet" : "every topic is off");
-            return Engine.Config.IsPaused(DateTimeOffset.Now) ? $"{status}, paused {MuteTime.Words(Engine.Config.PausedUntil!.Value, DateTimeOffset.Now, "until resumed")}" : status;
-        }
+        if (_started) _configOk = true;
+        ScheduleResume();
+        if (_started && !_ending && !_recordingHotKey) RegisterHotkeys(new HotkeyPlan(Engine.Config), quiet: true);
+        Tell();
     }
 
-    private bool Quiet(TopicConfig topic) =>
-        Engine.Config.IsPaused(DateTimeOffset.Now) || Engine.Config.Topic(topic.Id) is not { Notify: true } t || t.IsMuted(DateTimeOffset.Now);
+    private void ScheduleResume()
+    {
+        _pauseEnds.Stop();
+        if (Engine.Config.PausedUntil is not { } until || until == MuteTime.Always || until <= DateTimeOffset.Now) return;
+        _pauseEnds.Interval = TimeSpan.FromSeconds(Math.Clamp((until - DateTimeOffset.Now).TotalSeconds, 0.01, 86400));
+        _pauseEnds.Start();
+    }
 
     // ---- Settings ----
 
     /// <summary>Changes and stores the settings; "" or what went wrong.</summary>
-    public string Update(Action<AppConfig> change)
+    public string Update(Action<AppConfig> change, bool repairInvalid = true)
     {
         var c = Engine.Config.Clone();
         change(c);
         try
         {
-            Engine.UpdateConfig(c);
+            Engine.UpdateConfig(c, repairInvalid);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             Log.Error($"settings not saved: {e.GetType().Name}");
             return $"Couldn't save: {e.Message}";
         }
-        _warned.Clear();  // new settings: say again if they are still refused
-        Tell();
+        return "";
+    }
+
+    public string UpdateRules(RulesFile rules)
+    {
+        try { Engine.UpdateRules(rules, repairInvalid: true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log.Error($"rules not saved: {e.GetType().Name}");
+            return $"Couldn't save: {e.Message}";
+        }
         return "";
     }
 
     /// <summary>For switches, which have no place for an error of their own.</summary>
-    public void Try(Action<AppConfig> change)
+    public void Try(Action<AppConfig> change, bool repairInvalid = true)
     {
-        if (Update(change) is { Length: > 0 } problem) Toasts.Show("Settings not saved", problem);
+        if (Update(change, repairInvalid) is { Length: > 0 } problem) PostToast("Settings not saved", problem);
     }
 
     public bool SetAutostart(bool on) => TrySystem("Start with Windows", () => Shell.SetAutostart(on));
@@ -216,38 +256,122 @@ internal sealed class AppModel : IDisposable
         {
             // Registry or shortcut trouble (policy, missing WScript.Shell …).
             Log.Error($"{what} not changed: {e.GetType().Name}");
-            if (!quiet) Toasts.Show($"Couldn't change {what}", e.Message);
+            if (!quiet) PostToast($"Couldn't change {what}", e.Message);
             return false;
         }
     }
 
-    /// <summary>Why the shortcut does not work; "" when it does or there is none.</summary>
+    internal delegate IDisposable? RegisterHotkey(string spec, Action pressed, out string? error);
+    internal RegisterHotkey RegisterKey { get; init; } = HotKey.TryRegister;
+
     public string HotKeyProblem { get; private set; } = "";
+    public IReadOnlyDictionary<HotkeySlot, string> HotKeyProblems { get; private set; } = new Dictionary<HotkeySlot, string>();
 
     public void ApplyHotKey(bool quiet = false)
     {
-        _hotKey?.Dispose();
-        _hotKey = null;
-        HotKeyProblem = "";
-        var spec = Engine.Config.Publish.Hotkey;
-        if (string.IsNullOrWhiteSpace(spec)) return;
-        _hotKey = HotKey.TryRegister(spec, () =>
-        {
-            if (_ending) return;
-            Kit.Usage.Count("hotkeys");
-            SendClipboard();
-        }, out var error);
-        if (error is null) return;
-        HotKeyProblem = error;
-        Log.Warn("hotkey not registered");
-        if (!quiet) Toasts.Show("The Send Clipboard shortcut does not work", $"{error}. Pick another one in Settings.", [new("Settings", SettingsAction)]);
+        _recordingHotKey = false;
+        RegisterHotkeys(new HotkeyPlan(Engine.Config), quiet, force: true);
     }
 
-    /// <summary>While a new shortcut is recorded the old one must not fire.</summary>
+    private void RegisterHotkeys(HotkeyPlan plan, bool quiet, bool force = false)
+    {
+        if (!force && _appliedHotkeys is { } previous && plan.GlobalSend == previous.GlobalSend
+            && plan.GlobalSendProblem == previous.GlobalSendProblem && plan.Bindings.SequenceEqual(previous.Bindings)
+            && plan.Problems.SequenceEqual(previous.Problems)) return;
+        ClearHotKeys();
+        _appliedHotkeys = plan;
+        var problems = new Dictionary<HotkeySlot, string>(plan.Problems);
+        foreach (var binding in plan.Bindings)
+        {
+            var key = RegisterKey(binding.Hotkey.Text, () => HotkeyPressed(binding.Slot), out var error);
+            if (key is not null) _hotKeys.Add(key);
+            else if (error is not null) problems[binding.Slot] = error;
+        }
+        HotKeyProblems = problems;
+
+        HotKeyProblem = plan.GlobalSendProblem ?? "";
+        if (plan.GlobalSend is { } spec)
+        {
+            var key = RegisterKey(spec, () =>
+            {
+                if (_ending) return;
+                Kit.Usage.Count("hotkeys");
+                SendClipboard();
+            }, out var error);
+            if (key is not null) _hotKeys.Add(key);
+            HotKeyProblem = error ?? "";
+        }
+        if (!quiet && HotKeyProblem.Length > 0)
+            PostToast("The Send Clipboard shortcut does not work", $"{HotKeyProblem} Pick another one in Settings.", [new("Settings", SettingsAction)]);
+    }
+
+    private async void HotkeyPressed(HotkeySlot slot)
+    {
+        if (_ending || Engine.Config.Topic(slot.TopicId) is not { Enabled: true } topic) return;
+        Kit.Usage.Count("hotkeys");
+        if (slot.Action == HotkeyAction.SendClipboard) { SendClipboard(topic); return; }
+        var latest = Engine.History.Recent(topic.Id, 1).FirstOrDefault();
+        if (latest is null)
+        {
+            FinishHotkey(HotkeyActions.CopyOutcome(null, topic.DisplayLabel));
+            return;
+        }
+
+        var running = slot.Action == HotkeyAction.RunLatest;
+        if (running && (string.IsNullOrWhiteSpace(topic.RunLatestCommand) || !_runningLatest.Add(topic.Id))) return;
+        if ((latest.Message.Kind == ClipKind.TextAttachment && await FetchTextAsync(latest) is null) || _ending)
+        {
+            if (running) _runningLatest.Remove(topic.Id);
+            return;
+        }
+        if (!running)
+        {
+            FinishHotkey(HotkeyActions.CopyOutcome(latest, topic.DisplayLabel));
+            return;
+        }
+        if (Engine.Config.Topic(topic.Id) is not { Enabled: true })
+        {
+            _runningLatest.Remove(topic.Id);
+            return;
+        }
+        Engine.RunCommand(new(topic.RunLatestCommand!, TimeoutSec: 60, NotifyOnFailure: false), latest, onResult: result =>
+        {
+            _runningLatest.Remove(topic.Id);
+            FinishHotkey(HotkeyActions.CommandOutcome(result));
+        }, onDiscarded: () => _runningLatest.Remove(topic.Id));
+    }
+
+    private void FinishHotkey(HotkeyActions.Outcome outcome)
+    {
+        if (_ending) return;
+        if (outcome.Copy is not { } text || CopyText(text)) PostToast(outcome.Feedback);
+    }
+
+    /// <summary>While a new shortcut is recorded none of the app's shortcuts fire.</summary>
     public void SuspendHotKey()
     {
-        _hotKey?.Dispose();
-        _hotKey = null;
+        _recordingHotKey = true;
+        ClearHotKeys();
+    }
+
+    private void ClearHotKeys()
+    {
+        foreach (var hotkey in _hotKeys) hotkey.Dispose();
+        _hotKeys.Clear();
+    }
+
+    public void PreviewPopup(PopupUrgency urgency, AlertStyle style) => Popups.ShowPreview(urgency, style);
+
+    public void TestTopic(TopicConfig draft, int priority)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var message = new NtfyMessage
+        {
+            Id = "preview-" + Guid.NewGuid().ToString("N"), Time = now.ToUnixTimeSeconds(), Event = "message",
+            Title = "NtfyBar test", Message = "Test message from NtfyBar Settings.", Priority = Math.Clamp(priority, 1, 5),
+        };
+        var item = new RecentItem(new(draft.ServerId, draft, message, ClipKind.Text, Handling.Live, false, now));
+        _performer.Perform(Engine.Dispatcher.Plan(item, draft, Engine.Config), preview: true);
     }
 
     // ---- Receiving ----
@@ -257,87 +381,20 @@ internal sealed class AppModel : IDisposable
         Tell();
         if (status.State == StreamState.Connected) _warned.Remove(serverId);
         if (status.IsTerminal && _tray is not null && _warned.Add(serverId))  // once per outage: network retries end here again
-            Toasts.Show("NtfyBar can't receive", status.Describe() + ". Check Settings.", [new("Settings", SettingsAction)]);
+            PostToast("NtfyBar can't receive", status.Describe() + ". Check Settings.", [new("Settings", SettingsAction)]);
     }
 
-    private async void OnMessage(IncomingMessage m)
+    internal Task<string?> FetchTextAsync(RecentItem item, bool quiet = false) => item.Text is { } known
+        ? Task.FromResult<string?>(known) : FetchOnce(_texts, item.Key, () => FetchText(item, quiet));
+
+    private async Task<string?> FetchOnce(Dictionary<HistoryKey, Task<string?>> pending, HistoryKey key, Func<Task<string?>> fetch)
     {
-        var item = Recent.Add(m);
-        if (_ending) return;
-        Log.Info($"message {m.Message.Id}: {m.Kind}, {m.Handling}");
-        if (m.Handling != Handling.Live) return;  // own echo: listed as sent; missed: listed + the summary
-        var topic = m.Topic;
-        switch (m.Kind)
-        {
-            case ClipKind.Text:
-                if (topic.CopyToClipboard) CopyText(item.Text!);
-                ShowText(item, item.Text!);
-                break;
-            case ClipKind.TextAttachment:
-                if (!topic.CopyToClipboard) ShowText(item, m.Message.Message ?? "Long text");
-                else if (await FetchTextAsync(item, Quiet(topic)) is { } text)
-                {
-                    if (!_ending) CopyText(text);
-                    ShowText(item, text);
-                }
-                break;
-            case ClipKind.Image or ClipKind.File:
-                await OnAttachmentAsync(item);
-                break;
-            case ClipKind.ExpiredAttachment:
-                if (!Quiet(topic)) Deliver(Sender(m), $"{AttachmentName(item)}: attachment expired on the server");
-                break;
-        }
+        if (pending.TryGetValue(key, out var current)) return await current;
+        var work = fetch();
+        pending.Add(key, work);
+        try { return await Track(_downloads, work); }
+        finally { pending.Remove(key); }
     }
-
-    private void ShowText(RecentItem item, string text)
-    {
-        if (Quiet(item.Message.Topic)) return;
-        List<ToastButtonSpec> buttons = [];
-        if (item.Link is not null) buttons.Add(new("Open", LinkAction, item.Id));
-        if (text.Length > 0) buttons.Add(new("Copy", CopyAction, item.Id));
-        Deliver(Sender(item.Message), Publisher.Preview(text), buttons);
-    }
-
-    /// <summary>Download (topic "download files"), then the clipboard (topic "copy files"): pictures as a picture, other files as a file.</summary>
-    private async Task OnAttachmentAsync(RecentItem item)
-    {
-        var m = item.Message;
-        var quiet = Quiet(m.Topic);
-        if (!m.Topic.DownloadAttachments)
-        {
-            if (!quiet) Toasts.Show(Sender(m), AttachmentName(item), [new("Open", FetchAction, item.Id)]);
-            return;
-        }
-        if (await FetchFileAsync(item, quiet) is not { } path) return;
-        if (_ending) return;
-        var copied = m.Topic.CopyAttachment && CopyFile(path, m.Kind == ClipKind.Image);
-        // Several files within seconds: one notification that counts up (same tag = replaces the previous one).
-        var count = _burst.Add(DateTimeOffset.Now);
-        if (count == 1) _burstNumber++;
-        if (quiet) return;
-        var tag = $"files-{_burstNumber}";
-        if (count == 1)
-            Deliver(Sender(m), $"{Path.GetFileName(path)} {(copied ? "saved and copied" : "saved")}",
-                [new("Open", OpenAction, path), new("Open folder", RevealAction, path)], tag);
-        else
-            Deliver($"{count} files saved", copied ? "The last one is on the clipboard." : null, [new("Open folder", RevealAction, path)], tag);
-    }
-
-    private void Deliver(string title, string? body, IEnumerable<ToastButtonSpec>? buttons = null, string? tag = null)
-    {
-        if (!_ending && Toasts.Show(title, body, buttons, tag) && NotificationsAllowed != false)
-            Kit.Delivered();
-    }
-
-    private void OnMissedSummary(MissedSummary s)
-    {
-        if (_ending || Quiet(s.Topic)) return;
-        Toasts.Show($"{s.Count} {(s.Count == 1 ? "message" : "messages")} from “{s.Topic.DisplayLabel}” while away", "Nothing was copied. Click the bell to see them.", silent: true);
-    }
-
-    private Task<string?> FetchTextAsync(RecentItem item, bool quiet = false) => item.Text is { } known
-        ? Task.FromResult<string?>(known) : Track(_downloads, FetchText(item, quiet));
 
     private async Task<string?> FetchText(RecentItem item, bool quiet)
     {
@@ -347,15 +404,15 @@ internal sealed class AppModel : IDisposable
         if (r.Status == DownloadStatus.Saved)
         {
             item.Text = r.Text ?? "";
-            Recent.Touch();
+            Engine.History.Touch();
             return item.Text;
         }
         if (!quiet) Say($"Long text not copied: {r.Describe()}", false);
         return null;
     }
 
-    private Task<string?> FetchFileAsync(RecentItem item, bool quiet = false) => item.Path is { } known && File.Exists(known)
-        ? Task.FromResult<string?>(known) : Track(_downloads, FetchFile(item, quiet));
+    internal Task<string?> FetchFileAsync(RecentItem item, bool quiet = false) => item.Path is { } known && File.Exists(known)
+        ? Task.FromResult<string?>(known) : FetchOnce(_files, item.Key, () => FetchFile(item, quiet));
 
     private async Task<string?> FetchFile(RecentItem item, bool quiet)
     {
@@ -366,17 +423,17 @@ internal sealed class AppModel : IDisposable
         {
             Shell.MarkFromInternet(path);
             item.Path = path;
-            Recent.Touch();
+            Engine.History.Touch();
             return path;
         }
         if (!quiet) Say($"{AttachmentName(item)}: {r.Describe()}", false);
         return null;
     }
 
-    private bool CopyText(string text)
+    internal bool CopyText(string text)
     {
         if (text.Length == 0) return false;
-        if (ClipboardIO.SetText(text))
+        if (PutText(text))
         {
             Log.Info($"copied text ({text.Length} chars)");
             return true;
@@ -386,18 +443,12 @@ internal sealed class AppModel : IDisposable
         return false;
     }
 
-    private bool CopyFile(string path, bool picture)
+    internal bool CopyFile(string path, bool picture)
     {
         // A picture GDI+ can't decode (WebP, HEIC …) still goes on the clipboard, as a file.
         var ok = (picture && ClipboardIO.SetImageFile(path)) || ClipboardIO.SetFiles(path);
         if (!ok) Log.Warn("clipboard busy: file not copied");
         return ok;
-    }
-
-    private static string Sender(IncomingMessage m)
-    {
-        var title = m.Message.Title is { Length: > 0 } t ? t : m.Topic.DisplayLabel;
-        return new RecentItem(m).Emoji is { Length: > 0 } emoji ? $"{emoji} {title}" : title;
     }
 
     public static string AttachmentName(RecentItem item) => item.Message.Message.Attachment?.Name ?? "Attachment";
@@ -418,7 +469,7 @@ internal sealed class AppModel : IDisposable
     /// <summary>Its page, or its file.</summary>
     public async void Open(RecentItem item)
     {
-        Recent.SetRead([item], true);
+        Engine.MarkRead(item);
         if (item.Message.Kind is ClipKind.Image or ClipKind.File)
         {
             if (await FetchFileAsync(item) is { } path && !_ending && OpenFile(path)) Kit.Handled(item.Message);
@@ -439,10 +490,10 @@ internal sealed class AppModel : IDisposable
         }
     }
 
-    private static bool OpenFile(string path)
+    private bool OpenFile(string path)
     {
         if (Shell.Open(path)) return true;
-        Toasts.Show("Couldn't open the file", "Windows has no app for this file type.", [new("Open folder", RevealAction, path)]);
+        PostToast("Couldn't open the file", "Windows has no app for this file type.", [new("Open folder", RevealAction, path)]);
         return false;
     }
 
@@ -454,15 +505,15 @@ internal sealed class AppModel : IDisposable
         switch (action)
         {
             case CopyAction or FetchAction or LinkAction:
-                if (Recent.Find(value) is not { } item) Toasts.Show("That message is gone", "It was deleted, or many newer ones came since.");
+                if (FindToastMessage(value) is not { } item) PostToast("That message is gone", "It was deleted, or many newer ones came since.");
                 else if (action == CopyAction)
                 {
-                    if (await CopyAsync(item)) Recent.SetRead([item], true);
+                    if (await CopyAsync(item)) Engine.MarkRead(item);
                 }
                 else Open(item);
                 break;
             case OpenAction or RevealAction when File.Exists(value):
-                if (Recent.Items.FirstOrDefault(item => item.Path == value) is { } saved)
+                if (Engine.History.Items.FirstOrDefault(item => item.Path == value) is { } saved)
                 {
                     if (action == OpenAction) Open(saved); else Reveal(saved);
                 }
@@ -471,6 +522,9 @@ internal sealed class AppModel : IDisposable
                 break;
             case OpenAction or RevealAction:
                 Shell.OpenFolder(Engine.Config.DownloadDir);  // the file was moved or deleted
+                break;
+            case HistoryAction:
+                ShowHistory();
                 break;
             case SettingsAction:
                 ShowSettings();
@@ -481,22 +535,110 @@ internal sealed class AppModel : IDisposable
         }
     }
 
+    internal static string ToastKey(RecentItem item) => $"{item.TopicId:N}/{item.Id}";
+
+    private RecentItem? FindToastMessage(string? value) =>
+        value is { Length: > 33 } && value[32] == '/' && Guid.TryParseExact(value[..32], "N", out var topic)
+            ? Engine.History.Find(topic, value[33..]) : Engine.History.Find(value);
+
+    public void ShowRecent(RecentItem item)
+    {
+        Engine.MarkRead(item);
+        var topic = Engine.Config.Topic(item.TopicId) ?? item.Message.Topic;
+        _performer.Show(PopupContent.ForMessage(new(item, topic.DisplayLabel, topic.Popup.Settings(topic.Band(item.Priority).TimeoutSec))));
+    }
+
+    public async Task<string?> PerformPopup(PopupContent content, PopupContent.Button button)
+    {
+        const string failure = "Failed";
+        if (_ending) return failure;
+        var item = content.TopicId is { } topicId && content.MessageId is { } id ? Engine.History.Find(topicId, id) : null;
+        switch (button.Action)
+        {
+            case PopupButtonAction.Open(var url):
+                if (SafeOpen.Url(url.OriginalString) is not { } safe || !Shell.Browse(safe.AbsoluteUri)) return failure;
+                ReadAndDismiss();
+                break;
+            case PopupButtonAction.Copy(var text):
+                if (!CopyText(text)) return failure;
+                break;
+            case PopupButtonAction.Attachment(var copy) when item is not null:
+                if (item.Message.Kind == ClipKind.TextAttachment && copy)
+                {
+                    if (await FetchTextAsync(item) is not { } full || _ending || !CopyText(full)) return failure;
+                }
+                else if (await FetchFileAsync(item) is not { } path || _ending || copy && !CopyFile(path, item.Message.Kind == ClipKind.Image))
+                    return failure;
+                break;
+            case PopupButtonAction.AttachmentFolder:
+                if (item?.Path is { } saved && File.Exists(saved)) Shell.Reveal(saved);
+                else Shell.OpenFolder(Engine.Config.DownloadDir);
+                break;
+            case PopupButtonAction.Dismiss:
+                ReadAndDismiss();
+                break;
+            case PopupButtonAction.ShowHistory:
+                ShowHistory();
+                Popups.Dismiss(content.Key);
+                break;
+            case PopupButtonAction.Http(var action):
+                if (!await Track(_downloads, Engine.PerformHttpActionAsync(action, _quit.Token)) || _ending) return failure;
+                if (item is not null) Engine.MarkRead(item);
+                if (button.Clears) Popups.Dismiss(content.Key);
+                break;
+            default:
+                return failure;
+        }
+        if (item is not null) Kit.Handled(item.Message);
+        return null;
+
+        void ReadAndDismiss()
+        {
+            if (item is not null) Engine.MarkRead(item);
+            Popups.Dismiss(content.Key);
+        }
+    }
+
+    internal void TrackDownload(Task work) => _ = Track(_downloads, Complete(work));
+
+    private async Task<bool> Complete(Task work)
+    {
+        try { await work; return true; }
+        catch (OperationCanceledException) { return false; }
+        catch (Exception e) { Log.Warn($"effect failed: {e.GetType().Name}"); return false; }
+    }
+
+    internal async Task<bool> WaitUntil(DateTimeOffset time)
+    {
+        try
+        {
+            var remaining = time - DateTimeOffset.UtcNow;
+            if (remaining > TimeSpan.Zero) await Task.Delay(remaining, _quit.Token);
+        }
+        catch (OperationCanceledException) { return false; }
+        return !_ending;
+    }
+
+    internal void PublishEffect(Effect.Publish publish) => _ = Track(_sends, Complete(Engine.PublishAsync(publish, _quit.Token)));
+
     // ---- Sending ----
 
     public TopicConfig? LastTopic =>
         Engine.Config.Publish.LastTopicId is { } id && Engine.Config.Topic(id) is { Enabled: true } t ? t : Engine.Config.Topics.Where(t => t.Enabled).ToList() is [var only] ? only : null;
 
-    /// <summary>Panel, menu and hotkey: the clipboard to the last topic; none yet → Publish.</summary>
-    public async void SendClipboard()
+    /// <summary>Menu and global send shortcut: send to the last topic, or open Publish.</summary>
+    public void SendClipboard() => SendClipboard(LastTopic);
+
+    private async void SendClipboard(TopicConfig? topic)
     {
         if (_ending) return;
         Log.Info("send clipboard");
-        if (LastTopic is not { } topic)
+        if (topic is null)
         {
             ShowPublish([]);
             return;
         }
-        var clip = ClipboardIO.Read();
+        var clip = ReadClipboard();
         if (clip is null) Say("Couldn't send: another app is holding the clipboard. Try again.", false);
         else if (clip.Payload == ClipboardPayload.Empty) Say("Couldn't send: the clipboard is empty", false);
         else if (clip.Files.Any(Directory.Exists)) Say("Couldn't send: folders can't be sent. Zip it first.", false);
@@ -544,14 +686,15 @@ internal sealed class AppModel : IDisposable
 
     public async Task FinishWork(CancellationToken stop)
     {
-        while (_sends.Count + _downloads.Count > 0)
+        while (_sends.Count + _downloads.Count > 0 || Engine.Commands.IsRunning)
         {
-            await Task.WhenAll(_sends.Concat(_downloads).ToArray()).WaitAsync(stop);
+            var commands = Engine.Commands.WaitForIdleAsync(stop);
+            await Task.WhenAll(_sends.Concat(_downloads).Append(commands).ToArray()).WaitAsync(stop);
             _sends.RemoveWhere(task => task.IsCompleted);
             _downloads.RemoveWhere(task => task.IsCompleted);
         }
         stop.ThrowIfCancellationRequested();
-        if (_configOk) SaveRecent(strict: true);
+        Engine.FlushHistory();
         // Engine saves the cursor on receipt and flushes it once more when the app ends.
     }
 
@@ -560,10 +703,23 @@ internal sealed class AppModel : IDisposable
     {
         if (_ending) return;
         if (_panelView is not null) _panelView.Say(text, ok);
-        else if (ok is { } done) Toasts.Show(text, silent: done);
+        else if (ok is { } done) PostToast(text, silent: done);
     }
 
     // ---- Windows ----
+
+    internal BellOpens TrayAction(bool secondary) => Engine.Config.OpenBell(secondary);
+
+    private void TrayClick(bool secondary)
+    {
+        if (_ending || _tray is null) return;
+        if (TrayAction(secondary) == BellOpens.Menu)
+        {
+            LeavePanel(_tray.OpenMenu);
+        }
+        else if (DateTime.UtcNow - _tray.PanelClosed > TimeSpan.FromMilliseconds(400))
+            TogglePanel();
+    }
 
     private void TogglePanel()
     {
@@ -619,6 +775,63 @@ internal sealed class AppModel : IDisposable
         if (group.Length > 0) _settings.Go(page, group);
     });
 
+    public void ShowHistory(RecentItem? reveal = null) => LeavePanel(() =>
+    {
+        if (_history is null)
+        {
+            _history = new HistoryWindow(this);
+            _history.Closed += (_, _) => _history = null;
+        }
+        _history.Bring();
+        if (reveal is not null) _history.View.Reveal(reveal);
+    });
+
+    public void MarkRead(HistoryFilter scope, (long Start, long End)? times = null, RecentItem? olderThan = null)
+    {
+        var items = Engine.MarkRead(scope, times, olderThan);
+        if (items.Count > 0) _undo.Show($"Marked {items.Count} read", "Undo makes them unread again", () => Engine.MarkUnread(items));
+    }
+
+    public void Delete(RecentItem item)
+    {
+        if (Engine.History.Find(item.TopicId, item.Id) is not { } current || !Engine.Delete(current)) return;
+        var title = current.Title is { Length: > 0 } name ? name : OneLine(current.Body);
+        if (string.IsNullOrWhiteSpace(title)) title = current.Ntfy.Attachment?.Name ?? "Message";
+        _undo.Show($"Deleted: {Publisher.Preview(title, RecentItem.LabelChars)}", "Deleted from this PC, not from the server", () => Engine.Restore(current));
+    }
+
+    private static string OneLine(string text) => string.Join(' ', text.Split(['\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries));
+
+    public IEnumerable<PDMenuEntry?> MessageMenu(RecentItem item, HistoryFilter scope, bool inPanel, Action copy, Action delete)
+    {
+        var file = item.Message.Kind is ClipKind.Image or ClipKind.File;
+        var expired = item.Message.Kind == ClipKind.ExpiredAttachment;
+        if (file) yield return new("Open", () => Open(item), "Enter", PDGlyph.Open);
+        else if (item.Link is not null) yield return new("Open Link", () => Open(item), "Enter", PDGlyph.Open);
+        if (file) yield return new("Show in Folder", () => Reveal(item), Glyph: PDGlyph.Folder);
+        if (!expired) yield return new(file ? "Copy File" : "Copy Message", copy, inPanel ? "C" : "", PDGlyph.Copy);
+        if (item.Title is { Length: > 0 } title) yield return new("Copy Title", () => CopyText(title));
+        if (item.Link is { } link) yield return new("Copy Link", () => CopyText(link));
+        yield return null;
+        if (!item.Sent)
+            yield return new(item.Read ? "Mark Unread" : "Mark Read",
+                () => Engine.History.SetRead([item], !item.Read), inPanel ? "R" : "");
+        yield return new("Mark Older as Read", () => MarkRead(scope, olderThan: item),
+            Enabled: Engine.History.UnreadMatching(scope, item) > 0);
+        yield return null;
+        yield return new("Show as Pop-up Again", () => LeavePanel(() => ShowRecent(item)));
+        if (inPanel) yield return new("Show in History", () => ShowHistory(item));
+        if (Engine.Config.Topic(item.TopicId) is { } topic)
+        {
+            var now = DateTimeOffset.Now;
+            yield return topic.IsMuted(now)
+                ? new($"Unmute This Topic (muted {MuteTime.Words(topic.MutedUntil!.Value, now)})", () => Mute(topic.Id, null), Glyph: PDGlyph.Bell)
+                : new("Mute This Topic", Glyph: PDGlyph.BellOff, Items: MuteTimes(topic.Id));
+        }
+        yield return null;
+        yield return new("Delete from History", delete, inPanel ? "Del" : "", PDGlyph.Delete);
+    }
+
     public void ShowPublish(IReadOnlyList<string> files) => LeavePanel(() =>
     {
         if (_publish is null)
@@ -647,17 +860,25 @@ internal sealed class AppModel : IDisposable
         var card = Kit.Cards.Entries();
         foreach (var entry in card) yield return entry;
         if (card.Count > 0) yield return null;
-        yield return new(char.ToUpper(StatusLine[0]) + StatusLine[1..], Enabled: false);
+        yield return new(StatusLine, Enabled: false);
         if (Engine.OverallStatus is { IsTerminal: true }) yield return new("Check Settings…", () => ShowSettings("Servers"), Glyph: PDGlyph.Warning);
         yield return null;
         if (_panel is null) yield return new("Recent Messages", ShowPanel, Glyph: PDGlyph.Bell);
         yield return new(LastTopic is { } topic ? $"Send Clipboard to “{topic.DisplayLabel}”" : "Send Clipboard…", SendClipboard, Engine.Config.Publish.Hotkey, PDGlyph.Clipboard, Enabled: Engine.Config.Topics.Any(t => t.Enabled));
         yield return new("Publish…", () => ShowPublish([]), Glyph: PDGlyph.Send, Enabled: Engine.Config.Topics.Any(t => t.Enabled));
-        yield return new("Mark All Read", () => Recent.SetRead(Recent.Items.Where(i => !i.Read), true), Glyph: PDGlyph.Check, Enabled: Recent.Unread > 0);
-        yield return Engine.Config.IsPaused(DateTimeOffset.Now)
-            ? new("Resume Notifications", () => Pause(null), Glyph: PDGlyph.Bell)
-            : new("Pause Notifications", Glyph: PDGlyph.BellOff, Items: PauseTimes());
+        var recent = Engine.Recent;
+        if (recent.Count > 0) yield return new("Recent", Items: [.. recent.Select(RecentMenu)]);
+        yield return new("Mark All Read", () => MarkRead(new()), Glyph: PDGlyph.Check, Enabled: Engine.UnreadCount > 0);
+        yield return new("Dismiss All Pop-ups", Popups.DismissAll, Enabled: Popups.Count > 0);
+        var pause = PauseTimes();
+        if (Engine.Config.IsPaused(DateTimeOffset.Now))
+        {
+            pause.Insert(0, null);
+            pause.Insert(0, new("Resume", () => Pause(null)));
+        }
+        yield return new("Pause Notifications", Glyph: PDGlyph.BellOff, Items: pause);
         yield return null;
+        yield return new("History…", () => ShowHistory());
         yield return new("Open Downloads", () => Shell.OpenFolder(Engine.Config.DownloadDir), Glyph: PDGlyph.Folder);
         yield return Kit.UpdateEntry();
         yield return new("Settings…", () => ShowSettings(), Glyph: PDGlyph.Gear);
@@ -669,6 +890,19 @@ internal sealed class AppModel : IDisposable
         yield return Kit.SupportEntry();
         yield return null;
         yield return new("Quit NtfyBar", Quit, Glyph: PDGlyph.Power);
+    }
+
+    private PDMenuEntry RecentMenu(RecentItem item)
+    {
+        var title = item.Title is { Length: > 0 } text ? text : OneLine(item.Body);
+        if (string.IsNullOrWhiteSpace(title)) title = AttachmentName(item);
+        var file = item.Message.Kind is ClipKind.Image or ClipKind.File;
+        List<PDMenuEntry?> actions =
+        [
+            new("Copy", async () => await CopyAsync(item), Enabled: item.Message.Kind != ClipKind.ExpiredAttachment),
+            new("Open", file || item.Link is not null ? () => Open(item) : () => LeavePanel(() => ShowRecent(item))),
+        ];
+        return new($"{Label(item.Message)} · {Publisher.Preview(title, RecentItem.LabelChars)}", Items: actions);
     }
 
     public List<PDMenuEntry?> PauseTimes() =>
@@ -685,12 +919,12 @@ internal sealed class AppModel : IDisposable
         new("Until I Turn It Back On", () => Mute(topic, MuteTime.Always)),
     ];
 
-    public void Pause(DateTimeOffset? until) => Try(c => c.PausedUntil = until);
+    public void Pause(DateTimeOffset? until) => Try(c => c.PausedUntil = until, repairInvalid: false);
 
     public void Mute(Guid topic, DateTimeOffset? until) => Try(c =>
     {
         if (c.Topic(topic) is { } t) t.MutedUntil = until;
-    });
+    }, repairInvalid: false);
 
     // ---- System ----
 
@@ -718,19 +952,6 @@ internal sealed class AppModel : IDisposable
     /// <summary>Wi-Fi, cable or VPN changes come in bursts on a pool thread: reconnect once, 2 s after the last one.</summary>
     private void OnNetworkChanged(object? sender, EventArgs e) => Application.Current?.Dispatcher.BeginInvoke(_networkSettled.Start);
 
-    private void SaveRecent(bool strict = false)
-    {
-        if (_started && !_configOk) return;
-        try
-        {
-            _store.SaveRecent(Recent.Items);
-        }
-        catch (Exception e) when (!strict && e is (IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException))
-        {
-            Log.Warn($"recent.dat not saved: {e.GetType().Name}");
-        }
-    }
-
     public void EndSession()
     {
         _sessionEnd.Cancel();
@@ -745,6 +966,7 @@ internal sealed class AppModel : IDisposable
         _tray?.Dispose();
         _tray = null;
         Kit.MakeWay();
+        Engine.Commands.DiscardWaiting();
         try
         {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(_sessionEnd.Token);
@@ -768,10 +990,11 @@ internal sealed class AppModel : IDisposable
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
         _networkSettled.Stop();
-        _saveRecent.Stop();
-        if (_started || Recent.Items.Count > 0) SaveRecent();
+        _pauseEnds.Stop();
+        _undo.Dispose();
         _quit.Cancel();
-        _hotKey?.Dispose();
+        ClearHotKeys();
+        Popups.DismissAll();
         Engine.Dispose();
         Kit.Dispose();
         _tray?.Dispose();

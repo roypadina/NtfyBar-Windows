@@ -28,7 +28,7 @@ internal sealed class KitParts : IDisposable
         store = preview ? new KitStore(null) : KitStore.For(App);
         Updater = new(App, store, UpdateWindow.Host(Application.Current, () => model.BusyWith, model.FinishWork, model.Quit));
         Usage = new(App, store, Build, () => Updater.ForUsageData, KitApps.UninstallKeys,
-            appSettings: () => UsageFacts.Settings(model.Engine.Config, Shell.StartsWithWindows, model.NotificationsAllowed, DateTimeOffset.UtcNow));
+            appSettings: () => UsageFacts.Settings(model.Engine.Config, Shell.StartsWithWindows, model.NotificationsAllowed, DateTimeOffset.UtcNow, model.Engine.Rules));
         Guide = new(App, store, new(GuidePages.Tour, GuidePages.News, () => model.ShowsWindow || model.BusyWith is not null));
         Guide.OpenedByUser += news => Usage.Count(news ? UsageCounter.WhatsNewOpened : UsageCounter.GuideOpened);
         Cards = new(App, store, Usage, new("https://ko-fi.com/roypadina"), Build,
@@ -154,7 +154,7 @@ internal sealed class KitParts : IDisposable
             model.Engine.OverallStatus is { IsTerminal: true }) return;
 
         var now = DateTimeOffset.UtcNow;
-        var recent = model.Recent.Items;
+        var recent = model.Engine.History.Items;
         if (recent.Any(item => item.Message.Message.PriorityValue >= 4 && item.Message.ReceivedAt > now.AddMinutes(-10)) ||
             recent.Count(item => item.Message.ReceivedAt > now.AddMinutes(-3)) > 1 ||
             Guide.IsShowing || Guide.QuietForSupport(now) || !DesktopQuiet.Read().Settled) return;

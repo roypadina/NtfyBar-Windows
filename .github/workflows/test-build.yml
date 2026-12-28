@@ -1,0 +1,54 @@
+name: Test build
+
+# For tests on a PC with a throwaway key, never a release.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: App version (for example, 1.25.2)
+        required: true
+        type: string
+      feed:
+        description: Test appcast URL
+        type: string
+      key:
+        description: Throwaway public update key
+        type: string
+      endpoint:
+        description: Test feedback endpoint
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Build test setup
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ inputs.version }}
+          # MSBuild reads these environment variables as properties.
+          KitUpdateFeed: ${{ inputs.feed }}
+          KitUpdateKey: ${{ inputs.key }}
+          KitFeedbackEndpoint: ${{ inputs.endpoint }}
+        run: |
+          $program = Join-Path $env:RUNNER_TEMP 'program'
+          $out = Join-Path $env:RUNNER_TEMP 'setup'
+          ./publish.ps1 -Version $env:APP_VERSION -Out $program
+          ./external/PadinaDesignSystem/windows/Setup/build-setup.ps1 -Script ./setup.iss -Source $program -Out $out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-test-setup
+          path: ${{ runner.temp }}/setup/NtfyBar-Setup.exe
+          if-no-files-found: error
+          retention-days: 7

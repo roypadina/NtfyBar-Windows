@@ -1,0 +1,2 @@
+# Shared files from the pinned Mac repo. See AGENTS.md.
+Resources/BundledPlugins

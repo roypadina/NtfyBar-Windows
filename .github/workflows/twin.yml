@@ -1,0 +1,21 @@
+name: Twin
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  twin:
+    uses: roypadina/PadinaDesignSystem/.github/workflows/twin.yml@efab8bb7b232b0f3dc377cbc1f252c63af4130e7
+    with:
+      repo: roypadina/NtfyBar
+      seen: external/NtfyBar
+      shared: shared.txt
+      code: Sources

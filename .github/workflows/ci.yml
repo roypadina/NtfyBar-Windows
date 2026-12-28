@@ -12,41 +12,35 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
-          submodules: true  # external/PadinaDesignSystem: the windows' look
+          submodules: recursive
+          persist-credentials: false
 
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
 
-      - name: Test
-        run: dotnet test NtfyBar.sln -c Release
+      - name: Build
+        timeout-minutes: 10
+        run: dotnet build NtfyBar.sln -c Release
 
-      - name: Publish
-        run: >
-          dotnet publish src/NtfyBar.App -c Release -r win-x64 --self-contained
-          -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
-          -o publish
+      - name: Core tests
+        timeout-minutes: 5
+        run: dotnet test tests/NtfyBar.Core.Tests -c Release --no-build
 
-      - name: Zip
-        shell: pwsh
-        run: |
-          $name = "NtfyBar-win-x64-$($env:GITHUB_SHA.Substring(0, 7))"
-          Compress-Archive -Path publish/NtfyBar.exe, README.md, LICENSE -DestinationPath "$name.zip"
-          "ZIP_NAME=$name" >> $env:GITHUB_ENV
+      - name: Windows tests
+        timeout-minutes: 5
+        run: dotnet test tests/NtfyBar.App.Tests -c Release --no-build
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ${{ env.ZIP_NAME }}
-          path: ${{ env.ZIP_NAME }}.zip
-
-      # Every window with invented data, light and dark: look at them after a change.
       - name: Pictures
-        run: dotnet run --project tools/Pictures -c Release -- pictures
+        timeout-minutes: 5
+        run: dotnet run --project tools/Pictures -c Release --no-build -- pictures
 
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: pictures
           path: pictures

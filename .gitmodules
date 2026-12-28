@@ -1,3 +1,7 @@
 [submodule "external/PadinaDesignSystem"]
 	path = external/PadinaDesignSystem
 	url = https://github.com/roypadina/PadinaDesignSystem
+[submodule "external/NtfyBar"]
+	path = external/NtfyBar
+	url = https://github.com/roypadina/NtfyBar
+	shallow = true

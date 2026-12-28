@@ -7,7 +7,7 @@ namespace NtfyBar.App;
 /// <summary>What the shared look has no part for: this app's indigo and the colours of a message's priority (the Mac app's values).</summary>
 internal static class Theme
 {
-    public const string Info = "NB.Info", Warning = "NB.Warning", Critical = "NB.Critical", OnSignal = "NB.SignalInk";
+    public const string Info = "NB.Info", Warning = "NB.Warning", Critical = "NB.Critical", Success = "NB.Success", OnSignal = "NB.SignalInk";
 
     /// <param name="dark">null: as Windows is. Set for pictures.</param>
     public static void Start(Application app, bool? dark = null)
@@ -15,6 +15,7 @@ internal static class Theme
         PDLook.Add(Info, 0x006A85, 0x3DE1FF);
         PDLook.Add(Warning, 0x9A5B00, 0xFFB224);
         PDLook.Add(Critical, 0xC41E17, 0xFF5A4E);
+        PDLook.Add(Success, 0x1A7333, 0x59D97A);
         PDLook.Add(OnSignal, 0xFFFFFF, 0x0D1221);
         PDLook.Start(app, "NtfyBar", new PDAccent(0x4A41BD, 0xB4BCFF), Picture(), dark);
     }

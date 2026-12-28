@@ -12,23 +12,23 @@ internal static class GuidePages
     public static readonly IReadOnlyList<GuidePage> Tour =
     [
         Page("menu-bar", "NtfyBar lives by the clock",
-            "Click the bell to see recent messages, with Copy, Mark Read and more on each. Right-click the bell or use … in the panel for the menu. The number on the bell shows how many messages are unread.",
+            "Click the bell to see your recent messages, with Copy, Mark Read and more on each. Right-click it for the menu, which also has this guide. The number on the bell counts unread messages.",
             "The bell and the panel with two example messages.", PanelArt),
         Page("topics", "Add the topics you follow",
-            "In Settings › Topics, click + and give the topic a label, a server and the topic name your phone or scripts use. Random makes a name that is hard to guess.",
-            "The topic editor for a shared Notes topic.", TopicArt),
+            "In Settings › Topics, click + and give the topic a label, its server and its name, the same one your phone or scripts use. Random makes a name that is hard to guess.",
+            "The Topics list with Add and Remove, and the Builds subscription.", TopicArt),
         SettingsGuide.MessagePlans(),
         PopupGuide.Page(),
         SettingsGuide.PopupStyle(),
-        Page("shortcuts", "Share the clipboard between devices",
+        Page("shortcuts", "Shortcuts that work in any app",
+            "In Settings › Topics › Shortcuts, a topic can have Copy latest message, Run command on latest message and Send clipboard to this topic. Click Record Shortcut, then press the keys.",
+            "The three shortcuts in a topic’s settings.", ShortcutsArt),
+        Page("clipboard", "Share the clipboard between devices",
             "Turn on Copy the message to the clipboard in a topic’s settings. In Settings › General › Sending, record a Send Clipboard shortcut. It sends whatever you copied, from any app, to the topic you last sent to.",
             "The clipboard options for a topic and the Send Clipboard shortcut.", ClipboardArt),
-        Page("publish", "Send a message or a file",
-            "Open Publish from the bell to write a message or drop in files. To send straight from File Explorer, turn on its Send to entry in Settings › General. Right-click a file and choose Show more options › Send to › NtfyBar.",
-            "The Publish window with a message ready to send.", PublishArt),
         SettingsGuide.Rules(),
         Page("history", "Your messages are in History",
-            "The bell's panel shows the newest messages, and its History button opens the window with all of them. Pick a topic or search titles and messages, and double-click a message to see its pop-up again.",
+            "The bell's panel shows the newest messages, and its History button opens the window with all of them. Pick a topic or search titles and messages, and double-click a message to see its popup again.",
             "The History window with three messages from the Home, Builds and Alerts topics.", HistoryArt),
     ];
 
@@ -41,64 +41,64 @@ internal static class GuidePages
     {
         var model = Sample();
         var topic = model.Engine.Config.Topics[0];
-        var now = DateTimeOffset.Now;
-        RecentItem Make(string id, string text, int minutes) => new(new(topic.ServerId, topic,
-            new NtfyMessage { Id = id, Event = "message", Time = now.AddMinutes(-minutes).ToUnixTimeSeconds(), Message = text },
+        var now = new DateTimeOffset(DateTime.Today.AddHours(19).AddMinutes(33));
+        RecentItem Make(string id, string title, string text, int priority, int minutes) => new(new(topic.ServerId, topic,
+            new NtfyMessage { Id = id, Event = "message", Time = now.AddMinutes(-minutes).ToUnixTimeSeconds(),
+                Title = title, Message = text, Priority = priority, ContentType = "text/markdown" },
             ClipKind.Text, Handling.Live, false, now.AddMinutes(-minutes)));
 
-        model.Engine.History.Load([Make("sample-2", "The printed copies are ready.", 1), Make("sample-1", "Meet by the library at noon.", 4)]);
-        var panel = new RecentPanel(model) { Width = RecentPanel.Width0, Height = 415 };
-        var tray = H(8, new Image { Source = PDLook.AppIcon, Width = 21, Height = 21 },
-            Text("19:33", PDFont.Meta));
+        model.Engine.History.Load([
+            Make("sample-2", "Disk almost full", "Volume 1 is at **94%**.", 5, 1),
+            Make("sample-1", "main deployed", "Build #482 passed and went live.", 3, 4),
+        ]);
+        var panel = new RecentPanel(model) { Width = RecentPanel.Width0 };
+        var list = panel.Children.OfType<PDPanelList>().Single();
+        list.Bar = null;
+        list.Header = new PDHeader("2 unread messages", [new(PDRole.Fix, 1, "urgent"), new(PDRole.News, 1, "other")],
+            "Connected · 1 topic", problem: false);
+        panel.Children.RemoveAt(0); // The picture has room for the connection and two complete messages.
+        var bell = new Grid { Width = 25, Height = 24 };
+        bell.Children.Add(new Image { Source = PDLook.AppIcon, Width = 20, Height = 20, HorizontalAlignment = HorizontalAlignment.Left });
+        var count = Box(Text("2", PDFont.SmallStrong, PDColor.OnAccent), PDColor.Accent, PDRadius.Chip, 4, 0);
+        count.HorizontalAlignment = HorizontalAlignment.Right;
+        count.VerticalAlignment = VerticalAlignment.Top;
+        bell.Children.Add(count);
+        var tray = H(5, bell, Text("19:33", PDFont.Meta));
         tray.HorizontalAlignment = HorizontalAlignment.Right;
-        return Fit(V(6, Frame(panel), tray));
+        return Fit(V(4, Frame(panel), tray));
     }
 
     private static FrameworkElement TopicArt()
     {
-        var model = Sample();
-        var settings = new SettingsWindow(model, "Topics");
-        var topic = model.Engine.Config.Topics[0];
-        return Fit(Frame(TopicGroup(settings, topic, "Subscription")));
+        var topics = new PDList("Topics", _ => { }, "Add topic", () => { }, "Remove topic", _ => { }) { Width = 150 };
+        topics.Set([
+            new("builds", "Builds", "Notification + popup", PDGlyph.Bell),
+            new("home", "Home", "Popup, stays", PDGlyph.Bell),
+            new("alerts", "Alerts", "Notification", PDGlyph.Bell),
+        ], "builds");
+        var subscription = new PDGroup("Subscription",
+            new PDField("Label", "Builds", _ => { }, width: 144),
+            new PDPicker<string>("Server", [("ntfy.example", "ntfy.example")], "ntfy.example", _ => { }),
+            new PDField("Topic", "builds-7f3k9q2x", _ => { }, width: 144, mono: true),
+            new PDToggle("Enabled", true, _ => { })) { Width = 312 };
+        return Fit(Frame(H(10, topics, subscription)));
     }
 
-    private static FrameworkElement ClipboardArt()
-    {
-        var model = Sample();
-        var settings = new SettingsWindow(model, "Topics");
-        var topic = model.Engine.Config.Topics[0];
-        return Fit(V(6, Frame(TopicGroup(settings, topic, "Also")),
-            Frame(new PDGroup("Sending", settings.ClipboardShortcut()) { Width = 560 })));
-    }
+    private static FrameworkElement ShortcutsArt() => Fit(Frame(new PDGroup("Shortcuts",
+        new PDShortcut(HotkeyAction.CopyLatest.Title(), "Ctrl+Alt+L", _ => { }),
+        new PDShortcut(HotkeyAction.RunLatest.Title(), "", _ => { }),
+        new PDShortcut(HotkeyAction.SendClipboard.Title(), "Ctrl+Alt+V", _ => { })) { Width = 480 }));
 
-    private static PDGroup TopicGroup(SettingsWindow settings, TopicConfig topic, string title)
-    {
-        var editor = (Panel)settings.TopicEditor(topic.Id, () => { });
-        var pane = editor.Children.OfType<PDPane>().Single();
-        var groups = (Panel)pane.Content;
-        var group = groups.Children.OfType<PDGroup>().Single(g => g.Title == title);
-        groups.Children.Remove(group);
-        group.Width = 560;
-        return group;
-    }
-
-    private static FrameworkElement PublishArt()
-    {
-        var publish = new PublishWindow(Sample());
-        publish.Fill("The printed copies are ready.");
-        var content = (FrameworkElement)publish.Content;
-        publish.Content = null;
-        content.Width = 500;
-        content.Height = 545;
-        return Fit(Frame(content));
-    }
+    private static FrameworkElement ClipboardArt() => Fit(V(8,
+        Frame(new PDGroup("Also", new PDToggle("Copy the message to the clipboard", true, _ => { })) { Width = 480 }),
+        Frame(new PDGroup("Sending", new PDShortcut("Send Clipboard shortcut", "Ctrl+Alt+Shift+C", _ => { })) { Width = 480 })));
 
     private static FrameworkElement HistoryArt()
     {
         var model = Sample();
         var config = model.Engine.Config;
         var server = config.Servers[0];
-        var now = DateTimeOffset.Now;
+        var now = new DateTimeOffset(DateTime.Today.AddHours(19).AddMinutes(33));
         config.Topics =
         [
             new() { ServerId = server.Id, Label = "Home", Topic = "sample-home-48" },
@@ -112,12 +112,12 @@ internal static class GuidePages
             var message = new NtfyMessage
             {
                 Id = $"sample-history-{index}", Event = "message", Time = date.ToUnixTimeSeconds(),
-                Title = title, Message = body, Priority = priority, Tags = [tag],
+                Title = title, Message = body, Priority = priority, Tags = [tag], ContentType = "text/markdown",
             };
             return new RecentItem(new(server.Id, topic, message, ClipKind.Text, Handling.Live, false, date)) { Read = read };
         }
         model.Engine.History.Load([
-            Make(0, 5, "Disk almost full", "Volume 1 is at 94%.", 5, "warning", false),
+            Make(0, 5, "Disk almost full", "Volume 1 is at **94%**.", 5, "warning", false),
             Make(1, 50, "main deployed", "Build #482 passed and went live.", 3, "white_check_mark", false),
             Make(2, 95, "Backup finished", "1,204 files, no errors.", 2, "floppy_disk", true),
         ]);

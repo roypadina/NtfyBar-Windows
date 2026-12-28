@@ -118,7 +118,7 @@ public class MessageJoinTests
 
         var first = Parts<PDRow>(panel).First();
         var menu = first.Menu!().OfType<PDMenuEntry>().ToArray();
-        Assert.Contains(menu, e => e.Title == "Show as Pop-up Again");
+        Assert.Contains(menu, e => e.Title == "Show Its Popup Again");
         Assert.Contains(menu, e => e.Title == "Show in History");
         ChooseMenu(menu, "Mark Older as Read");
         Assert.Single(visible, item => !item.Read);
@@ -265,7 +265,7 @@ public class MessageJoinTests
         Assert.Equal(8, recent.Length);
         Assert.All(recent, e => Assert.Equal(["Copy", "Open"], e.Items!.Select(action => action!.Title)));
         Assert.Contains(menu, e => e.Title == "History…");
-        var dismiss = Assert.Single(menu, e => e.Title == "Dismiss All Pop-ups");
+        var dismiss = Assert.Single(menu, e => e.Title == "Dismiss All Popups");
         Assert.True(dismiss.Enabled);
         dismiss.Run!();
         Assert.Empty(app.Popups.Visible);

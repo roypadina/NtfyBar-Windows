@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using NtfyBar.Core;
 using PadinaDesign;
@@ -24,10 +26,13 @@ internal sealed class PopupDetails(PopupContent content, Action<PopupContent.But
                     var parts = PopupText.Parse(text);
                     var plain = string.Concat(parts.Select(p => p.Text));
                     said.Add(plain);
-                    var rendered = Markdown(parts, plain);
+                    var rendered = NewBody(plain, PDFont.Body, PDColor.Ink, 0);
+                    void Render(int length) => RenderParts(rendered.Inlines, parts, plain, length, run, keyboard);
+                    Render(plain.Length);
                     body.Children.Add(toggle is null ? rendered : new BodyText(rendered,
                         new PDButton(expanded ? "Show less" : "Show more", toggle, "", PDButtonKind.Plain, small: true)
-                        { Focusable = keyboard, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(0) }, expanded));
+                        { Focusable = keyboard, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(0) }
+                            .Color(Control.ForegroundProperty, PDColor.Accent), expanded, plain, Render));
                     break;
                 case PopupContent.KeyValueBlock kv:
                     var table = new Grid();
@@ -65,16 +70,23 @@ internal sealed class PopupDetails(PopupContent content, Action<PopupContent.But
         var tags = PopupContent.UnsaidTags(content.Tags, said);
         if (tags.Count > 0)
             body.Children.Add(new PDFlow(4, [.. tags.Select(tag => Box(Said(tag, PDFont.Small, PDColor.SecondaryInk, wrap: true),
-                PDColor.Soft, PDRadius.Chip, 6, 1))]));
+                PDColor.Stroke, PDRadius.Chip, 6, 1))]));
 
         if (content.Attachment is { } file)
         {
             var line = Said("", PDFont.Meta, PDColor.SecondaryInk, wrap: true);
             line.FlowDirection = Direction(file.Label);
             var label = new Run(file.Label);
-            if (file.Url is { } url && SafeOpen.IsAllowed(url)) line.Inlines.Add(Link(url, label));
+            var url = file.Url is { } uri && SafeOpen.IsAllowed(uri) ? uri : null;
+            if (url is not null)
+            {
+                var link = Link(url, run, keyboard);
+                link.TextDecorations = null;
+                link.Inlines.Add(label);
+                line.Inlines.Add(link);
+            }
             else line.Inlines.Add(label);
-            body.Children.Add(Fill(line, left: Icon(PDGlyph.Link, 12, PDColor.SecondaryInk).Margin(0, 0, 6)));
+            body.Children.Add(Fill(line, left: Icon("\uE723", 12, url is null ? PDColor.SecondaryInk : PDColor.Accent).Margin(0, 0, 6)));
         }
 
         if (picture is { IsCompletedSuccessfully: true, Result: { } image })
@@ -84,27 +96,70 @@ internal sealed class PopupDetails(PopupContent content, Action<PopupContent.But
         return body;
     }
 
-    private TextBlock Markdown(IReadOnlyList<PopupText.Part> parts, string plain)
+    internal static FrameworkElement MessageText(string body, bool markdown,
+        bool selectable = false, PDFont? font = null, string ink = PDColor.SecondaryInk)
     {
-        var text = Said("", PDFont.Body, wrap: true);
+        var type = font ?? PDFont.Body;
+        if (!markdown) return selectable ? new PDSelectable(body, type, ink) : Said(body, type, ink, lines: 2);
+        var parts = PopupText.Parse(new(body, markdown));
+        var plain = string.Concat(parts.Select(p => p.Text));
+        if (!selectable)
+        {
+            var text = NewBody(plain, type, ink, lines: 2);
+            RenderParts(text.Inlines, parts, plain, plain.Length, OpenLink, keyboard: true);
+            return text;
+        }
+
+        var paragraph = new Paragraph { Margin = new Thickness(0) };
+        RenderParts(paragraph.Inlines, parts, plain, plain.Length, OpenLink, keyboard: true);
+        var document = new FlowDocument(paragraph) { PagePadding = new Thickness(0) };
+        return new RichTextBox(document)
+        {
+            FontFamily = type.Family, FontSize = type.Size, FontWeight = type.Weight,
+            FlowDirection = Direction(plain), IsReadOnly = true, IsDocumentEnabled = true,
+            Background = Brushes.Transparent, Padding = new Thickness(0), BorderThickness = new Thickness(0),
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        }.Color(Control.ForegroundProperty, ink);
+    }
+
+    private static void OpenLink(PopupContent.Button link)
+    {
+        if (link.Action is Core.PopupAction.Open(var url) && SafeOpen.IsAllowed(url)) Shell.Browse(url.AbsoluteUri);
+    }
+
+    private static TextBlock NewBody(string plain, PDFont font, string ink, int lines)
+    {
+        var text = Said("", font, ink, wrap: true, lines: lines);
         text.FlowDirection = Direction(plain);
-        text.LineHeight = LineHeight;
-        text.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+        if (lines == 0)
+        {
+            text.LineHeight = LineHeight;
+            text.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+        }
+        return text;
+    }
+
+    private static void RenderParts(InlineCollection inlines, IReadOnlyList<PopupText.Part> parts, string plain, int length,
+        Action<PopupContent.Button> run, bool keyboard)
+    {
+        inlines.Clear();
         var footer = PopupContent.FooterStart(plain) ?? int.MaxValue;
         var pos = 0;
         Hyperlink? link = null;
         foreach (var part in parts)
         {
+            if (pos >= length) break;
+            var value = part.Text[..Math.Min(part.Text.Length, length - pos)];
             if (part.Link is not { } url) link = null;
             else if (link?.NavigateUri != url)
             {
-                link = Link(url);
-                text.Inlines.Add(link);
+                link = Link(url, run, keyboard);
+                inlines.Add(link);
             }
-            var main = Math.Clamp(footer - pos, 0, part.Text.Length);
-            if (main > 0) Add(part.Text[..main], false);
-            if (main < part.Text.Length) Add(part.Text[main..], true);
-            pos += part.Text.Length;
+            var main = Math.Clamp(footer - pos, 0, value.Length);
+            if (main > 0) Add(value[..main], false);
+            if (main < value.Length) Add(value[main..], true);
+            pos += value.Length;
 
             void Add(string words, bool quiet)
             {
@@ -121,17 +176,16 @@ internal sealed class PopupDetails(PopupContent content, Action<PopupContent.But
                     span.FontFamily = PDFont.MonoFamily;
                     span.FlowDirection = FlowDirection.LeftToRight;
                 }
-                (link?.Inlines ?? text.Inlines).Add(span);
+                (link?.Inlines ?? inlines).Add(span);
             }
         }
-        return text;
+        if (length < plain.Length) inlines.Add(new Run("…"));
     }
 
-    private Hyperlink Link(Uri url, Inline? words = null)
+    private static Hyperlink Link(Uri url, Action<PopupContent.Button> run, bool keyboard)
     {
         var link = new Hyperlink { Focusable = keyboard, NavigateUri = url, ToolTip = url.IdnHost };
         link.SetResourceReference(TextElement.ForegroundProperty, PDColor.Accent);
-        if (words is not null) link.Inlines.Add(words);
         link.Click += (_, _) =>
         {
             if (SafeOpen.IsAllowed(url)) run(new("link", "Open", new Core.PopupAction.Open(url)));
@@ -149,10 +203,14 @@ internal sealed class PopupDetails(PopupContent content, Action<PopupContent.But
         private readonly bool _expanded;
         private double _height;
         private bool _long;
+        private readonly string _plain;
+        private readonly Action<int> _render;
+        private double _width = double.NaN;
+        private Size _size;
 
-        internal BodyText(TextBlock text, PDButton more, bool expanded)
+        internal BodyText(TextBlock text, PDButton more, bool expanded, string plain, Action<int> render)
         {
-            (_text, _more, _expanded) = (text, more, expanded);
+            (_text, _more, _expanded, _plain, _render) = (text, more, expanded, plain, render);
             _clip = new Border { Child = text, ClipToBounds = true };
             Children.Add(_clip);
             Children.Add(more);
@@ -161,10 +219,38 @@ internal sealed class PopupDetails(PopupContent content, Action<PopupContent.But
         protected override Size MeasureOverride(Size availableSize)
         {
             var unbounded = new Size(availableSize.Width, double.PositiveInfinity);
-            _text.Measure(unbounded);
-            var full = _text.DesiredSize.Height;
-            _long = full > Limit + 0.5;
-            _height = _expanded ? full : Math.Min(full, Limit);
+            if (_width != availableSize.Width)
+            {
+                _width = availableSize.Width;
+                _render(_plain.Length);
+                _text.Measure(unbounded);
+                _long = _text.DesiredSize.Height > Limit + 0.5;
+                if (_long && !_expanded)
+                {
+                    // Measure a formatted prefix including the ellipsis. This also covers explicit line breaks.
+                    var boundaries = StringInfo.ParseCombiningCharacters(_plain);
+                    var low = 0;
+                    var high = boundaries.Length - 1;
+                    var end = 0;
+                    while (low <= high)
+                    {
+                        var middle = (low + high) / 2;
+                        var length = _plain[..boundaries[middle]].TrimEnd().Length;
+                        _render(length);
+                        _text.Measure(unbounded);
+                        if (_text.DesiredSize.Height <= Limit + 0.5)
+                        {
+                            end = length;
+                            low = middle + 1;
+                        }
+                        else high = middle - 1;
+                    }
+                    _render(end);
+                    _text.Measure(unbounded);
+                }
+                _size = _text.DesiredSize;
+            }
+            _height = _size.Height;
             _clip.Measure(new Size(availableSize.Width, _height));
             _more.Visibility = _long ? Visibility.Visible : Visibility.Collapsed;
             _more.Measure(unbounded);

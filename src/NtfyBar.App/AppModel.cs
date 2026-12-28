@@ -826,7 +826,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         yield return new("Mark Older as Read", () => MarkRead(scope, olderThan: item),
             Enabled: Engine.History.UnreadMatching(scope, item) > 0);
         yield return null;
-        yield return new("Show as Pop-up Again", () => LeavePanel(() => ShowRecent(item)));
+        yield return new("Show Its Popup Again", () => LeavePanel(() => ShowRecent(item)));
         if (inPanel) yield return new("Show in History", () => ShowHistory(item));
         if (Engine.Config.Topic(item.TopicId) is { } topic)
         {
@@ -876,7 +876,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         var recent = Engine.Recent;
         if (recent.Count > 0) yield return new("Recent", Items: [.. recent.Select(RecentMenu)]);
         yield return new("Mark All Read", () => MarkRead(new()), Glyph: PDGlyph.Check, Enabled: Engine.UnreadCount > 0);
-        yield return new("Dismiss All Pop-ups", Popups.DismissAll, Enabled: Popups.Count > 0);
+        yield return new("Dismiss All Popups", Popups.DismissAll, Enabled: Popups.Count > 0);
         var pause = PauseTimes();
         if (Engine.Config.IsPaused(DateTimeOffset.Now))
         {

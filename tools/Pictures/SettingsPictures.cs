@@ -30,7 +30,7 @@ internal static class SettingsPictures
 
     private static FrameworkElement Show(AppModel model, string page, string group = "", bool allowed = true)
     {
-        var window = new SettingsWindow(model, page, new PictureHost(allowed));
+        var window = new SettingsWindow(model, page, new PictureHost(model, allowed));
         var content = (PDSettings)window.Content;
         window.Content = null;
         if (group.Length > 0) content.Go(page, group);
@@ -72,8 +72,9 @@ internal static class SettingsPictures
     private static RuleStep Step(string provider, params (string Key, object Value)[] parameters) =>
         new(provider, parameters.ToDictionary(p => p.Key, p => JsonSerializer.SerializeToElement(p.Value)));
 
-    private sealed class PictureHost(bool allowed) : ISettingsHost
+    private sealed class PictureHost(AppModel model, bool allowed) : ISettingsHost
     {
+        public KitParts Kit => model.Kit;
         public bool? NotificationsAllowed => allowed;
         public IReadOnlyDictionary<HotkeySlot, string> HotKeyProblems { get; } = new Dictionary<HotkeySlot, string>();
         public void SuspendTopicHotKeys(bool suspended) { }

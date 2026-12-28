@@ -1,5 +1,7 @@
 using System.Net;
 using System.Reflection;
+using System.Net.Http;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
@@ -7,6 +9,7 @@ using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Documents;
 using NtfyBar.Core;
 using PadinaDesign;
 using Pictures;
@@ -35,6 +38,44 @@ public class RecentPanelTests
         Assert.DoesNotContain("1 other", Words(header));  // with something urgent or high, only that is counted out
         Assert.Contains("Connected · 2 topics", Words(header));
         Find<ButtonBase>(view.Content, "3 Unread");
+    });
+
+    [Fact]
+    public void FooterSendsTheClipboardToTheLastTopic() => Run(() =>
+    {
+        using var app = new AppFixture(configure: c => c.Publish.LastTopicId = c.Topics[1].Id,
+            outgoingClipboard: new(ClipboardPayload.Text, [], null, "Sample clipboard text"));
+        using var view = Panel(app);
+
+        Click(view.Content, "Send Clipboard");
+
+        Until(() => app.Sent.Any(r => r.Method == HttpMethod.Post), "the panel to send the clipboard");
+        using var sent = JsonDocument.Parse(Assert.Single(app.Sent, r => r.Method == HttpMethod.Post).Body!);
+        Assert.Equal(AppFixture.SecondName, sent.RootElement.GetProperty("topic").GetString());
+        Assert.Equal("Sample clipboard text", sent.RootElement.GetProperty("message").GetString());
+    });
+
+    [Fact]
+    public void PanelAndHistoryRenderMarkdownMessageRuns() => Run(() =>
+    {
+        using var app = new AppFixture();
+        var topic = app.Config.Topics[0];
+        var time = DateTimeOffset.Now;
+        var message = new NtfyMessage
+        {
+            Id = "capacity", Event = "message", Time = time.ToUnixTimeSeconds(),
+            Title = Urgent, Message = "Volume 1 is at **94%**.", ContentType = "text/markdown",
+        };
+        app.Model.Engine.History.Load([new(new(topic.ServerId, topic, message, ClipKind.Text, Handling.Live, false, time))]);
+        using var panel = Panel(app, messages: false);
+        using var history = new HiddenView(new HistoryView(app.Model), HistoryWindow.Width0, HistoryWindow.Height0);
+        foreach (var root in new[] { panel.Content, history.Content })
+        {
+            var row = Row(root, Urgent);
+            var amount = Assert.Single(Parts<Run>(row), run => run.Text == "94%");
+            Assert.Equal(FontWeights.Bold, amount.FontWeight);
+            Assert.DoesNotContain(Words(row), text => text.Contains("**", StringComparison.Ordinal));
+        }
     });
 
     /// <summary>Reading a card by opening it keeps it around until it is closed.</summary>

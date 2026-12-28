@@ -34,6 +34,7 @@ internal sealed class AppFixture : IDisposable
             if (topics > 1) c.Topics.Add(new TopicConfig { ServerId = relay.Id, Topic = SecondName, Label = SecondLabel });
             configure?.Invoke(c);
         }));
+        Assert.True(Model.Engine.Start());
     }
 
     public void Dispose()

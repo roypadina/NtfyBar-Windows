@@ -1,0 +1,18 @@
+using NtfyBar.Core;
+
+namespace NtfyBar.App;
+
+/// <summary>The pop-ups as the rest of the app sees them. UI thread only.</summary>
+internal interface IPopups
+{
+    int Count { get; }
+    /// <summary>A pop-up with the same <see cref="PopupContent.Key"/> changes in place.</summary>
+    void Show(PopupContent content, AlertStyle style, GroupRows rows);
+    /// <summary>A made-up message whose buttons only close it: Settings, General.</summary>
+    void ShowPreview(PopupUrgency urgency, AlertStyle style);
+    void Dismiss(string key);
+    void DismissAll();
+}
+
+/// <summary>Does what a pop-up's button says. Null: it worked; else what went wrong, in words for the button's line.</summary>
+internal delegate Task<string?> PopupAction(PopupContent content, PopupContent.Button button);

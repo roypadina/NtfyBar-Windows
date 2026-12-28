@@ -1,0 +1,232 @@
+using System.Windows;
+using NtfyBar.Core;
+using PadinaDesign;
+using static PadinaDesign.PD;
+
+namespace NtfyBar.App;
+
+/// <summary>A topic being edited. The draft belongs to the model, so closing Settings keeps it.</summary>
+internal sealed class TopicEdit(TopicConfig draft, bool isNew = false)
+{
+    public TopicConfig Draft { get; } = draft;
+    public SettingsTopicPlan Plan { get; } = new(draft);
+    public bool IsNew { get; } = isNew;
+    public bool Dirty { get; set; } = isNew;
+}
+
+internal sealed partial class SettingsWindow
+{
+    private static readonly (int, string)[] Priorities = [.. TopicConfig.Priorities.Select(p => (p, PopupContent.PriorityInfo(p).Word))];
+
+    private UIElement Topics()
+    {
+        var edits = _model.Edits;
+        var pending = edits.Topics.Values.FirstOrDefault(e => e.IsNew);
+        if (edits.Topic is not { } chosen || (Engine.Config.Topic(chosen) is null && pending?.Draft.Id != chosen))
+            edits.Topic = pending?.Draft.Id ?? Engine.Config.Topics.FirstOrDefault()?.Id;
+
+        var list = new PDList("Topics", id => { edits.Topic = Guid.Parse(id); _pages.Refresh(fromTop: true); },
+            "Add a topic", AddTopic, "Remove this topic", id => RemoveTopic(Guid.Parse(id)));
+        void FillList() => list.Set(Engine.Config.Topics.Select(t => new PDListItem($"{t.Id}", t.DisplayLabel,
+            TopicPlanSummary(t), t.Enabled && !t.IsMuted(DateTimeOffset.Now) ? PDGlyph.Bell : PDGlyph.BellOff, !t.Enabled, Said: true))
+            .Concat(pending is null ? [] : [new PDListItem($"{pending.Draft.Id}", pending.Draft.Label.Length > 0 ? pending.Draft.Label : "New topic", "Not saved yet", PDGlyph.Bell, Said: true)]), $"{edits.Topic}");
+        FillList();
+        return edits.Topic is { } id ? Beside(list, TopicEditor(id, FillList))
+            : new PDEmpty("No topics yet", "Add a topic with +. Use the same topic name as in the ntfy app on your phone.", PDGlyph.Bell,
+                PDRole.News, new PDButton("Add a Topic", AddTopic, "Start listening to a topic", PDButtonKind.Filled));
+    }
+
+    private string TopicPlanSummary(TopicConfig topic)
+    {
+        string Band(AlertBand b) => b.Show switch
+        {
+            AlertShow.Nothing => "Nothing",
+            AlertShow.Notification => "Notification",
+            AlertShow.Popup => b.TimeoutSec == 0 ? "Popup, stays" : $"Popup {Duration(b.TimeoutSec)}",
+            _ => "Notification + popup",
+        };
+        var normal = Band(topic.Band(3));
+        var plan = topic.Plan switch
+        {
+            (TopicConfig.PlanShape.Important, 4) => $"{normal} · high and up: {Band(topic.Band(5))}",
+            (TopicConfig.PlanShape.Important, _) => $"{normal} · urgent: {Band(topic.Band(5))}",
+            (TopicConfig.PlanShape.Custom, _) => $"{normal} · by priority",
+            _ => normal,
+        };
+        var count = RulesTouching(topic.Id).Count();
+        if (count > 0) plan += $" · {count} {(count == 1 ? "rule" : "rules")}";
+        return topic.IsMuted(DateTimeOffset.Now) ? $"Muted · {plan}" : plan;
+    }
+
+    private IEnumerable<Rule> RulesTouching(Guid id) =>
+        Engine.Rules.Rules.Where(r => r.TopicIds.Count == 0 || r.TopicIds.Contains(id));
+
+    private void AddTopic()
+    {
+        var edits = _model.Edits;
+        if (edits.Topics.Values.FirstOrDefault(e => e.IsNew) is not { } edit)
+        {
+            if (Engine.Config.Servers.FirstOrDefault() is not { } server) { _pages.Go("Servers"); return; }
+            edit = new TopicEdit(new TopicConfig { ServerId = server.Id }, isNew: true);
+            edits.Topics.Add(edit.Draft.Id, edit);
+        }
+        edits.Topic = edit.Draft.Id;
+        _pages.Refresh(fromTop: true);
+    }
+
+    private void RemoveTopic(Guid id)
+    {
+        if (Engine.Config.Topic(id) is not null)
+        {
+            if (!Ask(this, "Remove this topic?", "NtfyBar stops listening to it and deletes its message history.", "Remove", danger: true)) return;
+            var problem = _model.Update(c => c.Topics.RemoveAll(t => t.Id == id));
+            if (problem.Length > 0) { CurrentBar?.Say(problem, PDRole.Fix); return; }
+        }
+        _model.Edits.Topics.Remove(id);
+        _model.Edits.Topic = null;
+        _pages.Refresh(fromTop: true);
+    }
+
+    internal UIElement TopicEditor(Guid id, Action fillList)
+    {
+        var edits = _model.Edits;
+        if (!edits.Topics.TryGetValue(id, out var edit)) edits.Topics[id] = edit = new TopicEdit(Engine.Config.Topic(id)!.Copy());
+        var draft = edit.Draft;
+        PDField name = null!, label = null!;
+        PDButton test = null!;
+        PDPicker<Guid> server = null!;
+        PDSaveBar bar = null!;
+        name = new PDField("Topic", draft.Topic, s => EditName(s), "e.g. ntfybar-k3Xq9Lw2…", mono: true, width: 200,
+            button: new PDButton("Random", () => RandomName(), "A long name nobody can guess", small: true));
+        label = new PDField("Label", draft.Label, s => EditLabel(s), "Shown in menus and popups", width: 230);
+        test = new PDButton("Send Test Message", () => ChooseTestPriority(), "Run this plan on a local test message", menu: true) { IsEnabled = _host is not null };
+        bar = new PDSaveBar(
+            edit.IsNew ? new PDButton("Cancel", () => RemoveTopic(id), "Drop this new topic (Esc)") { IsCancel = true }
+                       : new PDButton("Remove Topic…", () => RemoveTopic(id), "Stop listening to this topic"),
+            test, new PDButton("Save", Save, "Save this topic (Enter)", PDButtonKind.Filled) { IsDefault = true });
+        if (edit.Dirty) bar.Say("Not saved yet");
+
+        void EditName(string value) { draft.Topic = value; name.Problem = ""; Touch(); }
+        void EditLabel(string value) { draft.Label = value; label.Problem = ""; Touch(); fillList(); }
+        void RandomName() => name.Box.Text = TopicConfig.RandomName();
+        void Touch() { edit.Dirty = true; bar.Say("Not saved yet"); }
+        void Refresh() { Touch(); _pages.Refresh(); }
+
+        server = new PDPicker<Guid>("Server", Engine.Config.Servers.Select(s => (s.Id, Host(s))), draft.ServerId, value => { draft.ServerId = value; Touch(); });
+        var rules = edit.IsNew ? [] : RulesTouching(id).ToArray();
+        var pane = new PDPane(
+        [
+            new PDGroup("Subscription", "Anyone who knows a topic name on a public server can read and send to it. Pick a long random one — and keep it out of screenshots.", null,
+                label, server, name, new PDToggle("Enabled", draft.Enabled, value => { draft.Enabled = value; Refresh(); }), TopicMute(id)),
+            .. TopicPlanGroups(edit, Touch, Refresh, () => Ask(this, "Replace the five rows?",
+                "Priorities 3, 2 and 1 will use the Default row; 5 and 4 will use the Urgent row. Nothing is saved until you click Save.", "Replace")),
+            draft.PopsUpSomewhere ? TopicPopup(draft, Touch) : null,
+            TopicAlso(draft, Touch),
+            TopicShortcuts(draft, Touch),
+            rules.Length == 0 ? null : new PDGroup("Rules that also apply",
+                "Rules are exceptions: when a message matches, they add to this plan — or, marked Instead, replace it for that message. Edit them in Rules.", null,
+                [.. rules.Select(r => new PDLine(r.Name, control: H(6,
+                    r.SkipTopicDefaults ? new PDPill("Instead", PDGlyph.Filter, PDRole.Turn) : new PDPill("Also", PDGlyph.Add, PDRole.Quiet),
+                    r.Enabled ? null : new PDPill("Off", PDGlyph.Pause, PDRole.Quiet)), said: true))]),
+            new PDGroup("History",
+                new PDStepper("Keep the last", draft.Retention.Count, Math.Min(10, draft.Retention.Count), Retention.MaxCount, 50,
+                    n => $"{n} messages", n => { draft.Retention = draft.Retention with { Count = n }; Touch(); }),
+                new PDStepper("…for at most", draft.Retention.Days, 1, Math.Max(365, draft.Retention.Days), 1,
+                    n => $"{n} days", n => { draft.Retention = draft.Retention with { Days = n }; Touch(); }))
+        ]);
+        return Fill(pane, bottom: bar);
+
+        void Save()
+        {
+            var copy = draft.Copy();
+            copy.Topic = copy.Topic.Trim();
+            copy.Label = copy.Label.Trim();
+            if (!TopicConfig.IsValidTopicName(copy.Topic))
+            {
+                name.Problem = "Topic: 1–64 letters, digits, - or _.";
+                name.Box.Focus();
+                bar.Say(name.Problem, PDRole.Fix);
+                return;
+            }
+            if (copy.Label.Length == 0)
+            {
+                label.Problem = "Give the topic a label.";
+                label.Box.Focus();
+                bar.Say(label.Problem, PDRole.Fix);
+                return;
+            }
+            if (Engine.Config.Server(copy.ServerId) is null) { Reject(server, "Choose a server."); return; }
+            if (Engine.Config.Topics.Any(t => t.Id != id && t.ServerId == copy.ServerId && t.Topic == copy.Topic))
+            {
+                Reject(name, "You already subscribe to this topic on this server.");
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(copy.Command?.Command))
+            {
+                // A blank command with extension data still carries settings from a newer version.
+                copy.Command = copy.Command?.Extra is { Count: > 0 } ? copy.Command : null;
+            }
+            if (string.IsNullOrWhiteSpace(copy.RunLatestCommand)) copy.RunLatestCommand = null;
+            var hotkeyProblem = SettingsTopicPlan.Hotkeys(Engine.Config, copy).Problems.FirstOrDefault(p => p.Key.TopicId == id).Value;
+            if (hotkeyProblem is not null) { bar.Say(hotkeyProblem, PDRole.Fix); return; }
+            var problem = _model.Update(c =>
+            {
+                var at = c.Topics.FindIndex(t => t.Id == id);
+                if (at < 0) { c.Topics.Add(copy); return; }
+                (copy.MutedUntil, copy.InPanel) = (c.Topics[at].MutedUntil, c.Topics[at].InPanel);
+                c.Topics[at] = copy;
+            });
+            if (problem.Length > 0) { bar.Say(problem, PDRole.Fix); return; }
+            edits.Topics.Remove(id);
+            _pages.Refresh();
+            CurrentBar?.Say("Saved", PDRole.Ready);
+        }
+
+        void Reject(PDLine field, string problem)
+        {
+            field.Problem = problem;
+            bar.Say(problem, PDRole.Fix);
+        }
+
+        void ChooseTestPriority() => PDMenu.Below(test, TestTopicPriorities(_host, draft, test, bar), right: true);
+    }
+
+    internal static IEnumerable<PDMenuEntry> TestTopicPriorities(ISettingsHost? host, TopicConfig draft, PDButton button, PDSaveBar bar) =>
+        host is null ? [] : Priorities.Select(p => new PDMenuEntry(p.Item2, async () =>
+        {
+            if (!button.IsEnabled) return;
+            button.IsEnabled = false;
+            bar.Say("Testing…");
+            try
+            {
+                var problem = await host.TestTopic(draft.Copy(), p.Item1);
+                bar.Say(problem.Length == 0 ? "Test complete" : problem, problem.Length == 0 ? PDRole.Ready : PDRole.Fix);
+            }
+            finally { button.IsEnabled = true; }
+        }));
+
+    private PDLine? TopicMute(Guid id)
+    {
+        if (Engine.Config.Topic(id) is not { } topic) return null;
+        var now = DateTimeOffset.Now;
+        if (topic.IsMuted(now))
+            return new PDLine("Mute for a while", "Muted " + MuteTime.Words(topic.MutedUntil!.Value, now) + ".",
+                new PDButton("Unmute", () => SetMute(null), "Notifications from this topic again", small: true));
+        PDButton button = null!;
+        button = new PDButton("Mute", () => PDMenu.Below(button,
+        [
+            new("For 1 Hour", () => SetMute(DateTimeOffset.Now.AddHours(1))),
+            new($"Until Tomorrow, {MuteTime.Tomorrow(DateTimeOffset.Now).LocalDateTime:t}", () => SetMute(MuteTime.Tomorrow(DateTimeOffset.Now))),
+            new("Until I Turn It Back On", () => SetMute(MuteTime.Always)),
+        ], right: true), "No notifications from this topic for a while", small: true, menu: true);
+        return new PDLine("Mute for a while", "No notifications from this topic. Its messages still come in.", button);
+
+        void SetMute(DateTimeOffset? until)
+        {
+            _model.Try(c => { if (c.Topic(id) is { } t) t.MutedUntil = until; });
+            _pages.Refresh();
+        }
+    }
+
+    internal static string Duration(int seconds) => seconds == 0 ? "Stays" : seconds >= 60 && seconds % 60 == 0 ? $"{seconds / 60} min" : $"{seconds} s";
+}

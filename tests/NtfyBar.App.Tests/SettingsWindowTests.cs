@@ -23,37 +23,35 @@ public class SettingsWindowTests
         using var view = Settings(app, "Topics");
         var root = view.Content;
         Click(root, "Add a topic");
-        Find<TextBox>(root, "Topic name").Text = "bad/topic";
+        Find<TextBox>(root, "Topic").Text = "bad/topic";
         Click(root, "Save");
-        Assert.Contains("Letters, digits, - and _ only, up to 64.", Words(root));
-        Assert.Contains("The topic's name needs a fix", Words(root));
-        Find<TextBox>(root, "Topic name").Text = AppFixture.FirstName;
+        Assert.Contains("Topic: 1–64 letters, digits, - or _.", Words(root));
+        Find<TextBox>(root, "Topic").Text = AppFixture.FirstName;
+        Find<TextBox>(root, "Label").Text = "Another workshop";
         Click(root, "Save");
-        Assert.Contains("“Workshop” already listens to it.", Words(root));
-        Assert.Contains("The topic's name needs a fix", Words(root));
+        Assert.Contains("You already subscribe to this topic on this server.", Words(root));
         Assert.Equal(AppFixture.FirstName, Assert.Single(app.Store.LoadConfig()!.Topics).Topic);
         Assert.Contains("New topic", Words(root));
     });
 
-    /// <summary>Save stores the topic and supplies a label when the draft omits it.</summary>
-    [Theory]
-    [InlineData("evening", "", "evening")]
-    [InlineData("evening-report-channel", "", "Topic")]
-    [InlineData("evening", "Evening report", "Evening report")]
-    public void SaveNewTopicAndItsLabel(string name, string label, string savedLabel) => Run(() =>
+    [Fact]
+    public void SaveNewTopicRequiresALabel() => Run(() =>
     {
         using var app = new AppFixture(topics: 0);
         using var view = Settings(app, "Topics");
         var root = view.Content;
         Click(root, "Add a Topic");
-        Find<TextBox>(root, "Topic name").Text = name;
-        Find<TextBox>(root, "Display name").Text = label;
+        Find<TextBox>(root, "Topic").Text = "evening";
+        Click(root, "Save");
+        Assert.Contains("Give the topic a label.", Words(root));
+        Assert.Empty(app.Store.LoadConfig()!.Topics);
+        Find<TextBox>(root, "Label").Text = "Evening report";
         Click(root, "Save");
         Assert.Contains("Saved", Words(root));
         var topic = Assert.Single(app.Store.LoadConfig()!.Topics);
-        Assert.Equal(name, topic.Topic);
-        Assert.Equal(savedLabel, topic.Label);
-        Find<ListBoxItem>(Find<ListBox>(root, "Topics"), savedLabel);
+        Assert.Equal("evening", topic.Topic);
+        Assert.Equal("Evening report", topic.Label);
+        Find<ListBoxItem>(Find<ListBox>(root, "Topics"), "Evening report");
     });
 
     /// <summary>Changing pages keeps a draft, and saving it preserves a mute applied meanwhile.</summary>
@@ -64,21 +62,22 @@ public class SettingsWindowTests
         using var view = Settings(app, "Topics");
         var root = view.Content;
         var id = Assert.Single(app.Config.Topics).Id;
-        Find<TextBox>(root, "Display name").Text = "Revised workshop";
-        Find<TextBox>(root, "Topic name").Text = "workshop-v2";
+        Find<TextBox>(root, "Label").Text = "Revised workshop";
+        Find<TextBox>(root, "Topic").Text = "workshop-v2";
         Select(root, "Pages", "Servers");
         Find<TextBox>(root, "Address");
         Assert.Equal(AppFixture.FirstName, app.Store.LoadConfig()!.Topic(id)!.Topic);
-        Assert.Equal("", app.Model.Update(c => c.Topic(id)!.MutedUntil = MuteTime.Always));
+        Assert.Equal("", app.Model.Update(c => (c.Topic(id)!.MutedUntil, c.Topic(id)!.InPanel) = (MuteTime.Always, false)));
         Select(root, "Pages", "Topics");
-        Assert.Equal("Revised workshop", Find<TextBox>(root, "Display name").Text);
-        Assert.Equal("workshop-v2", Find<TextBox>(root, "Topic name").Text);
+        Assert.Equal("Revised workshop", Find<TextBox>(root, "Label").Text);
+        Assert.Equal("workshop-v2", Find<TextBox>(root, "Topic").Text);
         Assert.Contains("Not saved yet", Words(root));
         Click(root, "Save");
         var saved = app.Store.LoadConfig()!.Topic(id)!;
         Assert.Equal("Revised workshop", saved.Label);
         Assert.Equal("workshop-v2", saved.Topic);
         Assert.Equal(MuteTime.Always, saved.MutedUntil);
+        Assert.False(saved.InPanel);
         Assert.Contains("Muted until you turn it back on.", Words(root));
     });
 
@@ -90,14 +89,14 @@ public class SettingsWindowTests
         using var view = Settings(app, "Topics");
         var root = view.Content;
         Click(root, "Add a topic");
-        Find<TextBox>(root, "Display name").Text = "Discard this";
-        Find<TextBox>(root, "Topic name").Text = "discard";
+        Find<TextBox>(root, "Label").Text = "Discard this";
+        Find<TextBox>(root, "Topic").Text = "discard";
         Click(root, "Cancel");
         Assert.DoesNotContain("New topic", Words(root));
         Assert.Equal(AppFixture.FirstName, Assert.Single(app.Store.LoadConfig()!.Topics).Topic);
         Click(root, "Add a topic");
-        Assert.Empty(Find<TextBox>(root, "Topic name").Text);
-        Assert.Empty(Find<TextBox>(root, "Display name").Text);
+        Assert.Empty(Find<TextBox>(root, "Topic").Text);
+        Assert.Empty(Find<TextBox>(root, "Label").Text);
     });
 
     /// <summary>A new username and password sign-in requires a password before test or save.</summary>

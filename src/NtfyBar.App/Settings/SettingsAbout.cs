@@ -1,0 +1,37 @@
+using System.Windows;
+using System.Windows.Controls;
+using PadinaDesign;
+using static PadinaDesign.PD;
+
+namespace NtfyBar.App;
+
+internal sealed partial class SettingsWindow
+{
+    // ---- About ----
+
+    private UIElement About()
+    {
+        var kit = _host?.Kit;
+        var middle = V(6,
+            new Image { Source = PDLook.AppIcon, Width = 72, Height = 72 }.Margin(0, 0, 0, 6),
+            Text("NtfyBar", PDFont.Sentence).Heading(2),
+            Text($"Version {AppModel.Version} · Beta", PDFont.Body, PDColor.SecondaryInk),
+            Text("Messages, pictures and files between your devices, through any ntfy server.", PDFont.Body, PDColor.SecondaryInk, wrap: true),
+            kit is null ? null : KitButtons([kit.UpdateEntry()]).Margin(0, 12, 0, 0),
+            kit is null ? null : KitButtons([new("Welcome…", _host!.ShowWelcome), .. kit.GuideEntries()]),
+            kit is null ? null : KitButtons(kit.ReportEntries()),
+            KitButtons([new("GitHub", () => Shell.Browse(KitParts.Repository)), .. kit is null ? [] : new[] { kit.SupportEntry() }]));
+        foreach (FrameworkElement e in middle.Children)
+        {
+            e.HorizontalAlignment = HorizontalAlignment.Center;
+            if (e is TextBlock t) t.TextAlignment = TextAlignment.Center;
+        }
+        middle.Margin = new Thickness(24, 28, 24, 28);
+        var small = Text("© Roy Padina · MIT License · An independent app, not made by ntfy.", PDFont.Small, PDColor.SecondaryInk);
+        small.HorizontalAlignment = HorizontalAlignment.Center;
+        return new PDPane(new PDGroup("", middle), small);
+    }
+    private static PDFlow KitButtons(IEnumerable<PDMenuEntry> entries) =>
+        new(8, entries.Select(entry => new PDButton(entry.Title, () => entry.Run?.Invoke(), entry.Title) { IsEnabled = entry.Enabled }).ToArray());
+
+}

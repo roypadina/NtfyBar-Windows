@@ -14,7 +14,7 @@ namespace NtfyBar.App;
 /// Connects the engine to Windows effects, history views and user actions.
 /// Engine events, notification clicks and a second launch's arguments arrive on the UI thread.
 /// </summary>
-internal sealed class AppModel : IDisposable
+internal sealed class AppModel : IDisposable, ISettingsHost
 {
     // Notification button actions. Value: a message id (copy, fetch, link) or a saved file path (open, reveal).
     internal const string CopyAction = "copy", FetchAction = "fetch", LinkAction = "link", OpenAction = "open", RevealAction = "reveal", SettingsAction = "settings", HistoryAction = "history";
@@ -360,9 +360,15 @@ internal sealed class AppModel : IDisposable
         _hotKeys.Clear();
     }
 
-    public void PreviewPopup(PopupUrgency urgency, AlertStyle style) => Popups.ShowPreview(urgency, style);
+    public void SuspendTopicHotKeys(bool suspended)
+    {
+        if (suspended) SuspendHotKey();
+        else ApplyHotKey(quiet: true);
+    }
 
-    public void TestTopic(TopicConfig draft, int priority)
+    public void PreviewPopup(PopupUrgency urgency) => Popups.ShowPreview(urgency, Engine.Config.AlertStyleFor(urgency));
+
+    public Task<string> TestTopic(TopicConfig draft, int priority)
     {
         var now = DateTimeOffset.UtcNow;
         var message = new NtfyMessage
@@ -372,6 +378,7 @@ internal sealed class AppModel : IDisposable
         };
         var item = new RecentItem(new(draft.ServerId, draft, message, ClipKind.Text, Handling.Live, false, now));
         _performer.Perform(Engine.Dispatcher.Plan(item, draft, Engine.Config), preview: true);
+        return Task.FromResult("");
     }
 
     // ---- Receiving ----

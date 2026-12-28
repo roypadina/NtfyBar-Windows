@@ -92,7 +92,7 @@ internal static class Welcome
                 if (t is null)
                 {
                     t = new TopicConfig { ServerId = s.Id, Topic = topic, Label = shared ? "Clipboard" : "Messages",
-                        CopyToClipboard = shared, DownloadAttachments = shared, CopyAttachment = shared };
+                        CopyToClipboard = shared, DownloadAttachments = shared, CopyAttachment = shared, Popup = PopupStyle.ForNewTopic() };
                     c.Topics.Add(t);
                 }
                 c.Publish.LastTopicId ??= t.Id;

@@ -15,15 +15,18 @@ internal static class GuidePages
             "Click the bell to see recent messages, with Copy, Mark Read and more on each. Right-click the bell or use … in the panel for the menu. The number on the bell shows how many messages are unread.",
             "The bell and the panel with two example messages.", PanelArt),
         Page("topics", "Add the topics you follow",
-            "In Settings › Topics, click + and give the topic a display name, a server and the topic name your phone or scripts use. Random makes a name that is hard to guess.",
+            "In Settings › Topics, click + and give the topic a label, a server and the topic name your phone or scripts use. Random makes a name that is hard to guess.",
             "The topic editor for a shared Notes topic.", TopicArt),
-        // The message plan, popup and popup style pages belong here once those views ship.
+        SettingsGuide.MessagePlans(),
+        PopupGuide.Page(),
+        SettingsGuide.PopupStyle(),
         Page("shortcuts", "Share the clipboard between devices",
-            "Turn on Copy incoming text in a topic’s Clipboard and files settings. In Settings › General › Sending, record a Send Clipboard shortcut. It sends whatever you copied, from any app, to the topic you last sent to.",
+            "Turn on Copy the message to the clipboard in a topic’s settings. In Settings › General › Sending, record a Send Clipboard shortcut. It sends whatever you copied, from any app, to the topic you last sent to.",
             "The clipboard options for a topic and the Send Clipboard shortcut.", ClipboardArt),
         Page("publish", "Send a message or a file",
             "Open Publish from the bell to write a message or drop in files. To send straight from File Explorer, turn on its Send to entry in Settings › General. Right-click a file and choose Show more options › Send to › NtfyBar.",
             "The Publish window with a message ready to send.", PublishArt),
+        SettingsGuide.Rules(),
         Page("history", "Your messages are in History",
             "The bell's panel shows the newest messages, and its History button opens the window with all of them. Pick a topic or search titles and messages, and double-click a message to see its pop-up again.",
             "The History window with three messages from the Home, Builds and Alerts topics.", HistoryArt),
@@ -56,7 +59,7 @@ internal static class GuidePages
         var model = Sample();
         var settings = new SettingsWindow(model, "Topics");
         var topic = model.Engine.Config.Topics[0];
-        return Fit(Frame(TopicGroup(settings, topic, 0)));
+        return Fit(Frame(TopicGroup(settings, topic, "Subscription")));
     }
 
     private static FrameworkElement ClipboardArt()
@@ -64,16 +67,16 @@ internal static class GuidePages
         var model = Sample();
         var settings = new SettingsWindow(model, "Topics");
         var topic = model.Engine.Config.Topics[0];
-        return Fit(V(6, Frame(TopicGroup(settings, topic, 2)),
+        return Fit(V(6, Frame(TopicGroup(settings, topic, "Also")),
             Frame(new PDGroup("Sending", settings.ClipboardShortcut()) { Width = 560 })));
     }
 
-    private static PDGroup TopicGroup(SettingsWindow settings, TopicConfig topic, int index)
+    private static PDGroup TopicGroup(SettingsWindow settings, TopicConfig topic, string title)
     {
         var editor = (Panel)settings.TopicEditor(topic.Id, () => { });
         var pane = editor.Children.OfType<PDPane>().Single();
         var groups = (Panel)pane.Content;
-        var group = (PDGroup)groups.Children[index];
+        var group = groups.Children.OfType<PDGroup>().Single(g => g.Title == title);
         groups.Children.Remove(group);
         group.Width = 560;
         return group;

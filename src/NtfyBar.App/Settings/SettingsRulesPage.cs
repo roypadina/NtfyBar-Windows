@@ -162,8 +162,7 @@ internal sealed partial class SettingsWindow
     {
         var file = Engine.Rules.Clone();
         change(file.Rules);
-        try { Engine.UpdateRules(file); return ""; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return $"Couldn't save: {ex.Message}"; }
+        return _model.UpdateRules(file);
     }
 
     private UIElement RuleEditor(Guid id, Action fillList, Action remove)

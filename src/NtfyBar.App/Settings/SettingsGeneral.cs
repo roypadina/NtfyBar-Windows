@@ -49,7 +49,7 @@ internal sealed partial class SettingsWindow
                     allowed switch { true => new PDPill("Allowed", PDGlyph.Check, PDRole.Ready), false => new PDPill("Off", PDGlyph.Warning, PDRole.Turn), _ => null },
                     new PDButton("Open Windows Settings…", () => Shell.Open("ms-settings:notifications"), "Allow or stop NtfyBar's notifications there", small: true))),
                 PauseLine(c, now)),
-            PopupStyles(() => Engine.Config, _model.Update, _host is { } host ? host.PreviewPopup : null),
+            PopupStyles(() => Engine.Config, change => _model.Update(change), _host is { } host ? host.PreviewPopup : null),
             QuietHoursGroup(),
             new PDGroup("Sending",
                 ClipboardShortcut(),

@@ -118,7 +118,7 @@ internal sealed partial class SettingsWindow
             draft.Popup.Card is { } card ? new PDNothing($"{card.ProviderId} (plugin unavailable) — its settings are kept.") : null,
             new PDPicker<PopupLevel>("Show over", [(PopupLevel.Floating, "Normal windows"), (PopupLevel.OverFullScreen, "Full-screen apps too")],
                 draft.Popup.Level, level => { draft.Popup.Level = level; touch(); }),
-            new PDPicker<PopupPosition>("Position", [(PopupPosition.TopCenter, "Top center"), (PopupPosition.TopRight, "Top right")],
+            new PDPicker<PopupPosition>("Position", [(PopupPosition.TopRight, "By the clock"), (PopupPosition.TopCenter, "Top center")],
                 draft.Popup.Position, p => { draft.Popup.Position = p; touch(); }),
             new PDToggle("Copy button", draft.Popup.ShowCopy, on => { draft.Popup.ShowCopy = on; touch(); }),
             new PDToggle("Open button (click URL)", draft.Popup.ShowOpen, on => { draft.Popup.ShowOpen = on; touch(); }));

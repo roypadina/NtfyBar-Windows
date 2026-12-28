@@ -67,7 +67,7 @@ internal sealed partial class SettingsWindow
         if (edits.Topics.Values.FirstOrDefault(e => e.IsNew) is not { } edit)
         {
             if (Engine.Config.Servers.FirstOrDefault() is not { } server) { _pages.Go("Servers"); return; }
-            edit = new TopicEdit(new TopicConfig { ServerId = server.Id }, isNew: true);
+            edit = new TopicEdit(new TopicConfig { ServerId = server.Id, Popup = PopupStyle.ForNewTopic() }, isNew: true);
             edits.Topics.Add(edit.Draft.Id, edit);
         }
         edits.Topic = edit.Draft.Id;

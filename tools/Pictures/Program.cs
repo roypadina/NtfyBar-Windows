@@ -37,6 +37,7 @@ internal static class Program
         foreach (var dark in new[] { false, true })
         {
             PDLook.Use(dark);
+            failed += PopupPictures.Save(folder, dark, only, scale);
             foreach (var (name, make, width, height, title) in All)
             {
                 if (only.Count > 0 && !only.Contains(name)) continue;

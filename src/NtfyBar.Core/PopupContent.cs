@@ -38,14 +38,23 @@ public abstract record PopupAction
     public sealed record AttachmentFolder : PopupAction;
     public sealed record Dismiss : PopupAction;
     public sealed record ShowHistory : PopupAction;
+    public sealed record Plugin(string ButtonId) : PopupAction;
 }
 
 public sealed partial record PopupContent
 {
-    public sealed record TextBlock(string Text, bool Markdown = false);
+    public abstract record Block;
+    public sealed record TextBlock(string Text, bool Markdown = false) : Block;
+    public sealed record KeyValueBlock(IReadOnlyList<(string Key, string Value)> Rows) : Block;
+    public sealed record ProgressBlock(double Value, string? Label = null) : Block;
+    public sealed record BadgeBlock(string Text) : Block;
     public sealed record Button(string Id, string Label, PopupAction Action, PopupButtonStyle Style = PopupButtonStyle.Default,
         bool Clears = false, string? SenderHost = null);
-    public sealed record AttachmentInfo(string Label, Uri? Url);
+    public sealed record AttachmentInfo(string Label, Uri? Url)
+    {
+        /// <summary>A file already saved by the app, if available.</summary>
+        public string? LocalPath { get; init; }
+    }
 
     public required string Key { get; init; }
     public required string Header { get; init; }
@@ -54,13 +63,13 @@ public sealed partial record PopupContent
     public required string Icon { get; init; }
     public PopupAccent Accent { get; init; }
     public required string Title { get; init; }
-    public IReadOnlyList<TextBlock> Blocks { get; init; } = [];
+    public IReadOnlyList<Block> Blocks { get; init; } = [];
     public IReadOnlyList<string> Tags { get; init; } = [];
     public AttachmentInfo? Attachment { get; init; }
     public IReadOnlyList<Button> Buttons { get; init; } = [];
     public int TimeoutSec { get; init; }
     public PopupLevel Level { get; init; }
-    public PopupPosition Position { get; init; }
+    public PopupPosition Position { get; init; } = PopupSettings.DefaultPosition;
     public Guid? TopicId { get; init; }
     public string? MessageId { get; init; }
     public string? CopyText { get; init; }
@@ -135,7 +144,7 @@ public sealed partial record PopupContent
             var url = SafeOpen.Url(a.Url);
             var label = a.Name ?? "Attachment";
             if (a.Size is { } bytes) label += " · " + ByteSize(bytes);
-            attachment = new(label, url);
+            attachment = new(label, url) { LocalPath = message.Message.Kind == ClipKind.Image ? message.Path : null };
             if (url is not null && message.Message.Kind != ClipKind.ExpiredAttachment)
             {
                 buttons.Add(new("attach-copy", "Copy file", new PopupAction.Attachment(true)));
@@ -155,7 +164,7 @@ public sealed partial record PopupContent
         {
             Key = $"{message.TopicId:D}/{message.Id}", Header = request.Label, Date = message.Date, Priority = message.Priority,
             Icon = info.Icon, Accent = info.Accent, Title = NotificationText.EmojiPrefix(message.Tags) + (AlertBand.EmptyToNull(message.Title) ?? request.Label),
-            Blocks = message.Body.Length == 0 ? [] : [new(message.Body, message.Ntfy.IsMarkdown)],
+            Blocks = message.Body.Length == 0 ? [] : [new TextBlock(message.Body, message.Ntfy.IsMarkdown)],
             Tags = Emoji.Split(message.Tags).OtherTags, Attachment = attachment, Buttons = buttons,
             TimeoutSec = message.Priority == 5 && settings.StickyForUrgent ? 0 : settings.TimeoutSec,
             Level = settings.Level, Position = settings.Position, TopicId = message.TopicId, MessageId = message.Id, CopyText = message.Body,
@@ -166,7 +175,7 @@ public sealed partial record PopupContent
     {
         Key = $"flood-{topicId:D}", Header = label, Date = now ?? DateTimeOffset.Now, Icon = "rectangle.stack.fill",
         Accent = PopupAccent.Warning, Title = $"{count} more message{(count == 1 ? "" : "s")}",
-        Blocks = [new("This topic is busy. NtfyBar is holding further alerts until it calms down; every message is in History.")],
+        Blocks = [new TextBlock("This topic is busy. NtfyBar is holding further alerts until it calms down; every message is in History.")],
         Buttons = [new("history", "Open History", new PopupAction.ShowHistory(), PopupButtonStyle.Prominent),
             new("dismiss", "Dismiss", new PopupAction.Dismiss())],
         TopicId = topicId,

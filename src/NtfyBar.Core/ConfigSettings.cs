@@ -52,11 +52,13 @@ public sealed record AlertBand(AlertShow Show = AlertShow.Notification, int Time
 
 public sealed record PopupSettings
 {
+    public const PopupPosition DefaultPosition = PopupPosition.TopRight;
+
     public bool Enabled { get; set; }
     public int TimeoutSec { get; set; } = 20;
     public bool StickyForUrgent { get; set; } = true;
     public PopupLevel Level { get; set; }
-    public PopupPosition Position { get; set; }
+    public PopupPosition Position { get; set; } = DefaultPosition;
     public Dictionary<string, string> SoundByPriority { get; set; } = DefaultSounds();
     public bool ShowCopy { get; set; } = true;
     public bool ShowOpen { get; set; } = true;
@@ -79,6 +81,9 @@ public sealed class PopupStyle : ExtensibleConfig
     public bool ShowCopy { get; set; } = true;
     public bool ShowOpen { get; set; } = true;
     public PluginCard? Card { get; set; }
+
+    /// <summary>The Windows default when creating a topic. Legacy records without a position still decode at the top.</summary>
+    public static PopupStyle ForNewTopic() => new() { Position = PopupSettings.DefaultPosition };
 
     public PopupSettings Settings(int timeoutSec) => new()
     {

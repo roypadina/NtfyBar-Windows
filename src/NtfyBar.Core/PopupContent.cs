@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -43,6 +44,7 @@ public abstract record PopupAction
 
 public sealed partial record PopupContent
 {
+    public sealed record PluginRef(string PluginId, JsonElement State, long Revision);
     public abstract record Block;
     public sealed record TextBlock(string Text, bool Markdown = false) : Block;
     public sealed record KeyValueBlock(IReadOnlyList<(string Key, string Value)> Rows) : Block;
@@ -73,6 +75,7 @@ public sealed partial record PopupContent
     public Guid? TopicId { get; init; }
     public string? MessageId { get; init; }
     public string? CopyText { get; init; }
+    public PluginRef? Plugin { get; init; }
     public PopupUrgency Urgency => PopupUrgencies.Of(Priority, Accent);
 
     public static (string Word, string Icon, PopupAccent Accent) PriorityInfo(int priority) => priority switch

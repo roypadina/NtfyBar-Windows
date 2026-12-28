@@ -28,7 +28,8 @@ internal sealed class KitParts : IDisposable
         store = preview ? new KitStore(null) : KitStore.For(App);
         Updater = new(App, store, UpdateWindow.Host(Application.Current, () => model.BusyWith, model.FinishWork, model.Quit));
         Usage = new(App, store, Build, () => Updater.ForUsageData, KitApps.UninstallKeys,
-            appSettings: () => UsageFacts.Settings(model.Engine.Config, Shell.StartsWithWindows, model.NotificationsAllowed, DateTimeOffset.UtcNow, model.Engine.Rules));
+            appSettings: () => UsageFacts.Settings(model.Engine.Config, Shell.StartsWithWindows, model.NotificationsAllowed, DateTimeOffset.UtcNow, model.Engine.Rules,
+                model.Engine.Plugins?.Packages.Count(p => p.State == PluginState.Active) ?? 0));
         Guide = new(App, store, new(GuidePages.Tour, GuidePages.News, () => model.ShowsWindow || model.BusyWith is not null));
         Guide.OpenedByUser += news => Usage.Count(news ? UsageCounter.WhatsNewOpened : UsageCounter.GuideOpened);
         Cards = new(App, store, Usage, new("https://ko-fi.com/roypadina"), Build,

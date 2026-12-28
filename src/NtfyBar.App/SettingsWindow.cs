@@ -11,6 +11,7 @@ internal sealed class SettingsEdits
     public Dictionary<Guid, TopicEdit> Topics { get; } = [];
     public Dictionary<Guid, ServerEdit> Servers { get; } = [];
     public Dictionary<Guid, RuleEdit> Rules { get; } = [];
+    public PluginEdits Plugins { get; } = new();
     public Guid? Rule { get; set; }
     public Guid? Topic { get; set; }
     public Guid? Server { get; set; }
@@ -30,11 +31,18 @@ internal sealed partial class SettingsWindow : PDWindow
         _model = model;
         _host = host ?? ((object)model as ISettingsHost);
         Content = _pages = Pages(page);
+        Engine.RulesChanged += RefreshPlugins;
+        Closed += (_, _) => Engine.RulesChanged -= RefreshPlugins;
         // Windows' own settings may have changed meanwhile. Only then: a page built anew under the pointer eats the click.
         Activated += (_, _) =>
         {
             if (_pages.Open == "General" && _allowed != _host?.NotificationsAllowed) _pages.Refresh();
         };
+    }
+
+    private void RefreshPlugins()
+    {
+        if (_pages.Open == "Plugins") _pages.Refresh();
     }
 
     public void Go(string page, string group = "") => _pages.Go(page, group);
@@ -45,6 +53,7 @@ internal sealed partial class SettingsWindow : PDWindow
         new("Topics", PDGlyph.Bell, Topics),
         new("Servers", PDGlyph.Globe, Servers),
         new("Rules", PDGlyph.Filter, Rules),
+        new("Plugins", PDGlyph.Shield, PluginsPage),
         new("About", PDGlyph.Info, About),
     ], page.Length > 0 ? page : _model.Edits.Page, p => _model.Edits.Page = p);
 

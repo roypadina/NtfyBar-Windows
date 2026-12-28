@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using NtfyBar.Core;
@@ -28,10 +27,10 @@ internal static class SettingsGuide
 
     public static GuidePage Rules() => new()
     {
-        Id = "rules", Introduced = "1.16.0", Title = "Rules do more",
-        Text = "Settings › Rules holds exceptions: when a message matches, also or instead copy, open a link or run a command.",
-        Picture = "A rule matches a priority and shows a notification instead of the topic's plan.",
-        Art = () => RulesArt(),
+        Id = "rules-plugins", Introduced = "1.16.0", Title = "Rules and plugins do more",
+        Text = "Settings › Rules holds exceptions: when a message matches, also or instead copy, open a link or run a command. Settings › Plugins › Available lists plugins from the marketplace after you click Refresh.",
+        Picture = "Settings, Plugins, Available: one plugin to install and one bundled with NtfyBar.",
+        Art = PluginsArt,
     };
 
     private static FrameworkElement MessagePlansArt()
@@ -64,21 +63,14 @@ internal static class SettingsGuide
         return Fit(V(8, sample, SettingsWindow.PopupStyles(() => config, set => { set(config); return ""; }, _ => { }, caption: false)), 500);
     }
 
-    private static FrameworkElement RulesArt()
-    {
-        var registry = new ProviderRegistry();
-        var config = new AppConfig();
-        var rule = new Rule("Urgent build alerts")
-        {
-            SkipTopicDefaults = true,
-            Conditions = [new RuleStep("builtin.priority", new() { ["op"] = JsonSerializer.SerializeToElement(">="), ["value"] = JsonSerializer.SerializeToElement(4) })],
-            Actions = [new RuleStep("builtin.notify")],
-        };
-        return Fit(V(8, new PDGroup("", new PDField("Rule name", rule.Name, value => rule.Name = value)),
-            SettingsWindow.RuleSteps("Conditions", ProviderKind.Condition, rule, registry, () => config, () => { }),
-            SettingsWindow.RuleThen(rule, () => { }),
-            SettingsWindow.RuleSteps("Actions", ProviderKind.Action, rule, registry, () => config, () => { })), 500);
-    }
+    private static FrameworkElement PluginsArt() => Fit(V(8,
+        new PDGroup("Plugins", new PDBlock(new PDSegments<string>("Show",
+            [("Installed", "Installed"), ("Available", "Available"), ("Sources", "Sources")], "Available", _ => { })),
+            new PDLine("Available", control: new PDButton("Refresh", () => { }, "Ask the marketplaces for their plugins", small: true))),
+        new PDGroup("Time Window", "Match messages by time of day or day of the week.", null,
+            new PDLine("1.0.0 · Official (NtfyBar-Plugins)", control: new PDButton("Install…", () => { }, "Download it and see what it asks for", small: true))),
+        new PDGroup("Alert Card", "Show a popup card for an important message.", null,
+            new PDLine("Bundled", control: new PDPill("Installed", PDGlyph.Check, PDRole.Done)))), 500);
 
     private static FrameworkElement Fit(FrameworkElement content, double width)
     {

@@ -10,6 +10,7 @@ internal interface IPopups
     void Show(PopupContent content, AlertStyle style, GroupRows rows);
     /// <summary>A made-up message whose buttons only close it: Settings, General.</summary>
     void ShowPreview(PopupUrgency urgency, AlertStyle style);
+    bool Contains(PopupContent content) => true;
     void Dismiss(string key);
     void DismissAll();
 }

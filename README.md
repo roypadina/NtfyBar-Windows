@@ -33,6 +33,8 @@ Click the bell by the clock to open the panel. It may be behind the tray overflo
 - **Topics** needs **Save** for edits. Choose notifications, pop-ups and a sound by message priority. The local test uses an example message to preview the draft plan. Turn on **Also what came while away** to handle older cached messages like new ones. Removing a topic clears its history.
 - A topic can register shortcuts for **Copy latest message**, **Run command on latest message**, and **Send clipboard to this topic**. Commands run in PowerShell. The command shortcut copies its output to the clipboard.
 - **Servers** needs **Save** for edits. Use the final server address because redirects are refused. **Test Connection** checks the draft sign-in and read access to enabled topics on that server. Leave a saved password or token field blank to keep it. Move or remove its topics before removing a server.
+- **Rules** holds exceptions. When a message matches, a rule can copy text, open a link, publish, run a command or show a popup.
+- **Plugins** has Installed, Available and Sources. Refresh Available to see marketplace plugins. Review each plugin’s permissions before enabling it. Add a folder under Sources to load a local plugin, then use **Reload Plugins** after editing its files. Enabled plugin steps appear in Rules, and cards such as Alert Card and ACK Button appear in a topic’s **Popup › Style**.
 - **About** shows the installed version and opens Welcome, the guide and the report forms. Use **Report a Bug…** or **Request a Feature…** from the bell’s menu to send a report.
 
 ## Send
@@ -50,9 +52,10 @@ In Explorer, select files and choose **Show more options > Send to > NtfyBar** a
 - Received files stay in the configured download folder. The app marks them as internet downloads where the file system supports it. The rolling log at `%LOCALAPPDATA%\NtfyBar\logs\ntfybar.log` records diagnostics such as counts, message IDs and HTTP status codes. It omits message text, titles, topic names, server addresses and credentials.
 - In builds with **Settings › General › Usage Data**, daily anonymous reports include app and Windows versions, feature settings, grouped totals and counts, other installed Padina apps, and a random installation ID. The switch clears the ID and pending counts when turned off. **Show the last report** lets you see what was sent. Usage reports omit topic names, server addresses, messages and file paths.
 - Report forms attach app and system details only if you leave that option on. They include whether Windows notifications are allowed, the number of topics and whether notifications are paused. You can review your own report before sending it. Reports can be published as GitHub issues.
+- Marketplace downloads use HTTPS and each file is checked against its published SHA-256. Installed files and per-plugin data are stored in `Plugins` and `PluginData` under the settings folder. Plugins get a redacted view of the message that triggered them. Additional permissions are listed before you enable a plugin and can be switched off in Settings.
 - Your ntfy server carries the messages and may cache them and retain attachments. Use HTTPS for sign-in and keep topic names and attachment links private.
 
-The Windows and Mac apps use the same clipboard protocol and can share message plans. Windows uses Windows notifications, Windows sounds and PowerShell. Apple Shortcuts and Mac plugin providers are unavailable on Windows. [Mac app](https://github.com/roypadina/NtfyBar) · [Clipboard protocol](docs/PROTOCOL.md)
+The Windows and Mac apps use the same clipboard protocol and can share message plans. Windows uses Windows notifications, Windows sounds and PowerShell. Apple Shortcuts are available on the Mac. [Mac app](https://github.com/roypadina/NtfyBar) · [Clipboard protocol](docs/PROTOCOL.md)
 
 ## Uninstall
 

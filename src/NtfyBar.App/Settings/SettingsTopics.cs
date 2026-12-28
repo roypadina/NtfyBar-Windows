@@ -120,7 +120,7 @@ internal sealed partial class SettingsWindow
                 label, server, name, new PDToggle("Enabled", draft.Enabled, value => { draft.Enabled = value; Refresh(); }), TopicMute(id)),
             .. TopicPlanGroups(edit, Touch, Refresh, () => Ask(this, "Replace the five rows?",
                 "Priorities 3, 2 and 1 will use the Default row; 5 and 4 will use the Urgent row. Nothing is saved until you click Save.", "Replace")),
-            draft.PopsUpSomewhere ? TopicPopup(draft, Touch) : null,
+            draft.PopsUpSomewhere ? TopicPopup(draft, Touch, Refresh) : null,
             TopicAlso(draft, Touch),
             TopicShortcuts(draft, Touch),
             rules.Length == 0 ? null : new PDGroup("Rules that also apply",

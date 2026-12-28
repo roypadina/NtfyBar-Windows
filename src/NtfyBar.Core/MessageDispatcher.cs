@@ -6,6 +6,7 @@ public abstract record Effect
 {
     public sealed record Notify(RecentItem Message, string Label) : Effect;
     public sealed record Popup(PopupRequest Request) : Effect;
+    public sealed record PluginPopup(PopupContent Content) : Effect;
     public sealed record SummaryPopup(Guid TopicId, string Label, int Count) : Effect;
     public sealed record SummaryNotification(Guid TopicId, string Label, int Count) : Effect;
     public sealed record FloodNotification(Guid TopicId, string Label) : Effect;
@@ -59,42 +60,90 @@ public sealed class FloodGuard(int threshold = 5, TimeSpan? window = null)
 
 public sealed class MessageDispatcher(RuleEngine? rules = null, FloodGuard? flood = null)
 {
+    private readonly object _state = new();
     private readonly FloodGuard _flood = flood ?? new();
     private readonly Dictionary<Guid, int> _catchUpCounts = [];
     public RuleEngine Rules { get; } = rules ?? new();
 
-    public bool HasPendingCatchUp => _catchUpCounts.Count != 0;
+    public bool HasPendingCatchUp { get { lock (_state) return _catchUpCounts.Count != 0; } }
 
     public IReadOnlyList<Effect> Handle(RecentItem message, AppConfig config, DateTimeOffset now)
     {
-        if (message.Sent || config.Topic(message.TopicId) is not { Enabled: true } topic) return [];
-        if (message.Message.Handling == Handling.Missed && !topic.ProcessMissed)
-        {
-            _catchUpCounts[topic.Id] = _catchUpCounts.GetValueOrDefault(topic.Id) + 1;
-            return [];
-        }
-
+        if (Begin(message, config) is not { } topic) return [];
         var outcome = Rules.Evaluate(message, topic, config);
         var effects = outcome.SkipTopicDefaults ? [] : Plan(message, topic, config).ToList();
         effects.AddRange(outcome.Effects);
-        if (topic.IsMuted(now)) effects.RemoveAll(e => e.IsMutable);
-        if (config.IsPaused(now)) effects.RemoveAll(e => e.Interrupts);
+        return Finish(topic, config, now, effects);
+    }
 
-        if (effects.Any(IsAlert) && _flood.Record(topic.Id, now) is { } collapsed)
+    internal async ValueTask<IReadOnlyList<Effect>> HandleAsync(RecentItem message, Func<AppConfig> current,
+        Func<DateTimeOffset> clock, CancellationToken token)
+    {
+        var config = current();
+        if (Begin(message, config) is not { } topic) return [];
+        var outcome = await Rules.EvaluateAsync(message, topic, config, token);
+        token.ThrowIfCancellationRequested();
+        config = current();
+        if (config.Topic(topic.Id) is not { Enabled: true } latest) return [];
+        var effects = outcome.SkipTopicDefaults ? [] : Plan(message, latest, config).ToList();
+        if (!outcome.SkipTopicDefaults && await PlanCard(message, latest, config, token) is { } card)
+            effects.Insert(latest.Band(message.Priority).ShowsNotification ? 1 : 0, card);
+        token.ThrowIfCancellationRequested();
+        config = current();
+        if (config.Topic(topic.Id) is not { Enabled: true } finalTopic) return [];
+        effects.AddRange(outcome.Effects);
+        return Finish(finalTopic, config, clock(), effects);
+    }
+
+    public async ValueTask<Effect.PluginPopup?> PlanCard(RecentItem message, TopicConfig topic, AppConfig config,
+        CancellationToken token = default, bool preview = false)
+    {
+        if (!topic.Band(message.Priority).ShowsPopup || topic.Popup.Card is not { } card
+            || Rules.Registry.Descriptors.GetValueOrDefault(card.ProviderId) is not { IsPluginCard: true, Available: true })
+            return null;
+        try
         {
-            var hadPopup = effects.Any(e => e is Effect.Popup);
-            var hadNotify = effects.Any(e => e is Effect.Notify);
-            effects.RemoveAll(e => IsAlert(e) || e is Effect.PlaySound);
-            if (collapsed == 1 && hadNotify) effects.Add(new Effect.FloodNotification(topic.Id, topic.DisplayLabel));
-            if (hadPopup) effects.Add(new Effect.SummaryPopup(topic.Id, topic.DisplayLabel, collapsed));
+            var output = await Rules.Registry.RunAsync(card.ProviderId, new(message, topic, config, preview), card.Params, token);
+            return output.Effects.OfType<Effect.PluginPopup>().FirstOrDefault();
         }
-        return effects;
+        catch (ProviderException) { return null; }
+    }
+
+    private TopicConfig? Begin(RecentItem message, AppConfig config)
+    {
+        if (message.Sent || config.Topic(message.TopicId) is not { Enabled: true } topic) return null;
+        if (message.Message.Handling != Handling.Missed || topic.ProcessMissed) return topic;
+        lock (_state) _catchUpCounts[topic.Id] = _catchUpCounts.GetValueOrDefault(topic.Id) + 1;
+        return null;
+    }
+
+    private IReadOnlyList<Effect> Finish(TopicConfig topic, AppConfig config, DateTimeOffset now, List<Effect> effects)
+    {
+        lock (_state)
+        {
+            if (topic.IsMuted(now)) effects.RemoveAll(e => e.IsMutable);
+            if (config.IsPaused(now)) effects.RemoveAll(e => e.Interrupts);
+
+            if (effects.Any(IsAlert) && _flood.Record(topic.Id, now) is { } collapsed)
+            {
+                var hadPopup = effects.Any(e => e is Effect.Popup or Effect.PluginPopup);
+                var hadNotify = effects.Any(e => e is Effect.Notify);
+                effects.RemoveAll(e => IsAlert(e) || e is Effect.PlaySound);
+                if (collapsed == 1 && hadNotify) effects.Add(new Effect.FloodNotification(topic.Id, topic.DisplayLabel));
+                if (hadPopup) effects.Add(new Effect.SummaryPopup(topic.Id, topic.DisplayLabel, collapsed));
+            }
+            return effects;
+        }
     }
 
     public IReadOnlyList<Effect> FlushCatchUp(AppConfig config, DateTimeOffset now)
     {
-        var counts = _catchUpCounts.OrderBy(p => p.Key).ToArray();
-        _catchUpCounts.Clear();
+        KeyValuePair<Guid, int>[] counts;
+        lock (_state)
+        {
+            counts = _catchUpCounts.OrderBy(p => p.Key).ToArray();
+            _catchUpCounts.Clear();
+        }
         if (config.IsPaused(now)) return [];
         return [.. counts.Where(p => config.Topic(p.Key) is { Enabled: true } topic && !topic.IsMuted(now) && ActsOnMessages(topic))
             .Select(p => new Effect.SummaryNotification(p.Key, config.Topic(p.Key)!.DisplayLabel, p.Value))];
@@ -102,8 +151,11 @@ public sealed class MessageDispatcher(RuleEngine? rules = null, FloodGuard? floo
 
     internal void Forget(Guid topicId)
     {
-        _catchUpCounts.Remove(topicId);
-        _flood.Forget(topicId);
+        lock (_state)
+        {
+            _catchUpCounts.Remove(topicId);
+            _flood.Forget(topicId);
+        }
     }
 
     private static bool ActsOnMessages(TopicConfig topic) =>
@@ -115,8 +167,7 @@ public sealed class MessageDispatcher(RuleEngine? rules = null, FloodGuard? floo
         var effects = new List<Effect>();
         var band = topic.Band(message.Priority);
         if (band.ShowsNotification) effects.Add(new Effect.Notify(message, topic.DisplayLabel));
-        // Plugin cards retain their config and render as ordinary popups until a plugin provider is available.
-        if (band.ShowsPopup)
+        if (band.ShowsPopup && topic.Popup.Card is null)
             effects.Add(new Effect.Popup(new PopupRequest(message, topic.DisplayLabel, topic.Popup.Settings(band.TimeoutSec))));
         if (!string.IsNullOrEmpty(band.Sound)) effects.Add(new Effect.PlaySound(band.Sound));
         if (topic.CopyToClipboard && (message.Message.Kind != ClipKind.TextAttachment || message.Text is not null))
@@ -129,5 +180,5 @@ public sealed class MessageDispatcher(RuleEngine? rules = null, FloodGuard? floo
         return effects;
     }
 
-    public static bool IsAlert(Effect effect) => effect is Effect.Notify or Effect.Popup;
+    public static bool IsAlert(Effect effect) => effect is Effect.Notify or Effect.Popup or Effect.PluginPopup;
 }

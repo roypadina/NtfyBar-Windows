@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -73,12 +74,12 @@ public sealed record ParamSpec(string Key, string Label, ParamKind Kind = ParamK
 }
 
 public sealed record ProviderDescriptor(string Id, ProviderKind Kind, string Name, string Description,
-    IReadOnlyList<ParamSpec>? Params = null, string? PackageId = null, string? UnavailableReason = null)
+    IReadOnlyList<ParamSpec>? Params = null, string? PackageId = null, string? UnavailableReason = null, bool IsPluginCard = false)
 {
     public bool Available => UnavailableReason is null;
 }
 
-public sealed record ProviderContext(RecentItem Message, TopicConfig Topic, AppConfig Config)
+public sealed record ProviderContext(RecentItem Message, TopicConfig Topic, AppConfig Config, bool Preview = false)
 {
     public string Label => Topic.DisplayLabel;
 }
@@ -92,9 +93,12 @@ public sealed class ProviderException(string message) : Exception(message);
 
 public sealed class ProviderRegistry
 {
-    private readonly Dictionary<string, ProviderDescriptor> _descriptors = [];
-    private readonly Dictionary<string, Func<ProviderContext, IReadOnlyDictionary<string, JsonElement>, bool>> _conditions = [];
-    private readonly Dictionary<string, Func<ProviderContext, IReadOnlyDictionary<string, JsonElement>, ActionOutput>> _actions = [];
+    private readonly ConcurrentDictionary<string, ProviderDescriptor> _descriptors = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Func<ProviderContext, IReadOnlyDictionary<string, JsonElement>, bool>> _conditions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Func<ProviderContext, IReadOnlyDictionary<string, JsonElement>, ActionOutput>> _actions = new(StringComparer.Ordinal);
+
+    private readonly ConcurrentDictionary<string, Func<ProviderContext, IReadOnlyDictionary<string, JsonElement>, CancellationToken, ValueTask<bool>>> _pluginConditions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Func<ProviderContext, IReadOnlyDictionary<string, JsonElement>, CancellationToken, ValueTask<ActionOutput>>> _pluginActions = new(StringComparer.Ordinal);
 
     public ProviderRegistry(bool builtins = true)
     {
@@ -106,25 +110,59 @@ public sealed class ProviderRegistry
     public void RegisterCondition(ProviderDescriptor descriptor, Func<ProviderContext, IReadOnlyDictionary<string, JsonElement>, bool> condition)
     {
         _descriptors[descriptor.Id] = descriptor with { Kind = ProviderKind.Condition };
-        _actions.Remove(descriptor.Id);
+        _actions.TryRemove(descriptor.Id, out _);
         _conditions[descriptor.Id] = condition;
     }
 
     public void RegisterAction(ProviderDescriptor descriptor, Func<ProviderContext, IReadOnlyDictionary<string, JsonElement>, ActionOutput> action)
     {
         _descriptors[descriptor.Id] = descriptor with { Kind = ProviderKind.Action };
-        _conditions.Remove(descriptor.Id);
+        _conditions.TryRemove(descriptor.Id, out _);
         _actions[descriptor.Id] = action;
     }
+
+    internal void RegisterPluginCondition(ProviderDescriptor descriptor,
+        Func<ProviderContext, IReadOnlyDictionary<string, JsonElement>, CancellationToken, ValueTask<bool>> condition)
+    {
+        _descriptors[descriptor.Id] = descriptor;
+        _pluginConditions[descriptor.Id] = condition;
+    }
+
+    internal void RegisterPluginAction(ProviderDescriptor descriptor,
+        Func<ProviderContext, IReadOnlyDictionary<string, JsonElement>, CancellationToken, ValueTask<ActionOutput>> action)
+    {
+        _descriptors[descriptor.Id] = descriptor;
+        _pluginActions[descriptor.Id] = action;
+    }
+
+    internal ValueTask<bool> EvaluateAsync(string id, ProviderContext context, IReadOnlyDictionary<string, JsonElement> parameters,
+        CancellationToken token) => _pluginConditions.TryGetValue(id, out var condition)
+            ? IsAvailable(id) ? condition(context, parameters, token) : throw new ProviderException("Plugin unavailable")
+            : ValueTask.FromResult(Evaluate(id, context, parameters));
+
+    internal ValueTask<ActionOutput> RunAsync(string id, ProviderContext context, IReadOnlyDictionary<string, JsonElement> parameters,
+        CancellationToken token) => _pluginActions.TryGetValue(id, out var action)
+            ? IsAvailable(id) ? action(context, parameters, token) : throw new ProviderException("Plugin unavailable")
+            : ValueTask.FromResult(Run(id, context, parameters));
+
+    private bool IsAvailable(string id) => _descriptors.TryGetValue(id, out var descriptor) && descriptor.Available;
 
     public void RemovePluginProviders()
     {
         foreach (var provider in _descriptors.Values.Where(d => d.PackageId is not null).ToArray())
         {
-            _descriptors.Remove(provider.Id);
-            _conditions.Remove(provider.Id);
-            _actions.Remove(provider.Id);
+            _descriptors.TryRemove(provider.Id, out _);
+            _conditions.TryRemove(provider.Id, out _);
+            _actions.TryRemove(provider.Id, out _);
+            _pluginConditions.TryRemove(provider.Id, out _);
+            _pluginActions.TryRemove(provider.Id, out _);
         }
+    }
+
+    internal void SetPluginProblem(string pluginId, string problem, string? providerId = null)
+    {
+        foreach (var descriptor in _descriptors.Values.Where(d => d.PackageId == pluginId && (providerId is null || d.Id == providerId)))
+            _descriptors.TryUpdate(descriptor.Id, descriptor with { UnavailableReason = problem }, descriptor);
     }
 
     public bool Evaluate(string id, ProviderContext context, IReadOnlyDictionary<string, JsonElement> parameters) =>
@@ -148,40 +186,62 @@ public sealed class RuleEngine(IEnumerable<Rule>? rules = null, ProviderRegistry
         .Select(step => Registry.Descriptors.GetValueOrDefault(step.ProviderId)?.UnavailableReason)
         .FirstOrDefault(reason => reason is not null);
 
-    public RuleOutcome Evaluate(RecentItem message, TopicConfig topic, AppConfig config)
+    public RuleOutcome Evaluate(RecentItem message, TopicConfig topic, AppConfig config) =>
+        EvaluateCore(message, topic, config, plugins: false, CancellationToken.None).GetAwaiter().GetResult();
+
+    internal ValueTask<RuleOutcome> EvaluateAsync(RecentItem message, TopicConfig topic, AppConfig config, CancellationToken token) =>
+        EvaluateCore(message, topic, config, plugins: true, token);
+
+    private async ValueTask<RuleOutcome> EvaluateCore(RecentItem message, TopicConfig topic, AppConfig config, bool plugins,
+        CancellationToken token)
     {
         var context = new ProviderContext(message, topic, config);
         var skip = false;
         var effects = new List<Effect>();
-        bool Matches(RuleStep step)
-        {
-            try { return Registry.Evaluate(step.ProviderId, context, step.Params); }
-            catch (Exception ex)
-            {
-                log?.Warn($"Rule condition skipped ({ex.GetType().Name})");
-                return false;
-            }
-        }
 
         foreach (var rule in Rules)
         {
+            token.ThrowIfCancellationRequested();
             if (!rule.Enabled || rule.TopicIds.Count > 0 && !rule.TopicIds.Contains(topic.Id) || rule.Conditions.Count == 0
                 || UnavailableReason(rule) is not null) continue;
-            if (!(rule.MatchMode == MatchMode.All ? rule.Conditions.All(Matches) : rule.Conditions.Any(Matches))) continue;
+            var all = rule.MatchMode == MatchMode.All;
+            var matched = all;
+            foreach (var step in rule.Conditions)
+            {
+                bool condition;
+                try
+                {
+                    condition = plugins ? await Registry.EvaluateAsync(step.ProviderId, context, step.Params, token)
+                        : Registry.Evaluate(step.ProviderId, context, step.Params);
+                }
+                catch (Exception ex) when (!token.IsCancellationRequested)
+                {
+                    log?.Warn($"Rule condition skipped ({ex.GetType().Name})");
+                    condition = false;
+                }
+                if (condition == all) continue;
+                matched = !all;
+                break;
+            }
+            if (!matched) continue;
             skip |= rule.SkipTopicDefaults;
             foreach (var step in rule.Actions)
             {
+                token.ThrowIfCancellationRequested();
                 try
                 {
-                    var result = Registry.Run(step.ProviderId, context, step.Params);
+                    var result = plugins ? await Registry.RunAsync(step.ProviderId, context, step.Params, token)
+                        : Registry.Run(step.ProviderId, context, step.Params);
                     effects.AddRange(result.Effects);
                     skip |= result.SuppressDefaults;
                 }
-                catch (Exception ex) { log?.Warn($"Rule action skipped ({ex.GetType().Name})"); }
+                catch (Exception ex) when (!token.IsCancellationRequested)
+                { log?.Warn($"Rule action skipped ({ex.GetType().Name})"); }
             }
         }
         return new(effects, skip);
     }
+
 }
 
 public static class RuleParams

@@ -26,14 +26,11 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
                     break;
                 case Effect.Popup(var request):
                     var content = PopupContent.ForMessage(request);
-                    if (preview)
-                        content = content with
-                        {
-                            TopicId = null,
-                            MessageId = null,
-                            Buttons = content.Buttons.Select(b => b with { Action = new PopupButtonAction.Dismiss(), Clears = true }).ToArray(),
-                        };
-                    Show(content, count: !preview);
+                    Show(preview ? Preview(content) : content, count: !preview);
+                    break;
+                case Effect.PluginPopup(var pluginContent):
+                    if (model.Engine.Plugins?.CanShow(pluginContent) == true)
+                        Show(preview ? Preview(pluginContent) : pluginContent, count: !preview);
                     break;
                 case Effect.PlaySound(var name):
                     model.PlaySound(name);
@@ -73,6 +70,12 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
             }
         }
     }
+
+    private static PopupContent Preview(PopupContent content) => content with
+    {
+        TopicId = null, MessageId = null, Plugin = null,
+        Buttons = content.Buttons.Select(b => b with { Action = new PopupButtonAction.Dismiss(), Clears = true }).ToArray(),
+    };
 
     public void Show(PopupContent content, bool count = false)
     {

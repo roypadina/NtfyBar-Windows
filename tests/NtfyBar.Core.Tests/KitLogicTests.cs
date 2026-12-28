@@ -91,7 +91,7 @@ public class KitLogicTests
             ["quietHoursTimes"] = "default", ["bellOpens"] = "panel", ["panelTopicsHidden"] = "false",
             ["groupAlwaysExpanded"] = "false", ["plansCustom"] = "false", ["plansImportant"] = "false",
             ["popups"] = "false", ["sounds"] = "false", ["stickyPopups"] = "false", ["popupOverFull"] = "false",
-            ["popupTopRight"] = "false", ["popupButtonsOff"] = "false", ["pluginCard"] = "false",
+            ["popupTopRight"] = "false", ["popupButtonsOff"] = "false", ["pluginCard"] = "false", ["pluginFolders"] = "0", ["pluginMarkets"] = "false", ["plugins"] = "0", ["pluginsOff"] = "0",
             ["cmdFailAlertOff"] = "false", ["cmdTimeout"] = "default", ["retentionCustom"] = "false",
             ["styleLow"] = "thread", ["styleDefault"] = "thread", ["styleHigh"] = "hairline", ["styleUrgent"] = "hairline",
         };

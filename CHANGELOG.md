@@ -21,11 +21,12 @@
 - Open the NtfyBar Guide for a tour of the panel, topics, clipboard sharing, sending and History.
 - Report a bug or request a feature from NtfyBar, with optional app and system details.
 - Review anonymous usage reports or turn them off in Settings.
+- Enable JavaScript plugins in Settings, install them from a marketplace or local folder, and choose plugin conditions, actions and popup cards. Five plugins come bundled, including Alert Card and ACK Button.
 
 ### Changed
 
 - Start with Windows runs in the tray without opening Welcome. Reopen Welcome from About any time.
-- Settings has General, Topics, Servers and About pages and remembers your place while the app runs.
+- Settings has General, Topics, Servers, Rules, Plugins and About pages and remembers your place while the app runs.
 - Publish has a new layout for composing messages and adding files. A retry sends only the parts that did not go out.
 - The panel and windows follow Windows light and dark mode.
 - The panel's header shrinks to one line as the list scrolls, so more messages fit.

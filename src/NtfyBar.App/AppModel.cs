@@ -66,7 +66,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         ICommandRunner? commandRunner = null)
     {
         (_store, Log) = (store, log);
-        Engine = new Engine(store, log, handler, commandRunner: commandRunner);
+        Engine = new Engine(store, log, handler, commandRunner: commandRunner, pluginProcess: WindowsPluginProcess.Start);
         Popups = popups;
         _performer = new(this, popups);
         _networkSettled = new PDLater(TimeSpan.FromSeconds(2), () =>
@@ -368,7 +368,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
 
     public void PreviewPopup(PopupUrgency urgency) => Popups.ShowPreview(urgency, Engine.Config.AlertStyleFor(urgency));
 
-    public Task<string> TestTopic(TopicConfig draft, int priority)
+    public async Task<string> TestTopic(TopicConfig draft, int priority)
     {
         var now = DateTimeOffset.UtcNow;
         var message = new NtfyMessage
@@ -377,8 +377,12 @@ internal sealed class AppModel : IDisposable, ISettingsHost
             Title = "NtfyBar test", Message = "Test message from NtfyBar Settings.", Priority = Math.Clamp(priority, 1, 5),
         };
         var item = new RecentItem(new(draft.ServerId, draft, message, ClipKind.Text, Handling.Live, false, now));
-        _performer.Perform(Engine.Dispatcher.Plan(item, draft, Engine.Config), preview: true);
-        return Task.FromResult("");
+        var config = Engine.Config;
+        var effects = Engine.Dispatcher.Plan(item, draft, config).ToList();
+        if (await Engine.Dispatcher.PlanCard(item, draft, config, _quit.Token, preview: true) is { } card)
+            effects.Add(card);
+        _performer.Perform(effects, preview: true);
+        return "";
     }
 
     // ---- Receiving ----
@@ -580,6 +584,13 @@ internal sealed class AppModel : IDisposable, ISettingsHost
             case PopupButtonAction.AttachmentFolder:
                 if (item?.Path is { } saved && File.Exists(saved)) Shell.Reveal(saved);
                 else Shell.OpenFolder(Engine.Config.DownloadDir);
+                break;
+            case PopupButtonAction.Plugin(var pluginButton):
+                var replacement = await Engine.PluginPopupAction(content, pluginButton);
+                if (_ending) return null;
+                if (!Popups.Contains(content)) return null;
+                if (replacement is null || Engine.Plugins?.CanShow(replacement) != true) ReadAndDismiss();
+                else _performer.Show(replacement);
                 break;
             case PopupButtonAction.Dismiss:
                 ReadAndDismiss();
@@ -974,6 +985,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         _tray = null;
         Kit.MakeWay();
         Engine.Commands.DiscardWaiting();
+        Engine.StopPlugins();
         try
         {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(_sessionEnd.Token);

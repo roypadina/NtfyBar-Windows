@@ -8,6 +8,9 @@
   <ItemGroup>
     <InternalsVisibleTo Include="NtfyBar.Core.Tests" />
     <EmbeddedResource Include="Resources/emoji.txt" />
+    <EmbeddedResource Include="../../external/NtfyBar/Resources/BundledPlugins/**/*"
+                      LogicalName="BundledPlugins/%(RecursiveDir)%(Filename)%(Extension)" />
+    <PackageReference Include="Jint" Version="4.19.0" />
   </ItemGroup>
 
 </Project>

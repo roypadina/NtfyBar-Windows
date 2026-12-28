@@ -70,7 +70,7 @@ internal sealed partial class SettingsWindow
             var band = draft.Band(high ? 5 : 3);
             PDPicker<int> timeout = new("Close the popup after", Durations(band.TimeoutSec), band.TimeoutSec,
                 n => { plan.SetGroup(high, draft.Band(high ? 5 : 3) with { TimeoutSec = n }); touch(); });
-            timeout.Visibility = band.ShowsPopup ? Visibility.Visible : Visibility.Collapsed;
+            timeout.Visibility = band.ShowsPopup && draft.Popup.Card is null ? Visibility.Visible : Visibility.Collapsed;
             yield return new PDPicker<AlertShow>("Show", ShowOptions, band.Show, show =>
             {
                 plan.SetGroup(high, draft.Band(high ? 5 : 3) with { Show = show });
@@ -88,7 +88,7 @@ internal sealed partial class SettingsWindow
             return new PDLine($"{word} · {priority}", control: new PDFlow(5,
                 PlanCell($"{word}: Show", ShowOptions, band.Show, show => { plan.SetBand(priority, draft.Band(priority) with { Show = show }); refresh(); }, 146),
                 PlanCell($"{word}: Close after", Durations(band.TimeoutSec), band.TimeoutSec,
-                    n => { plan.SetBand(priority, draft.Band(priority) with { TimeoutSec = n }); touch(); }, 78, band.ShowsPopup),
+                    n => { plan.SetBand(priority, draft.Band(priority) with { TimeoutSec = n }); touch(); }, 78, band.ShowsPopup && draft.Popup.Card is null),
                 PlanCell($"{word}: Sound", SoundOptions(band.Sound), band.Sound ?? "",
                     s => { plan.SetBand(priority, draft.Band(priority) with { Sound = s.Length == 0 ? null : s }); touch(); }, 102)));
         }
@@ -113,15 +113,47 @@ internal sealed partial class SettingsWindow
         return box;
     }
 
-    private static PDGroup TopicPopup(TopicConfig draft, Action touch) =>
-        new("Popup", "Timing and sound are set in When a message arrives. The popup carries the message's own buttons, plus Copy and Open.", null,
-            draft.Popup.Card is { } card ? new PDNothing($"{card.ProviderId} (plugin unavailable) — its settings are kept.") : null,
-            new PDPicker<PopupLevel>("Show over", [(PopupLevel.Floating, "Normal windows"), (PopupLevel.OverFullScreen, "Full-screen apps too")],
-                draft.Popup.Level, level => { draft.Popup.Level = level; touch(); }),
-            new PDPicker<PopupPosition>("Position", [(PopupPosition.TopRight, "By the clock"), (PopupPosition.TopCenter, "Top center")],
-                draft.Popup.Position, p => { draft.Popup.Position = p; touch(); }),
-            new PDToggle("Copy button", draft.Popup.ShowCopy, on => { draft.Popup.ShowCopy = on; touch(); }),
-            new PDToggle("Open button (click URL)", draft.Popup.ShowOpen, on => { draft.Popup.ShowOpen = on; touch(); }));
+    private PDGroup TopicPopup(TopicConfig draft, Action touch, Action refresh)
+    {
+        var manager = Engine.Plugins;
+        var card = draft.Popup.Card;
+        var cards = manager?.Cards.ToArray() ?? [];
+        var selected = cards.FirstOrDefault(c => c.Id == card?.ProviderId);
+        var name = selected?.PackageId is { } package ? manager?.Package(package)?.Manifest?.Name : null;
+        var choices = new List<(string, string)> { ("", "NtfyBar popup") };
+        if (card is not null && selected is null) choices.Add((card.ProviderId, $"{card.ProviderId} (plugin unavailable)"));
+        choices.AddRange(cards.Select(c => (c.Id, $"{manager?.Package(c.PackageId!)?.Manifest?.Name} · {c.Name}")));
+
+        var fields = new List<UIElement?>
+        {
+            new PDPicker<string>("Style", choices, card?.ProviderId ?? "", id =>
+            {
+                if (id == (card?.ProviderId ?? "")) return;
+                draft.Popup.Card = id.Length == 0 ? null : new PluginCard { ProviderId = id };
+                refresh();
+            }),
+        };
+        if (card is not null)
+        {
+            if (selected is null) fields.Add(new PDNothing("Plugin unavailable — its settings are kept."));
+            else fields.AddRange(ParameterFields(selected, new RuleStep(card.ProviderId, card.Params), () => Engine.Config, touch));
+        }
+        if (selected?.Params?.Any(p => p.Key == "level") != true)
+            fields.Add(new PDPicker<PopupLevel>("Show over", [(PopupLevel.Floating, "Normal windows"), (PopupLevel.OverFullScreen, "Full-screen apps too")],
+                draft.Popup.Level, level => { draft.Popup.Level = level; touch(); }));
+        if (selected?.Params?.Any(p => p.Key == "position") != true)
+            fields.Add(new PDPicker<PopupPosition>("Position", [(PopupPosition.TopRight, "By the clock"), (PopupPosition.TopCenter, "Top center")],
+                draft.Popup.Position, position => { draft.Popup.Position = position; touch(); }));
+        if (card is null)
+        {
+            fields.Add(new PDToggle("Copy button", draft.Popup.ShowCopy, on => { draft.Popup.ShowCopy = on; touch(); }));
+            fields.Add(new PDToggle("Open button (click URL)", draft.Popup.ShowOpen, on => { draft.Popup.ShowOpen = on; touch(); }));
+        }
+        var caption = card is null
+            ? "Timing and sound are set in When a message arrives. The popup carries the message's own buttons, plus Copy and Open."
+            : $"From the {name ?? card.ProviderId} plugin. Its parameters decide timing; sounds come from When a message arrives.";
+        return new("Popup", caption, null, [.. fields]);
+    }
 
     private PDGroup TopicAlso(TopicConfig draft, Action touch)
     {

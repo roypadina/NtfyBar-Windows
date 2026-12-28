@@ -63,6 +63,8 @@ internal sealed class Popups : IPopups
         DrawSoon();
     }
 
+    public bool Contains(PopupContent content) => ReferenceEquals(_feed.Find(content.Key)?.Content, content);
+
     public void Dismiss(string key)
     {
         _dispatcher.VerifyAccess();

@@ -23,6 +23,8 @@ internal sealed class PopupInteraction(PopupAction perform)
             if (await perform(content, button) is { } problem)
                 return new(Label: string.IsNullOrWhiteSpace(problem) ? Failure : problem, Failed: true);
 
+            if (button.Action is Core.PopupAction.Plugin) return new();
+
             if (button.Clears || button.Action is Core.PopupAction.Dismiss or Core.PopupAction.ShowHistory)
                 return new(Close: true);
 

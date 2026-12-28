@@ -71,3 +71,14 @@ Allow 20 minutes after setup. Use a fresh test profile, an unpacked x64 build, a
 - **System (12, 19)** covers files dropped on Publish, a new stream at once after waking, and messages saved when Windows ends the app. Real sleep and a real sign-out still need the PC.
 
 Use the PC checks for the parts that need Windows or an actual server, including tray and Explorer integration, notification clicks, clipboard paste, DPAPI, sleep and wake, and visual layout. For a failure, record the check number, app version, what happened and any relevant lines from `%LOCALAPPDATA%\NtfyBar\logs\ntfybar.log`.
+
+
+## Plugins
+
+- On a fresh config, all five bundled plugins ask for consent. Check that no `NtfyBar.exe --plugin-host` process runs before a consented plugin is used.
+- Enable JSON Fields, Repeat & Burst and Extract. Use invented messages to match JSON, count earlier messages, copy a code and open a link. Switch off a permission and repeat. Check that another topic's history needs both history and topics access.
+- Pick Alert Card and ACK Button in Topics › Popup › Style. Verify the selected position, timer and native buttons. Click ACK and verify one reply. Snooze an alert and inspect the publish delay, priority and tag. Verify that revoking access before a button click prevents the old card from acting.
+- Install from Available after Refresh. Cancel the first consent, then approve it. Try a bad checksum, a changed permission list, an HTTP source, a duplicate ID and a Windows device or alternate-stream file name. Check that a failed update leaves the installed version usable.
+- Add a local test folder. Edit its script and reload. Send three messages to a rule with a loop and confirm that Settings reports the plugin switched off. Send more messages to another topic and check the UI responds and its effects stay in order.
+- With an active worker, quit NtfyBar and confirm both processes exit. Repeat with an installer update while an evaluation is in flight. Setup waits for every process running the installed executable before replacing it.
+- The Core subprocess tests run on macOS and Windows. Windows CI also launches the actual `--plugin-host` entry point and checks the Job Object's assignment, commit limit, process limit, UI flags and kill-on-close behavior.

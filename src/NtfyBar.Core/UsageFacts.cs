@@ -5,7 +5,7 @@ public static class UsageFacts
 {
     public const string Never = "Never topics, servers, messages or rules.";
 
-    public static IReadOnlyDictionary<string, string> Settings(AppConfig config, bool startsWithWindows, bool? notifications, DateTimeOffset now, RulesFile? rules = null)
+    public static IReadOnlyDictionary<string, string> Settings(AppConfig config, bool startsWithWindows, bool? notifications, DateTimeOffset now, RulesFile? rules = null, int plugins = 0)
     {
         var topics = config.Topics;
         var globalSend = !string.IsNullOrWhiteSpace(config.Publish.Hotkey);
@@ -46,6 +46,10 @@ public static class UsageFacts
             ["popupOverFull"] = Flag(topics.Any(t => t.Popup.Level == PopupLevel.OverFullScreen)),
             ["popupTopRight"] = Flag(topics.Any(t => t.Popup.Position == PopupPosition.TopRight)),
             ["popupButtonsOff"] = Flag(topics.Any(t => !t.Popup.ShowCopy || !t.Popup.ShowOpen)),
+            ["plugins"] = Bucket(plugins),
+            ["pluginsOff"] = Bucket(config.Plugins.DisabledIds.Count),
+            ["pluginMarkets"] = Flag(!config.Plugins.Marketplaces.SequenceEqual([PluginSettings.OfficialMarketplace])),
+            ["pluginFolders"] = Bucket(config.Plugins.LocalFolders.Count),
             ["pluginCard"] = Flag(topics.Any(t => t.Popup.Card is not null)),
             ["cmdFailAlertOff"] = Flag(topics.Any(t => t.Command?.NotifyOnFailure == false)),
             ["cmdTimeout"] = topics.Any(t => (t.Command?.TimeoutSec ?? 30) != 30) ? "custom" : "default",

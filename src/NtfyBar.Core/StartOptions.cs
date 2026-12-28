@@ -1,6 +1,6 @@
 namespace NtfyBar.Core;
 
-public enum StartAction { Open, Background, Quit, Cleanup, InstallUpdate, Send, Toast }
+public enum StartAction { Open, Background, Quit, Cleanup, InstallUpdate, Send, Toast, PluginHost }
 
 /// <summary>The request that can be made here or handed to the running copy.</summary>
 public sealed record StartOptions(StartAction Action, bool Background, string[] Files, string? UpdatedFrom, string? UpdateFailed)
@@ -9,6 +9,7 @@ public sealed record StartOptions(StartAction Action, bool Background, string[] 
 
     public static StartOptions Read(string[] args)
     {
+        if (args is [PluginHost.Argument]) return new(StartAction.PluginHost, true, [], null, null);
         var action = StartAction.Open;
         var background = false;
         string? updatedFrom = null, updateFailed = null;

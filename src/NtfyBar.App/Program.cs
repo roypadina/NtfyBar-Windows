@@ -15,7 +15,13 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        try { return Run(StartOptions.Read(args)); }
+        try
+        {
+            var options = StartOptions.Read(args);
+            if (options.Action == StartAction.PluginHost)
+                return PluginHost.Run(Console.OpenStandardInput(), Console.OpenStandardOutput());
+            return Run(options);
+        }
         catch (Exception e) when (e is ArgumentException or CryptographicException or IOException or TimeoutException or UnauthorizedAccessException)
         {
             return 1;

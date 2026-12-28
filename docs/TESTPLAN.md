@@ -52,5 +52,6 @@ Allow 20 minutes after setup. Use a fresh test profile, an unpacked x64 build, a
 - **First run and Settings (2, 15, 16)** use simulated server replies to check setup, validation, saving, draft retention, hidden secrets and connection test results.
 - **Receiving and the panel (3–8, 15)** cover stream replay and duplicate handling, the five-minute rule, attachment handling, stored history and read state, filters, read and delete with Undo, and pause and mute banners. The tests also cover older cached messages and expired attachments without waiting.
 - **Sending and failures (11–13, 17–19)** cover hotkey parsing, file arguments, message and file requests, own sends, Publish draft retention on failure, reconnect logic and connection banners.
+- **System (12, 19)** covers files dropped on Publish, a new stream at once after waking, and messages saved when Windows ends the app. Real sleep and a real sign-out still need the PC.
 
 Use the PC checks for the parts that need Windows or an actual server, including tray and Explorer integration, notification clicks, clipboard paste, DPAPI, sleep and wake, and visual layout. For a failure, record the check number, app version, what happened and any relevant lines from `%LOCALAPPDATA%\NtfyBar\logs\ntfybar.log`.

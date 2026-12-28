@@ -1,0 +1,52 @@
+namespace NtfyBar.Core;
+
+public enum StartAction { Open, Background, Quit, Cleanup, InstallUpdate, Send, Toast }
+
+/// <summary>The request that can be made here or handed to the running copy.</summary>
+public sealed record StartOptions(StartAction Action, bool Background, string[] Files, string? UpdatedFrom, string? UpdateFailed)
+{
+    public bool Quiet => Background || Action != StartAction.Open;
+
+    public static StartOptions Read(string[] args)
+    {
+        var action = StartAction.Open;
+        var background = false;
+        string? updatedFrom = null, updateFailed = null;
+        for (var i = 0; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--background": background = true; break;
+                case "--quit": Set(StartAction.Quit); break;
+                case "--cleanup": Set(StartAction.Cleanup); break;
+                case "--install-update": Set(StartAction.InstallUpdate); break;
+                case "-ToastActivated": Set(StartAction.Toast); break;
+                case "-Embedding" or "/Embedding": break; // COM may append this to a toast launch.
+                case "--updated-from": updatedFrom = VersionAfter(ref i); break;
+                case "--update-failed": updateFailed = VersionAfter(ref i); break;
+                case CommandLine.Send:
+                    Set(StartAction.Send);
+                    i = args.Length; // Explorer appends its file arguments, always last.
+                    break;
+                default: throw new ArgumentException("Unknown start option.");
+            }
+        }
+        if (updatedFrom is not null && updateFailed is not null)
+            throw new ArgumentException("Only one update outcome can be given.");
+        if (background && action == StartAction.Open) action = StartAction.Background;
+        return new(action, background, action == StartAction.Send ? [.. CommandLine.SendFiles(args)!] : [], updatedFrom, updateFailed);
+
+        void Set(StartAction next)
+        {
+            if (action != StartAction.Open) throw new ArgumentException("Only one start action can be given.");
+            action = next;
+        }
+
+        string VersionAfter(ref int index)
+        {
+            if (++index == args.Length || !Version.TryParse(args[index], out _))
+                throw new ArgumentException("The update outcome needs a version.");
+            return args[index];
+        }
+    }
+}

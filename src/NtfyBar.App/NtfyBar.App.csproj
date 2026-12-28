@@ -19,7 +19,7 @@
     <Using Remove="System.Drawing" />
     <Using Include="System.IO" />
     <ProjectReference Include="..\NtfyBar.Core\NtfyBar.Core.csproj" />
-    <ProjectReference Include="..\..\external\PadinaDesignSystem\windows\PadinaDesign\PadinaDesign.csproj" />
+    <ProjectReference Include="..\..\external\PadinaDesignSystem\windows\PadinaKit\PadinaKit.csproj" />
     <PackageReference Include="Microsoft.Toolkit.Uwp.Notifications" Version="7.1.3" />
     <InternalsVisibleTo Include="Pictures" />
     <InternalsVisibleTo Include="NtfyBar.App.Tests" />
@@ -29,4 +29,5 @@
     <EmbeddedResource Include="Resources\NtfyBar.ico" LogicalName="NtfyBar.ico" />
   </ItemGroup>
 
+  <Import Project="..\..\external\PadinaDesignSystem\windows\PadinaKit.targets" />
 </Project>

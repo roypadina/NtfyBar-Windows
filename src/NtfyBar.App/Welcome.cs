@@ -15,9 +15,16 @@ internal static class Welcome
     {
         PDWindow? w = null;
         var place = new Border();
-        place.Child = Setup(model, done: () => place.Child = Ready(model, () => w!.Close()), later: () => w!.Close());
+        if (model.Engine.Config.Topics.Count > 0) ReadyPage(); else SetupPage();
         w = new PDWindow("Welcome", place, Width);
         return w;
+
+        void SetupPage() => place.Child = Setup(model, done: ReadyPage, later: () =>
+        {
+            if (model.Engine.Config.Topics.Count > 0) ReadyPage(); else w!.Close();
+        });
+
+        void ReadyPage() => place.Child = Ready(model, () => w!.Close(), SetupPage);
     }
 
     internal static PDSetupSheet Setup(AppModel model, Action done, Action later, Action<ServerEdit>? fill = null)
@@ -49,7 +56,7 @@ internal static class Welcome
             V(0, V(18, server.Group,
                 new PDGroup("One topic", "The channel your devices share. On your phone, install the free ntfy app and subscribe to the same name. Pick one nobody can guess.", null, name,
                     new PDToggle("Share the clipboard", true, on => shared = on, "Text from your phone lands on this PC's clipboard. Files are saved and copied."))), said),
-            [anyway, connect], leading: new PDButton("Set Up Later", later, "Close. The bell by the clock brings you back.") { HorizontalAlignment = HorizontalAlignment.Left }, sign: new Image { Source = PDLook.AppIcon, Width = 52, Height = 52, VerticalAlignment = VerticalAlignment.Top });
+            [anyway, connect], leading: new PDButton(known is not null && model.Engine.Config.Topics.Count > 0 ? "Back" : "Set Up Later", later, "Return to setup later") { HorizontalAlignment = HorizontalAlignment.Left }, sign: new Image { Source = PDLook.AppIcon, Width = 52, Height = 52, VerticalAlignment = VerticalAlignment.Top });
 
         async void Connect()
         {
@@ -82,27 +89,32 @@ internal static class Welcome
                 var at = c.Servers.FindIndex(x => x.Id == s.Id);
                 if (at < 0) c.Servers.Add(s); else c.Servers[at] = s;
                 var t = c.Topics.FirstOrDefault(x => x.ServerId == s.Id && x.Topic == topic);
-                if (t is null) c.Topics.Add(t = new TopicConfig { ServerId = s.Id, Topic = topic, Label = shared ? "Clipboard" : "Messages" });
-                t.CopyToClipboard = t.DownloadAttachments = t.CopyAttachment = shared;
+                if (t is null)
+                {
+                    t = new TopicConfig { ServerId = s.Id, Topic = topic, Label = shared ? "Clipboard" : "Messages",
+                        CopyToClipboard = shared, DownloadAttachments = shared, CopyAttachment = shared };
+                    c.Topics.Add(t);
+                }
                 c.Publish.LastTopicId ??= t.Id;
             });
             if (problem.Length > 0) Say(problem, PDRole.Fix); else done();
         }
     }
 
-    internal static PDSetupSheet Ready(AppModel model, Action close)
+    internal static PDSetupSheet Ready(AppModel model, Action close, Action? addTopic = null)
     {
         UIElement Point(string glyph, string title, string text) => PD.Fill(V(1, Text(title, PDFont.Title), Text(text, PDFont.Body, PDColor.SecondaryInk, wrap: true)), left: new PDSign(PDRole.News, glyph, 34).Margin(0, 2, 14));
         var keys = model.Engine.Config.Publish.Hotkey;
         PDToggle? start = null;
         start = new PDToggle("Start with Windows", model.Engine.Config.LaunchAtLogin, on => { if (model.SetAutostart(on)) model.Try(c => c.LaunchAtLogin = on); else start!.On = !on; }, "So messages reach this PC without opening the app.");
-        return new PDSetupSheet(model.Engine.Config.Topics.LastOrDefault() is { } topic ? $"Connected to “{topic.DisplayLabel}”" : "NtfyBar is ready", "What you send to it from your phone shows up here.",
+        return new PDSetupSheet(model.Engine.Config.Topics.LastOrDefault() is { } topic ? $"“{topic.DisplayLabel}” is set up" : "NtfyBar is ready", "What you send to it from your phone shows up here.",
             V(18,
                 Point(PDGlyph.Bell, "The bell is by the clock", "Click it for your messages, right-click it for the menu. Not there? Click the small arrow beside the clock and drag the bell onto the taskbar."),
                 Point(PDGlyph.Clipboard, "Send what you copied", keys.Length > 0 ? $"Press {keys.Replace("+", " + ")} in any app, or use Send Clipboard." : "Use Send Clipboard in the panel."),
                 Point(PDGlyph.File, "Send files", "Click the bell, then Publish, and drop them there."),
                 new PDGroup("", start)),
             [new PDButton("Open Settings", () => { close(); model.ShowSettings("Topics"); }, "More topics, and what each one does"), new PDButton("Done", close, "Close this window (Enter)", PDButtonKind.Filled) { IsDefault = true, IsCancel = true }],
+            leading: addTopic is null ? null : new PDButton("Add a Topic…", addTopic, "Set up another topic"),
             sign: new Image { Source = PDLook.AppIcon, Width = 52, Height = 52, VerticalAlignment = VerticalAlignment.Top });
     }
 }

@@ -17,17 +17,15 @@ internal static class Toasts
 
     private static ILog _log = NullLog.Instance;
 
-    /// <summary>
-    /// Call once, on the UI thread. <paramref name="onActivated"/> gets the clicked button's arguments
-    /// (empty when the toast body itself was clicked), marshalled to the UI thread. Also fires when a
-    /// click launched the app (<c>-ToastActivated</c>).
-    /// </summary>
-    public static void Init(Action<ToastArguments> onActivated, ILog log)
+    internal static void UseLog(ILog log) => _log = log;
+
+    /// <summary>Start the COM listener before loading settings. The callback can run on any thread.</summary>
+    public static void Listen(Action<string> onActivated) => Task.Run(() =>
     {
-        _log = log;
-        var ui = SynchronizationContext.Current ?? throw new InvalidOperationException("Toasts.Init must run on the UI thread");
-        ToastNotificationManagerCompat.OnActivated += e => ui.Post(_ => onActivated(ToastArguments.Parse(e.Argument)), null);
-    }
+        // The secondary process may be waiting for COM before it has a WPF message loop.
+        try { ToastNotificationManagerCompat.OnActivated += e => onActivated(e.Argument ?? ""); }
+        catch (Exception e) { _log.Warn($"notifications unavailable: {e.GetType().Name}"); }
+    }).GetAwaiter().GetResult();
 
     /// <summary>What Windows' own settings say about our notifications; null when it cannot tell.</summary>
     public static bool? Allowed
@@ -50,7 +48,7 @@ internal static class Toasts
     /// Up to 2 buttons (more are ignored). A toast with the same <paramref name="tag"/> replaces the
     /// previous one (multi-file bursts). <paramref name="silent"/> = no sound.
     /// </summary>
-    public static void Show(string title, string? body = null, IEnumerable<ToastButtonSpec>? buttons = null, string? tag = null, bool silent = false)
+    public static bool Show(string title, string? body = null, IEnumerable<ToastButtonSpec>? buttons = null, string? tag = null, bool silent = false)
     {
         try
         {
@@ -69,11 +67,13 @@ internal static class Toasts
                 toast.Tag = tag;
                 toast.Group = "ntfybar";
             });
+            return true;
         }
         catch (Exception e)
         {
             // Notifications disabled, no AUMID yet, elevated process …: never crash the tray for a toast.
             _log.Error($"toast failed: {e.GetType().Name}");
+            return false;
         }
     }
 }

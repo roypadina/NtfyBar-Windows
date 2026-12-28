@@ -104,6 +104,8 @@ public class WelcomeTests
         var serverId = Assert.Single(app.Config.Servers).Id;
         var topicId = Assert.Single(app.Config.Topics).Id;
         using var second = Setup(app);
+        Assert.Contains(Ready, Words(second.Content));
+        Click(second.Content, "Add a Topic…");
         Assert.Equal(AppFixture.Address, Find<TextBox>(second.Content, "Address").Text);
         Find<TextBox>(second.Content, "Topic name").Text = Topic;
         Connect(second.Content);
@@ -111,6 +113,21 @@ public class WelcomeTests
         Assert.Equal(serverId, Assert.Single(saved.Servers).Id);
         Assert.Equal(topicId, Assert.Single(saved.Topics).Id);
         Assert.Equal(2, app.Server.Requests.Count(r => r.Uri.AbsolutePath == PollPath && r.Uri.Query.StartsWith("?poll=1&since=", StringComparison.Ordinal)));
+    });
+
+    [Fact]
+    public void ExistingTopicsOpenTheReadyPageAndCanAddAnother() => Run(() =>
+    {
+        using var app = new AppFixture();
+        using var view = Setup(app);
+        Assert.Contains(Ready, Words(view.Content));
+        Assert.DoesNotContain(app.Server.Requests, r => r.Uri.Query.Contains("poll="));
+        Click(view.Content, "Add a Topic…");
+        Assert.Contains("Welcome to NtfyBar", Words(view.Content));
+        Fill(view.Content);
+        Connect(view.Content);
+        Assert.Equal(3, app.Config.Topics.Count);
+        Assert.Contains(app.Config.Topics, t => t.Topic == Topic);
     });
 
     private static HiddenView Setup(AppFixture app) => new(Welcome.Window(app.Model), Welcome.Width, 720);

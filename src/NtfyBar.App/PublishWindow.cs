@@ -21,7 +21,9 @@ internal sealed class PublishWindow : PDWindow
     private Guid? _topic;
     private string _title, _tags = "";
     private int _priority = 3;
-    private bool _sending;
+    private bool _sending, _titleEdited;
+
+    internal bool HasDraft => _message.Text.Length > 0 || _files.Count > 0 || _titleEdited;
 
     public PublishWindow(AppModel model) : base("Publish", new Border(), 500, 586, resizes: false)
     {
@@ -47,7 +49,7 @@ internal sealed class PublishWindow : PDWindow
                 ? new PDGroup("To", new PDNothing("No topics yet.", PDGlyph.Bell, new PDButton("Add a Topic", () => model.ShowSettings("Topics"), "Settings, Topics", small: true)))
                 : new PDGroup("",
                     new PDPicker<Guid>("Send to", topics.Select(t => (t.Id, t.DisplayLabel)), _topic!.Value, t => _topic = t),
-                    new PDField("Title", _title, s => _title = s, "none", width: 230),
+                    new PDField("Title", _title, s => { _title = s; _titleEdited = true; }, "none", width: 230),
                     new PDField("Tags", "", s => _tags = s, "optional, e.g. backup, warning", width: 230),
                     new PDPicker<int>("Priority", [(1, "1 · Min"), (2, "2 · Low"), (3, "3 · Normal"), (4, "4 · High"), (5, "5 · Urgent")], 3, p => _priority = p)),
             message, _fileGroup) { Padding = new Thickness(0, 14, 0, 0) }, bottom: _bar);
@@ -115,11 +117,12 @@ internal sealed class PublishWindow : PDWindow
         Update();
         _bar.Say("Sending…");
         var tags = _tags.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        var r = await _model.Engine.SendAsync(topic, _message.Text, null, _files, _title.Trim(), tags, _priority);
+        var r = await _model.PublishAsync(topic, _message.Text, null, _files, _title.Trim(), tags, _priority);
         _model.Log.Info($"publish {(r.Ok ? "ok" : "failed")}");
         _sending = false;
         if (r.Ok)
         {
+            _titleEdited = false;
             _message.Clear();
             _files.Clear();
             Files();

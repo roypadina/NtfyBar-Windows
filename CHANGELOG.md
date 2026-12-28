@@ -14,10 +14,15 @@
 - Send a test message from the Topics page and check read access from the Servers page.
 - Copy text or open links and files from Windows notification buttons.
 - Send from the clipboard with a global shortcut, or send files through Explorer or `--send`.
-- Use `--uninstall` to remove startup, Send To and notification registration.
+- Install and uninstall NtfyBar from Windows, with settings, messages and downloads kept on uninstall.
+- Check for updates from the tray or Settings, with optional automatic installation when the PC is idle.
+- Open the NtfyBar Guide for a tour of the panel, topics, clipboard sharing and sending.
+- Report a bug or request a feature from NtfyBar, with optional app and system details.
+- Review anonymous usage reports or turn them off in Settings.
 
 ### Changed
 
+- Start with Windows runs in the tray without opening Welcome. Reopen Welcome from About any time.
 - Settings has General, Topics, Servers and About pages and remembers your place while the app runs.
 - Publish has a new layout for composing messages and adding files, and keeps your draft if a send fails.
 - The panel and windows follow Windows light and dark mode.
@@ -27,6 +32,7 @@
 
 ### Fixed
 
+- Notification clicks and requests from another launch arrive even while NtfyBar is starting.
 - Marking the search results read leaves unrelated messages unread.
 - Message previews show both of their lines at 125% and other display scales.
 - The panel opens in its corner after the display scale or the taskbar changes, without a restart.

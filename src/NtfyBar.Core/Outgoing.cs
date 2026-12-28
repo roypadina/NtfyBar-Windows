@@ -20,7 +20,6 @@ public static class CommandLine
 {
     /// <summary>Explorer Send To runs <c>NtfyBar.exe --send &lt;file&gt; …</c>.</summary>
     public const string Send = "--send";
-    public const string Uninstall = "--uninstall";
 
     /// <summary>
     /// The files after <see cref="Send"/>, as full paths (resolved against this process's folder, so a

@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
-    <!-- The one version number: exe, zip name and release tag (v<Version>) all come from here. -->
-    <Version>0.1.0</Version>
+    <!-- The one version number: exe, setup and release tag (v<Version>) all come from here. -->
+    <Version>1.16.0</Version>
     <Authors>Roy Padina</Authors>
     <Copyright>Copyright (c) 2026 Roy Padina</Copyright>
     <LangVersion>latest</LangVersion>

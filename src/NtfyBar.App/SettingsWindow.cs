@@ -4,6 +4,7 @@ using System.Windows.Media;
 using Microsoft.Win32;
 using NtfyBar.Core;
 using PadinaDesign;
+using PadinaKit;
 using static PadinaDesign.PD;
 
 namespace NtfyBar.App;
@@ -119,17 +120,6 @@ internal sealed class SettingsWindow : PDWindow
         pause = c.IsPaused(now) ? new PDButton("Resume", () => { _model.Pause(null); _pages.Refresh(); }, "Show notifications again", small: true)
             : new PDButton("Pause", () => PDMenu.Below(pause!, _model.PauseTimes().Select(e => e! with { Run = () => { e.Run!(); _pages.Refresh(); } }), right: true), "No notifications for a while", small: true, menu: true);
 
-        PDShortcut? shortcut = null;
-        shortcut = new PDShortcut("Send Clipboard shortcut", c.Publish.Hotkey, keys =>
-        {
-            _model.Try(x => x.Publish.Hotkey = keys);
-            _model.ApplyHotKey(quiet: true);
-            shortcut!.Problem = _model.HotKeyProblem;
-        }, recording =>
-        {
-            if (recording) _model.SuspendHotKey(); else { _model.ApplyHotKey(quiet: true); shortcut!.Problem = _model.HotKeyProblem; }
-        }, $"Sends what you copied last, from any app, to {(_model.LastTopic is { } last ? $"“{last.DisplayLabel}”, where you sent last" : "the topic you last sent to")}.") { Problem = _model.HotKeyProblem };
-
         PDField? tag = null;
         tag = new PDField("Device tag", c.Publish.DeviceTag, s =>
         {
@@ -142,6 +132,8 @@ internal sealed class SettingsWindow : PDWindow
         var folder = Text(c.DownloadDir, PDFont.Meta, PDColor.SecondaryInk).Tip(c.DownloadDir);
         folder.MaxWidth = 250;
         return new PDPane(
+            new PDGroup("Guide", new PDBlock(KitButtons(_model.Kit.GuideEntries()))),
+            UpdateSettings.Group(_model.Kit.Updater),
             new PDGroup("Windows", start, sendTo),
             new PDGroup("Notifications",
                 new PDLine("Windows notifications", allowed == false ? "Off in Windows: NtfyBar still copies and saves, but shows nothing." : "Windows decides whether NtfyBar may show any.", H(8,
@@ -149,17 +141,35 @@ internal sealed class SettingsWindow : PDWindow
                     new PDButton("Open Windows Settings…", () => Shell.Open("ms-settings:notifications"), "Allow or stop NtfyBar's notifications there", small: true))),
                 new PDLine("Pause notifications", c.IsPaused(now) ? "Paused " + MuteTime.Words(c.PausedUntil!.Value, now, "until you resume them") + "." : "Hides them for a while. Messages still come in, and are still copied and saved.", pause)),
             new PDGroup("Sending",
-                shortcut,
+                ClipboardShortcut(),
                 new PDField("Sender name", c.Publish.Title, s => _model.Try(x => x.Publish.Title = s.Trim()), "none", "The title over what this PC sends.", 200),
                 tag),
             new PDGroup("Received files",
                 new PDLine("Save them to", "", H(8, folder,
                     new PDButton("Change…", PickFolder, "Choose where received files and pictures go", small: true),
                     new PDButton("Open", () => Shell.OpenFolder(Engine.Config.DownloadDir), "Open the folder", small: true)))),
+            UsageSettings.Group(_model.Kit.Usage, UsageFacts.Never),
             new PDGroup("Advanced", new PDBlock(new PDFlow(8,
                 new PDButton("Edit Config File…", () => Shell.Open(_model.ConfigPath), "Open config.json. NtfyBar reads it when it starts.", small: true),
                 new PDButton("Show Data Folder", () => Shell.OpenFolder(_model.DataFolder), "Settings and messages, for your Windows account only", small: true),
                 new PDButton("Show Log", () => Shell.OpenFolder(FileLog.DefaultDirectory), "It has no message text, names or passwords in it", small: true)))));
+    }
+
+    internal PDShortcut ClipboardShortcut()
+    {
+        var c = Engine.Config;
+        PDShortcut? shortcut = null;
+        shortcut = new PDShortcut("Send Clipboard shortcut", c.Publish.Hotkey, keys =>
+        {
+            _model.Try(x => x.Publish.Hotkey = keys);
+            _model.ApplyHotKey(quiet: true);
+            shortcut!.Problem = _model.HotKeyProblem;
+        }, recording =>
+        {
+            if (recording) _model.SuspendHotKey(); else { _model.ApplyHotKey(quiet: true); shortcut!.Problem = _model.HotKeyProblem; }
+        }, $"Sends what you copied last, from any app, to {(_model.LastTopic is { } last ? $"“{last.DisplayLabel}”, where you sent last" : "the topic you last sent to")}.") { Problem = _model.HotKeyProblem };
+
+        return shortcut;
     }
 
     private void PickFolder()
@@ -229,7 +239,7 @@ internal sealed class SettingsWindow : PDWindow
         _pages.Refresh();
     }
 
-    private UIElement TopicEditor(Guid id, Action fillList)
+    internal UIElement TopicEditor(Guid id, Action fillList)
     {
         var edits = _model.Edits;
         if (!edits.Topics.TryGetValue(id, out var edit)) edits.Topics[id] = edit = new TopicEdit(Engine.Config.Clone().Topic(id)!);
@@ -311,7 +321,7 @@ internal sealed class SettingsWindow : PDWindow
         {
             test!.IsEnabled = false;
             bar.Say("Sending…");
-            var r = await Engine.SendAsync(id, $"Test message from {Environment.MachineName}", null, []);
+            var r = await _model.PublishAsync(id, $"Test message from {Environment.MachineName}", null, []);
             test.IsEnabled = true;
             bar.Say(r.Ok ? "Sent. It shows on your other devices." : r.Text, r.Ok ? PDRole.Ready : PDRole.Fix);
         }
@@ -415,13 +425,16 @@ internal sealed class SettingsWindow : PDWindow
 
     private UIElement About()
     {
-        const string repo = "https://github.com/roypadina/NtfyBar-Windows";
+        var kit = _model.Kit;
         var middle = V(6,
             new Image { Source = PDLook.AppIcon, Width = 72, Height = 72 }.Margin(0, 0, 0, 6),
             Text("NtfyBar", PDFont.Sentence).Heading(2),
-            Text($"Version {AppModel.Version} · beta", PDFont.Body, PDColor.SecondaryInk),
+            Text($"Version {AppModel.Version} · Beta", PDFont.Body, PDColor.SecondaryInk),
             Text("Messages, pictures and files between your devices, through any ntfy server.", PDFont.Body, PDColor.SecondaryInk, wrap: true),
-            H(8, new PDButton("GitHub", () => Shell.Browse(repo), "Open the source code in the browser"), new PDButton("Report an Issue", () => Shell.Browse(repo + "/issues"), "Open the list of issues in the browser")).Margin(0, 12, 0, 0));
+            KitButtons([kit.UpdateEntry()]).Margin(0, 12, 0, 0),
+            KitButtons([new("Welcome…", _model.ShowWelcome), .. kit.GuideEntries()]),
+            KitButtons(kit.ReportEntries()),
+            KitButtons([new("GitHub", () => Shell.Browse(KitParts.Repository)), kit.SupportEntry()]));
         foreach (FrameworkElement e in middle.Children)
         {
             e.HorizontalAlignment = HorizontalAlignment.Center;
@@ -432,6 +445,9 @@ internal sealed class SettingsWindow : PDWindow
         small.HorizontalAlignment = HorizontalAlignment.Center;
         return new PDPane(new PDGroup("", middle), small);
     }
+    private static PDFlow KitButtons(IEnumerable<PDMenuEntry> entries) =>
+        new(8, entries.Select(entry => new PDButton(entry.Title, () => entry.Run?.Invoke(), entry.Title) { IsEnabled = entry.Enabled }).ToArray());
+
 }
 
 /// <summary>Address and sign-in: the same lines in Settings and in the welcome window.</summary>

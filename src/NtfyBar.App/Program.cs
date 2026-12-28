@@ -1,38 +1,97 @@
+using System.Security.Cryptography;
 using System.Windows;
-using Microsoft.Toolkit.Uwp.Notifications;
+using System.Windows.Threading;
 using NtfyBar.Core;
-using PadinaDesign;
+using PadinaKit;
 
 namespace NtfyBar.App;
 
 internal static class Program
 {
-    /// <summary>Per logon session: a second launch (Send To, Explorer double-click) hands its args over and exits.</summary>
-    private const string MutexName = @"Local\NtfyBar.SingleInstance";
-
+    private const string InstanceName = "NtfyBar";
+    private static readonly TimeSpan ToastPatience = TimeSpan.FromSeconds(3);
     private static DateTime _lastErrorToast = DateTime.MinValue;
 
     [STAThread]
-    private static void Main(string[] args)
+    private static int Main(string[] args)
     {
-        // Full paths before they are forwarded: the running instance has another working folder.
-        if (CommandLine.SendFiles(args) is { } files) args = [CommandLine.Send, .. files];
-        var uninstall = args.Contains(CommandLine.Uninstall);
-        using var mutex = new Mutex(initiallyOwned: true, MutexName, out var first);
-        if (!first && !uninstall)
+        try { return Run(StartOptions.Read(args)); }
+        catch (Exception e) when (e is ArgumentException or CryptographicException or IOException or TimeoutException or UnauthorizedAccessException)
         {
-            SingleInstance.Forward(args);
-            return;
+            return 1;
         }
-        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        Theme.Start(app);
-        if (uninstall)
+    }
+
+    private static int Run(StartOptions options)
+    {
+        var ui = Dispatcher.CurrentDispatcher;
+        var starts = new StartupQueue();
+        var messages = new StartMessage(Path.Combine(ConfigStore.DefaultDirectory, "StartRequests"));
+        var toast = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var toastStart = options.Action == StartAction.Toast;
+        void Activated(string arguments)
         {
-            Uninstall(running: !first);
-            return;
+            toast.TrySetResult(arguments);
+            ui.BeginInvoke(() => starts.Post(model => model.ActivateToast(arguments)));
         }
 
+        // Windows may already be waiting for this process's COM factory. A second process can
+        // receive the click that caused it to start, then pass the actual button arguments on.
+        if (toastStart) Toasts.Listen(Activated);
+
+        void Receive(string message)
+        {
+            var request = messages.Take(message);
+            if (request?.Options is not { } forwarded || forwarded.Files is null) return;
+            ui.BeginInvoke(() => starts.Post(model => model.HandleStart(forwarded, request.ToastArguments)));
+        }
+
+        SingleInstance? Claim(StartRequest command)
+        {
+            var wire = messages.Prepare(command);
+            try
+            {
+                var instance = SingleInstance.Claim(InstanceName, wire, Receive);
+                if (instance is not null) messages.Abandon(wire);
+                return instance;
+            }
+            catch
+            {
+                messages.Abandon(wire);
+                throw;
+            }
+        }
+
+        var request = new StartRequest(options);
+        // Cleanup must only run after the other copy has ended.
+        var silentClaim = toastStart || options.Action == StartAction.Cleanup;
+        using var first = Claim(silentClaim
+            ? new(new(StartAction.Background, true, [], null, null)) : request);
+
+        if (first is null)
+        {
+            if (options.Action == StartAction.Cleanup) return 1;
+            if (!toastStart) return 0;
+            try { request = request with { ToastArguments = toast.Task.WaitAsync(ToastPatience).GetAwaiter().GetResult() }; }
+            catch (TimeoutException) { } // A marker without COM data opens the panel.
+            using var retry = Claim(request);
+            if (retry is null) return 0;
+            messages.Sweep();
+            return RunOwner(retry, starts, request, toast.Task);
+        }
+        if (options.Action == StartAction.Cleanup) return Cleanup.Run();
+        if (options.Action == StartAction.Quit) return 0;
+        if (!toastStart) Toasts.Listen(Activated);
+        messages.Sweep();
+        return RunOwner(first, starts, request, toast.Task);
+    }
+
+    private static int RunOwner(SingleInstance instance, StartupQueue starts, StartRequest request, Task<string> toast)
+    {
         var log = new FileLog(FileLog.DefaultDirectory);
+        Toasts.UseLog(log);
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        Theme.Start(app);
         app.DispatcherUnhandledException += (_, e) =>
         {
             Report(log, e.Exception);
@@ -45,14 +104,31 @@ internal static class Program
             e.SetObserved();
         };
         AppModel? model = null;
-        app.Startup += (_, _) =>
+        app.Startup += async (_, _) =>
         {
-            model = new AppModel(new ConfigStore(protector: new DpapiProtector(), log: log), log);
-            model.Start(args);
+            try
+            {
+                await (model = new AppModel(new ConfigStore(protector: new DpapiProtector(), log: log), log)).Start(request.Options, instance.StopTaking);
+                starts.Ready(model);
+                if (request.Options.Action == StartAction.Toast && !toast.IsCompleted)
+                {
+                    try { await toast.WaitAsync(ToastPatience); }
+                    catch (TimeoutException) { model.HandleStart(request.Options); }
+                }
+            }
+            catch (Exception e)
+            {
+                log.Error($"startup failed: {Describe(e)}");
+                app.Shutdown(1);
+            }
         };
-        app.Exit += (_, _) => model?.Dispose();
-        app.SessionEnding += (_, _) => app.Shutdown();
-        app.Run();
+        app.SessionEnding += (_, _) => model?.EndSession();
+        app.Exit += (_, _) =>
+        {
+            instance.StopTaking();
+            model?.Dispose();
+        };
+        return app.Run();
     }
 
     /// <summary>A UI-thread exception: logged, at most one toast a minute, the app keeps running (never a dialog loop).</summary>
@@ -77,34 +153,4 @@ internal static class Program
         }
     }
 
-    /// <summary><c>NtfyBar.exe --uninstall</c>: removes what the app registered outside its folder.</summary>
-    private static void Uninstall(bool running)
-    {
-        if (running)
-        {
-            PDWindow.Tell(null, "NtfyBar is still running", "Quit it from its menu by the clock first, then run this again.");
-            return;
-        }
-        var failed = new List<string>();
-        foreach (var (what, action) in new (string, Action)[]
-                 {
-                     ("Start with Windows", () => Shell.SetAutostart(false)),
-                     ("Send To", () => Shell.SetSendTo(false)),
-                     ("notification registration", ToastNotificationManagerCompat.Uninstall),
-                 })
-        {
-            try
-            {
-                action();
-            }
-            catch (Exception e)
-            {
-                failed.Add($"{what} ({e.GetType().Name})");
-            }
-        }
-        if (failed.Count == 0)
-            PDWindow.Tell(null, "Almost done", "Start with Windows, the Send To entry and the notification registration are removed.\n\n" +
-                @"To finish, delete the NtfyBar folder, plus %APPDATA%\NtfyBar (settings and messages) and %LOCALAPPDATA%\NtfyBar (logs) unless you want to keep them.");
-        else PDWindow.Tell(null, "Not everything could be removed", string.Join(", ", failed));
-    }
 }

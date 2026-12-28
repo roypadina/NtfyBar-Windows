@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using Microsoft.Win32;
+using PadinaKit;
 using NtfyBar.Core;
 
 namespace NtfyBar.App;
@@ -9,20 +9,24 @@ namespace NtfyBar.App;
 /// <summary>Explorer, autostart and Send To integration. Everything is per user (HKCU, %APPDATA%): no admin rights.</summary>
 internal static class Shell
 {
-    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string RunValue = "NtfyBar";
-
     private static string ExePath => Environment.ProcessPath ?? throw new InvalidOperationException("no process path");
 
     public static string SendToShortcut =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SendTo), "NtfyBar.lnk");
 
-    /// <summary>HKCU Run entry pointing at this exe (rewritten each time, so a moved exe is picked up).</summary>
+    internal static SignInStart SignIn => new("NtfyBar", ExePath, "--background");
+    public static bool StartsWithWindows => SignIn.State == SignInState.On;
+
+    public static void FollowAutostart(bool configured)
+    {
+        var legacy = new SignInStart("NtfyBar", ExePath);
+        if (configured || legacy.State != SignInState.Off) SignIn.TurnOn();
+    }
+
     public static void SetAutostart(bool on)
     {
-        using var key = Registry.CurrentUser.CreateSubKey(RunKey);
-        if (on) key.SetValue(RunValue, $"\"{ExePath}\"");
-        else key.DeleteValue(RunValue, throwOnMissingValue: false);
+        if (on) SignIn.TurnOn();
+        else SignIn.TurnOff();
     }
 
     public static bool SendToExists => File.Exists(SendToShortcut);

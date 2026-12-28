@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using NtfyBar.App;
 using NtfyBar.Core;
 using PadinaDesign;
+using PadinaKit;
 
 namespace Pictures;
 
@@ -80,7 +81,15 @@ internal static class Program
         ("publish-empty", () => Publish("", false), 520, 690, "Publish"),
         ("welcome", () => Welcome.Setup(Model(topics: false), () => { }, () => { }), Welcome.Width, 0, "Welcome"),
         ("welcome-sign-in", () => Welcome.Setup(Model(topics: false), () => { }, () => { }, e => (e.Url, e.Type, e.User) = ("https://ntfy.example", AuthTypes.Basic, "sam")), Welcome.Width, 0, "Welcome"),
-        ("welcome-ready", () => Welcome.Ready(Model(), () => { }), Welcome.Width, 0, "Welcome"),
+        ("welcome-ready", () => Take(Welcome.Window(Model())), Welcome.Width, 0, "Welcome"),
+        .. GuidePages.Tour.Select((page, index) => ("guide-" + page.Id,
+            (Func<FrameworkElement>)(() => KitPictures.Guide(index)), 560d, 560d, (string?)"NtfyBar Guide")),
+        ("update", () => KitPictures.Update(Model()), 560, 0, "NtfyBar"),
+        ("report-bug", () => KitPictures.Report(Model(), FeedbackKind.Bug), 540, 0, "Report a Bug"),
+        ("request-feature", () => KitPictures.Report(Model(), FeedbackKind.Feature), 540, 0, "Request a Feature"),
+        ("usage-report", KitPictures.UsageReport, 520, 0, "Last Usage Report"),
+        ("feedback-card", () => KitPictures.Feedback(Model()), 390, 0, null),
+        ("support-card", () => KitPictures.Support(Model()), 390, 0, null),
     ];
 
     private static void Quiet(AppConfig c) => c.PausedUntil = c.Topics[1].MutedUntil = MuteTime.Always;
@@ -119,11 +128,11 @@ internal static class Program
     private static AppModel Model(Action<AppConfig>? change = null, bool messages = true, bool topics = true, bool hebrew = false, bool allowed = true, HttpStatusCode answer = HttpStatusCode.OK, Action<AppModel>? then = null)
     {
         var store = new ConfigStore(Path.Combine(Work, Guid.NewGuid().ToString("N")));
-        var model = new AppModel(store, NullLog.Instance, new MadeUpServer(answer)) { AskWindows = () => allowed };
-        var c = new AppConfig { LaunchAtLogin = true, DownloadDir = @"C:\Users\Sam\Downloads\NtfyBar", Servers = [new ServerConfig { Url = "https://ntfy.sh" }] };
+        var model = new AppModel(store, NullLog.Instance, new MadeUpServer(answer), KitPictures.App(store.Directory)) { AskWindows = () => allowed };
+        var c = new AppConfig { LaunchAtLogin = true, DownloadDir = @"C:\Users\Sam\Downloads\NtfyBar", Servers = [new ServerConfig { Url = "https://public-ntfy.example" }] };
         if (topics)
         {
-            c.Servers = [new ServerConfig { Url = "https://ntfy.example", Auth = ServerAuth.WithBasic("sam", "made-up") }, new ServerConfig { Url = "https://ntfy.sh" }];
+            c.Servers = [new ServerConfig { Url = "https://ntfy.example", Auth = ServerAuth.WithBasic("sam", "made-up") }, new ServerConfig { Url = "https://public-ntfy.example" }];
             c.Topics =
             [
                 new TopicConfig { Id = Topics[0], ServerId = c.Servers[0].Id, Topic = "ntfybar-9f3a1c7b2e", Label = "Clipboard", CopyToClipboard = true, DownloadAttachments = true, CopyAttachment = true },

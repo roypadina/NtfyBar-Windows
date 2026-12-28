@@ -5,6 +5,7 @@ using Microsoft.Toolkit.Uwp.Notifications;
 using Microsoft.Win32;
 using NtfyBar.Core;
 using PadinaDesign;
+using PadinaKit;
 
 namespace NtfyBar.App;
 
@@ -21,6 +22,11 @@ internal sealed class AppModel : IDisposable
     private readonly ConfigStore _store;
     private readonly FileBurst _burst = new(FileBurst.DefaultWindow);
     private readonly CancellationTokenSource _quit = new();
+    private readonly CancellationTokenSource _sessionEnd = new();
+    private readonly HashSet<Task> _sends = [], _downloads = [];
+    private Action? _stopTaking;
+    private bool _ending, _disposed, _started, _configOk, _openingWindow;
+    private DateTimeOffset _panelOpened;
     private readonly HashSet<Guid> _warned = [];  // servers whose "can't receive" notification was shown and not yet resolved
     private readonly PDLater _networkSettled, _saveRecent;
     private int _burstNumber;
@@ -34,6 +40,10 @@ internal sealed class AppModel : IDisposable
     private PDWindow? _welcome;
 
     public Engine Engine { get; }
+    public KitParts Kit { get; }
+    public bool IsEnding => _ending;
+    public bool ShowsWindow => _panel is not null || Application.Current.Windows.OfType<Window>().Any(w => w.IsVisible);
+    public string? BusyWith => UpdateActivity.BusyWith(_sends.Count, _downloads.Count, _publish?.HasDraft == true);
     public ILog Log { get; }
     public RecentList Recent { get; } = new(Kept);
     /// <summary>Settings being edited: not stored before Save, and still there when the window opens again.</summary>
@@ -44,7 +54,7 @@ internal sealed class AppModel : IDisposable
     /// <summary>Messages, settings or the connection changed.</summary>
     public event Action? Changed;
 
-    public AppModel(ConfigStore store, ILog log, HttpMessageHandler? handler = null)
+    public AppModel(ConfigStore store, ILog log, HttpMessageHandler? handler = null, KitApp? pictureApp = null)
     {
         (_store, Log) = (store, log);
         Engine = new Engine(store, log, handler);
@@ -53,49 +63,82 @@ internal sealed class AppModel : IDisposable
             Log.Info("network changed: reconnecting");
             Engine.ReconnectAll();
         });
-        _saveRecent = new PDLater(TimeSpan.FromMilliseconds(400), SaveRecent);
+        _saveRecent = new PDLater(TimeSpan.FromMilliseconds(400), () => SaveRecent());
         Recent.Changed += () =>
         {
-            _saveRecent.Start();
+            if (_started && !_ending) _saveRecent.Start();
             Tell();
         };
         Engine.StatusChanged += OnStatusChanged;
         Engine.MessageReceived += OnMessage;
         Engine.MissedSummaryReady += OnMissedSummary;
+        Kit = new(this, handler is not null || pictureApp is not null, pictureApp);
     }
 
-    public void Start(string[] args)
+    public async Task Start(StartOptions options, Action stopTaking)
     {
+        _stopTaking = stopTaking;
         Log.Info($"NtfyBar {Version} starting");
-        var firstRun = !File.Exists(_store.ConfigPath);
         _tray = new PDTray(Theme.Tray(false), TogglePanel, TrayMenu);
+        if (options.Background) _ = ShowTrayAgain();
 
-        var toastLaunch = false;
-        try
-        {
-            Toasts.Init(OnToastActivated, Log);
-            toastLaunch = ToastNotificationManagerCompat.WasCurrentProcessToastActivated();
-            if (toastLaunch) Log.Info("started by a notification click");
-        }
-        catch (Exception e)
-        {
-            Log.Warn($"notifications unavailable: {e.GetType().Name}");  // the rest works; Toasts.Show swallows its own failures
-        }
-
-        // The stored messages before the first new one; Start reads the config again, together with the stream's bookmark.
-        if (_store.LoadConfig() is { } config) Recent.Load(_store.LoadRecent(config));
-        var configOk = Engine.Start();
-        if (!configOk) Toasts.Show("NtfyBar: config.json is not valid", "Fix it (or delete it) and restart. Nothing was overwritten.");
-        if (Engine.Config.LaunchAtLogin) SetAutostart(true);  // re-points the entry if the exe moved
-        ApplyHotKey();
+        // Load recent messages before the stream or an activation can reach them.
+        var config = _store.LoadConfig();
+        if (config is not null) Recent.Load(_store.LoadRecent(config));
+        _configOk = Engine.Start();
+        _started = true;
+        if (!_configOk && !options.Quiet)
+            Toasts.Show("NtfyBar: config.json is not valid", "Fix it (or delete it) and restart. Nothing was overwritten.");
+        TrySystem("Start with Windows", () => Shell.FollowAutostart(Engine.Config.LaunchAtLogin), quiet: options.Quiet);
+        ApplyHotKey(quiet: options.Quiet);
         Tell();
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        SystemEvents.SessionSwitch += OnSessionSwitch;
         NetworkChange.NetworkAddressChanged += OnNetworkChanged;
 
-        _ = SingleInstance.ListenAsync(OnSecondLaunch, Log, _quit.Token);
-        SendTo(args);
-        // Not when a notification click started us or config.json needs fixing by hand.
-        if (configOk && !toastLaunch && Engine.Config.Topics.Count == 0) ShowWelcome(firstRun);
+        await Kit.Begin(options, Kit.WelcomeShown || config?.Topics.Count > 0 || options.UpdatedFrom is not null || options.UpdateFailed is not null);
+        if (_ending) return;
+        if (options.Action == StartAction.Open)
+        {
+            if (_configOk && Engine.Config.Topics.Count == 0 && !Kit.WelcomeShown && options.UpdateFailed is null) ShowWelcome();
+        }
+        else if (options.Action is StartAction.Send or StartAction.InstallUpdate)
+            HandleStart(options with { UpdatedFrom = null, UpdateFailed = null });
+    }
+
+    private async Task ShowTrayAgain()
+    {
+        // Explorer can still be starting when the sign-in entry runs.
+        await Task.Delay(TimeSpan.FromSeconds(30));
+        _tray?.ShowAgain();
+    }
+
+    public async void HandleStart(StartOptions request, string? activation = null)
+    {
+        if (_ending) return;
+        if (request.UpdatedFrom is not null || request.UpdateFailed is not null)
+            await Kit.ApplyOutcome(request);
+        if (_ending) return;
+        switch (request.Action)
+        {
+            case StartAction.Open:
+                Kit.Guide.UserOpenedApp();
+                if (_configOk && Engine.Config.Topics.Count == 0) ShowWelcome();
+                else ShowPanel();
+                break;
+            case StartAction.Send: SendTo(request.Files); break;
+            case StartAction.Toast:
+                if (activation is null) ShowPanel();
+                else ActivateToast(activation);
+                break;
+            case StartAction.Quit: Quit(); break;
+            case StartAction.InstallUpdate: await Kit.InstallUpdate(); break;
+        }
+    }
+
+    public void ActivateToast(string arguments)
+    {
+        if (!_ending) OnToastActivated(ToastArguments.Parse(arguments));
     }
 
     public static string Version => typeof(AppModel).Assembly.GetName().Version?.ToString(3) ?? "";
@@ -162,7 +205,7 @@ internal sealed class AppModel : IDisposable
     public bool SetAutostart(bool on) => TrySystem("Start with Windows", () => Shell.SetAutostart(on));
     public bool SetSendTo(bool on) => TrySystem("the Send To menu", () => Shell.SetSendTo(on));
 
-    private bool TrySystem(string what, Action action)
+    private bool TrySystem(string what, Action action, bool quiet = false)
     {
         try
         {
@@ -173,7 +216,7 @@ internal sealed class AppModel : IDisposable
         {
             // Registry or shortcut trouble (policy, missing WScript.Shell …).
             Log.Error($"{what} not changed: {e.GetType().Name}");
-            Toasts.Show($"Couldn't change {what}", e.Message);
+            if (!quiet) Toasts.Show($"Couldn't change {what}", e.Message);
             return false;
         }
     }
@@ -188,7 +231,12 @@ internal sealed class AppModel : IDisposable
         HotKeyProblem = "";
         var spec = Engine.Config.Publish.Hotkey;
         if (string.IsNullOrWhiteSpace(spec)) return;
-        _hotKey = HotKey.TryRegister(spec, SendClipboard, out var error);
+        _hotKey = HotKey.TryRegister(spec, () =>
+        {
+            if (_ending) return;
+            Kit.Usage.Count("hotkeys");
+            SendClipboard();
+        }, out var error);
         if (error is null) return;
         HotKeyProblem = error;
         Log.Warn("hotkey not registered");
@@ -215,6 +263,7 @@ internal sealed class AppModel : IDisposable
     private async void OnMessage(IncomingMessage m)
     {
         var item = Recent.Add(m);
+        if (_ending) return;
         Log.Info($"message {m.Message.Id}: {m.Kind}, {m.Handling}");
         if (m.Handling != Handling.Live) return;  // own echo: listed as sent; missed: listed + the summary
         var topic = m.Topic;
@@ -228,7 +277,7 @@ internal sealed class AppModel : IDisposable
                 if (!topic.CopyToClipboard) ShowText(item, m.Message.Message ?? "Long text");
                 else if (await FetchTextAsync(item, Quiet(topic)) is { } text)
                 {
-                    CopyText(text);
+                    if (!_ending) CopyText(text);
                     ShowText(item, text);
                 }
                 break;
@@ -236,7 +285,7 @@ internal sealed class AppModel : IDisposable
                 await OnAttachmentAsync(item);
                 break;
             case ClipKind.ExpiredAttachment:
-                if (!Quiet(topic)) Toasts.Show(Sender(m), $"{AttachmentName(item)}: attachment expired on the server");
+                if (!Quiet(topic)) Deliver(Sender(m), $"{AttachmentName(item)}: attachment expired on the server");
                 break;
         }
     }
@@ -247,7 +296,7 @@ internal sealed class AppModel : IDisposable
         List<ToastButtonSpec> buttons = [];
         if (item.Link is not null) buttons.Add(new("Open", LinkAction, item.Id));
         if (text.Length > 0) buttons.Add(new("Copy", CopyAction, item.Id));
-        Toasts.Show(Sender(item.Message), Publisher.Preview(text), buttons);
+        Deliver(Sender(item.Message), Publisher.Preview(text), buttons);
     }
 
     /// <summary>Download (topic "download files"), then the clipboard (topic "copy files"): pictures as a picture, other files as a file.</summary>
@@ -261,6 +310,7 @@ internal sealed class AppModel : IDisposable
             return;
         }
         if (await FetchFileAsync(item, quiet) is not { } path) return;
+        if (_ending) return;
         var copied = m.Topic.CopyAttachment && CopyFile(path, m.Kind == ClipKind.Image);
         // Several files within seconds: one notification that counts up (same tag = replaces the previous one).
         var count = _burst.Add(DateTimeOffset.Now);
@@ -268,22 +318,31 @@ internal sealed class AppModel : IDisposable
         if (quiet) return;
         var tag = $"files-{_burstNumber}";
         if (count == 1)
-            Toasts.Show(Sender(m), $"{Path.GetFileName(path)} {(copied ? "saved and copied" : "saved")}",
+            Deliver(Sender(m), $"{Path.GetFileName(path)} {(copied ? "saved and copied" : "saved")}",
                 [new("Open", OpenAction, path), new("Open folder", RevealAction, path)], tag);
         else
-            Toasts.Show($"{count} files saved", copied ? "The last one is on the clipboard." : null, [new("Open folder", RevealAction, path)], tag);
+            Deliver($"{count} files saved", copied ? "The last one is on the clipboard." : null, [new("Open folder", RevealAction, path)], tag);
+    }
+
+    private void Deliver(string title, string? body, IEnumerable<ToastButtonSpec>? buttons = null, string? tag = null)
+    {
+        if (!_ending && Toasts.Show(title, body, buttons, tag) && NotificationsAllowed != false)
+            Kit.Delivered();
     }
 
     private void OnMissedSummary(MissedSummary s)
     {
-        if (Quiet(s.Topic)) return;
+        if (_ending || Quiet(s.Topic)) return;
         Toasts.Show($"{s.Count} {(s.Count == 1 ? "message" : "messages")} from “{s.Topic.DisplayLabel}” while away", "Nothing was copied. Click the bell to see them.", silent: true);
     }
 
-    private async Task<string?> FetchTextAsync(RecentItem item, bool quiet = false)
+    private Task<string?> FetchTextAsync(RecentItem item, bool quiet = false) => item.Text is { } known
+        ? Task.FromResult<string?>(known) : Track(_downloads, FetchText(item, quiet));
+
+    private async Task<string?> FetchText(RecentItem item, bool quiet)
     {
-        if (item.Text is { } known) return known;
-        var r = await Engine.DownloadTextAsync(item.Message);
+        if (_ending) return null;
+        var r = await Engine.DownloadTextAsync(item.Message, _quit.Token);
         Log.Info($"text attachment {item.Id}: {r.Status}");
         if (r.Status == DownloadStatus.Saved)
         {
@@ -295,10 +354,13 @@ internal sealed class AppModel : IDisposable
         return null;
     }
 
-    private async Task<string?> FetchFileAsync(RecentItem item, bool quiet = false)
+    private Task<string?> FetchFileAsync(RecentItem item, bool quiet = false) => item.Path is { } known && File.Exists(known)
+        ? Task.FromResult<string?>(known) : Track(_downloads, FetchFile(item, quiet));
+
+    private async Task<string?> FetchFile(RecentItem item, bool quiet)
     {
-        if (item.Path is { } known && File.Exists(known)) return known;
-        var r = await Engine.DownloadAsync(item.Message);
+        if (_ending) return null;
+        var r = await Engine.DownloadAsync(item.Message, _quit.Token);
         Log.Info($"attachment {item.Id}: {r.Status}");
         if (r is { Status: DownloadStatus.Saved, Path: { } path })
         {
@@ -345,9 +407,12 @@ internal sealed class AppModel : IDisposable
     /// <summary>Its text, or its file (downloaded first when needed). True when it is on the clipboard.</summary>
     public async Task<bool> CopyAsync(RecentItem item)
     {
+        bool copied;
         if (item.Message.Kind is ClipKind.Text or ClipKind.TextAttachment)
-            return await FetchTextAsync(item) is { } text && CopyText(text.Length > 0 ? text : item.Message.Message.Title ?? "");
-        return await FetchFileAsync(item) is { } path && CopyFile(path, item.Message.Kind == ClipKind.Image);
+            copied = await FetchTextAsync(item) is { } text && !_ending && CopyText(text.Length > 0 ? text : item.Message.Message.Title ?? "");
+        else copied = await FetchFileAsync(item) is { } path && !_ending && CopyFile(path, item.Message.Kind == ClipKind.Image);
+        if (copied) Kit.Handled(item.Message);
+        return copied;
     }
 
     /// <summary>Its page, or its file.</summary>
@@ -356,19 +421,29 @@ internal sealed class AppModel : IDisposable
         Recent.SetRead([item], true);
         if (item.Message.Kind is ClipKind.Image or ClipKind.File)
         {
-            if (await FetchFileAsync(item) is { } path) OpenFile(path);
+            if (await FetchFileAsync(item) is { } path && !_ending && OpenFile(path)) Kit.Handled(item.Message);
         }
-        else if (item.Link is { } link && !Shell.Browse(link)) Say("Windows has no browser to open the link.", false);
+        else if (item.Link is { } link)
+        {
+            if (Shell.Browse(link)) Kit.Handled(item.Message);
+            else Say("Windows has no browser to open the link.", false);
+        }
     }
 
     public async void Reveal(RecentItem item)
     {
-        if (await FetchFileAsync(item) is { } path) Shell.Reveal(path);
+        if (await FetchFileAsync(item) is { } path && !_ending)
+        {
+            Shell.Reveal(path);
+            Kit.Handled(item.Message);
+        }
     }
 
-    private void OpenFile(string path)
+    private static bool OpenFile(string path)
     {
-        if (!Shell.Open(path)) Toasts.Show("Couldn't open the file", "Windows has no app for this file type.", [new("Open folder", RevealAction, path)]);
+        if (Shell.Open(path)) return true;
+        Toasts.Show("Couldn't open the file", "Windows has no app for this file type.", [new("Open folder", RevealAction, path)]);
+        return false;
     }
 
     private async void OnToastActivated(ToastArguments args)
@@ -386,11 +461,13 @@ internal sealed class AppModel : IDisposable
                 }
                 else Open(item);
                 break;
-            case OpenAction when File.Exists(value):
-                OpenFile(value);
-                break;
-            case RevealAction when File.Exists(value):
-                Shell.Reveal(value);
+            case OpenAction or RevealAction when File.Exists(value):
+                if (Recent.Items.FirstOrDefault(item => item.Path == value) is { } saved)
+                {
+                    if (action == OpenAction) Open(saved); else Reveal(saved);
+                }
+                else if (action == OpenAction) OpenFile(value);
+                else Shell.Reveal(value);
                 break;
             case OpenAction or RevealAction:
                 Shell.OpenFolder(Engine.Config.DownloadDir);  // the file was moved or deleted
@@ -412,6 +489,7 @@ internal sealed class AppModel : IDisposable
     /// <summary>Panel, menu and hotkey: the clipboard to the last topic; none yet → Publish.</summary>
     public async void SendClipboard()
     {
+        if (_ending) return;
         Log.Info("send clipboard");
         if (LastTopic is not { } topic)
         {
@@ -426,9 +504,9 @@ internal sealed class AppModel : IDisposable
     }
 
     /// <summary><c>--send &lt;files&gt;</c> (Explorer Send To) publishes to the last topic; none yet → Publish with the files filled in.</summary>
-    private async void SendTo(string[] args)
+    private async void SendTo(IReadOnlyList<string> files)
     {
-        if (CommandLine.SendFiles(args) is not { Count: > 0 } files) return;
+        if (files.Count == 0) return;
         Log.Info($"Send To with {files.Count} file(s)");
         if (LastTopic is not { } topic) ShowPublish(files);
         else if (files.Any(Directory.Exists)) Say("Couldn't send: folders can't be sent. Zip it first.", false);
@@ -438,21 +516,49 @@ internal sealed class AppModel : IDisposable
     private async Task SendAsync(Guid topic, string? text, byte[]? png, IReadOnlyList<string> files)
     {
         if (files.Count > 0 || png is not null) Say("Sending…", null);
-        var r = await Engine.SendAsync(topic, text, png, files);
+        var r = await PublishAsync(topic, text, png, files);
         Log.Info($"send {(r.Ok ? "ok" : "failed")}");
         Say(r.Text, r.Ok);
     }
 
-    /// <summary>A second launch without files: the user looks for the app.</summary>
-    private void OnSecondLaunch(string[] args)
+    public Task<SendOutcome> PublishAsync(Guid topic, string? text, byte[]? png, IReadOnlyList<string> files,
+        string? title = null, IReadOnlyList<string>? tags = null, int priority = 3)
     {
-        if (CommandLine.SendFiles(args) is { Count: > 0 }) SendTo(args);
-        else if (args.Length == 0) { if (Engine.Config.Topics.Count == 0) ShowWelcome(true); else ShowPanel(); }
+        return Track(_sends, Send());
+
+        async Task<SendOutcome> Send()
+        {
+            if (_ending) return new(false, "NtfyBar is closing.");
+            var result = await Engine.SendAsync(topic, text, png, files.ToArray(), title, tags, priority, _quit.Token);
+            if (result.Ok) Kit.Usage.Count("published");
+            return result;
+        }
+    }
+
+    private async Task<T> Track<T>(HashSet<Task> pending, Task<T> work)
+    {
+        pending.Add(work);
+        try { return await work; }
+        finally { pending.Remove(work); }
+    }
+
+    public async Task FinishWork(CancellationToken stop)
+    {
+        while (_sends.Count + _downloads.Count > 0)
+        {
+            await Task.WhenAll(_sends.Concat(_downloads).ToArray()).WaitAsync(stop);
+            _sends.RemoveWhere(task => task.IsCompleted);
+            _downloads.RemoveWhere(task => task.IsCompleted);
+        }
+        stop.ThrowIfCancellationRequested();
+        if (_configOk) SaveRecent(strict: true);
+        // Engine saves the cursor on receipt and flushes it once more when the app ends.
     }
 
     /// <summary>In the panel while it is open, else as a notification. <paramref name="ok"/> null: still going on, only for the panel.</summary>
     private void Say(string text, bool? ok)
     {
+        if (_ending) return;
         if (_panelView is not null) _panelView.Say(text, ok);
         else if (ok is { } done) Toasts.Show(text, silent: done);
     }
@@ -467,40 +573,54 @@ internal sealed class AppModel : IDisposable
 
     public void ShowPanel()
     {
+        if (_ending) return;
+        Kit.MakeWay();
         if (_panel is not null) { _panel.Activate(); return; }
         var view = new RecentPanel(this);
         _panel = new PDPanelWindow(RecentPanel.Width0, RecentPanel.Height0) { Content = view };
         _panelView = view;
+        _panelOpened = DateTimeOffset.UtcNow;
         _panel.PreviewKeyDown += (_, e) => view.OnKey(e);
         _panel.Closed += (_, _) =>
         {
             view.Closed();
             (_panel, _panelView) = (null, null);
             if (_tray is not null) _tray.PanelClosed = DateTime.UtcNow;
+            if (!_openingWindow && !_ending) Kit.PanelClosed(DateTimeOffset.UtcNow - _panelOpened);
         };
         _panel.ShowAtTray();
         view.Focus();
     }
 
     /// <summary>The way out of the panel to another window.</summary>
-    private void ClosePanel() => _panel?.Close();
-
-    public void ShowSettings(string page = "", string group = "")
+    public void LeavePanel(Action open)
     {
-        ClosePanel();
+        if (_ending) return;
+        _openingWindow = true;
+        try
+        {
+            _panel?.Close();
+            Kit.MakeWay();
+            open();
+        }
+        finally { _openingWindow = false; }
+    }
+
+    public void ShowSettings(string page = "", string group = "") => LeavePanel(() =>
+    {
         if (_settings is null)
         {
+            Kit.Usage.Count(UsageCounter.SettingsOpened);
             _settings = new SettingsWindow(this, page);
             _settings.Closed += (_, _) => _settings = null;
         }
         else if (page.Length > 0) _settings.Go(page);
         _settings.Bring();
         if (group.Length > 0) _settings.Go(page, group);
-    }
+    });
 
-    public void ShowPublish(IReadOnlyList<string> files)
+    public void ShowPublish(IReadOnlyList<string> files) => LeavePanel(() =>
     {
-        ClosePanel();
         if (_publish is null)
         {
             _publish = new PublishWindow(this);
@@ -508,23 +628,25 @@ internal sealed class AppModel : IDisposable
         }
         _publish.AddFiles(files);
         _publish.Bring();
-    }
+    });
 
-    public void ShowWelcome(bool firstRun = false)
+    public void ShowWelcome() => LeavePanel(() =>
     {
-        ClosePanel();
         if (_welcome is null)
         {
             _welcome = Welcome.Window(this);
             _welcome.Closed += (_, _) => _welcome = null;
         }
         _welcome.Bring();
-        if (firstRun) Log.Info("first run");
-    }
+        Kit.MarkWelcomeShown();
+    });
 
     /// <summary>The icon's menu, also the panel's "…". Built per click, so it shows how things are.</summary>
     public IEnumerable<PDMenuEntry?> TrayMenu()
     {
+        var card = Kit.Cards.Entries();
+        foreach (var entry in card) yield return entry;
+        if (card.Count > 0) yield return null;
         yield return new(char.ToUpper(StatusLine[0]) + StatusLine[1..], Enabled: false);
         if (Engine.OverallStatus is { IsTerminal: true }) yield return new("Check Settings…", () => ShowSettings("Servers"), Glyph: PDGlyph.Warning);
         yield return null;
@@ -537,9 +659,16 @@ internal sealed class AppModel : IDisposable
             : new("Pause Notifications", Glyph: PDGlyph.BellOff, Items: PauseTimes());
         yield return null;
         yield return new("Open Downloads", () => Shell.OpenFolder(Engine.Config.DownloadDir), Glyph: PDGlyph.Folder);
+        yield return Kit.UpdateEntry();
         yield return new("Settings…", () => ShowSettings(), Glyph: PDGlyph.Gear);
         yield return null;
-        yield return new("Quit NtfyBar", Application.Current.Shutdown, Glyph: PDGlyph.Power);
+        foreach (var entry in Kit.ReportEntries()) yield return entry;
+        yield return null;
+        yield return new("About NtfyBar", () => ShowSettings("About"), Glyph: PDGlyph.Info);
+        foreach (var entry in Kit.GuideEntries()) yield return entry;
+        yield return Kit.SupportEntry();
+        yield return null;
+        yield return new("Quit NtfyBar", Quit, Glyph: PDGlyph.Power);
     }
 
     public List<PDMenuEntry?> PauseTimes() =>
@@ -568,39 +697,83 @@ internal sealed class AppModel : IDisposable
     /// <summary>After sleep the old connection is often dead; reconnect now instead of waiting for the 90 s watchdog.</summary>
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
-        if (e.Mode != PowerModes.Resume) return;
         Application.Current.Dispatcher.BeginInvoke(() =>
         {
-            Log.Info("resumed from sleep: reconnecting");
-            Engine.ReconnectAll();
+            if (_ending) return;
+            if (e.Mode == PowerModes.Suspend) Kit.MakeWay();
+            if (e.Mode == PowerModes.Resume)
+            {
+                Log.Info("resumed from sleep: reconnecting");
+                Engine.ReconnectAll();
+            }
         });
+    }
+
+    private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+    {
+        if (e.Reason == SessionSwitchReason.SessionLock)
+            Application.Current?.Dispatcher.BeginInvoke(Kit.MakeWay);
     }
 
     /// <summary>Wi-Fi, cable or VPN changes come in bursts on a pool thread: reconnect once, 2 s after the last one.</summary>
     private void OnNetworkChanged(object? sender, EventArgs e) => Application.Current?.Dispatcher.BeginInvoke(_networkSettled.Start);
 
-    private void SaveRecent()
+    private void SaveRecent(bool strict = false)
     {
+        if (_started && !_configOk) return;
         try
         {
             _store.SaveRecent(Recent.Items);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+        catch (Exception e) when (!strict && e is (IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException))
         {
             Log.Warn($"recent.dat not saved: {e.GetType().Name}");
         }
     }
 
+    public void EndSession()
+    {
+        _sessionEnd.Cancel();
+        Quit();
+    }
+
+    public async void Quit()
+    {
+        if (_ending) return;
+        _ending = true;
+        _stopTaking?.Invoke();
+        _tray?.Dispose();
+        _tray = null;
+        Kit.MakeWay();
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(_sessionEnd.Token);
+            limit.CancelAfter(TimeSpan.FromSeconds(8));
+            await FinishWork(limit.Token);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e) { Log.Warn($"could not finish work: {e.GetType().Name}"); }
+        finally
+        {
+            Dispose();
+            if (!_sessionEnd.IsCancellationRequested) Application.Current.Shutdown();
+        }
+    }
+
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = _ending = true;
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        SystemEvents.SessionSwitch -= OnSessionSwitch;
         NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
         _networkSettled.Stop();
         _saveRecent.Stop();
-        SaveRecent();
+        if (_started || Recent.Items.Count > 0) SaveRecent();
         _quit.Cancel();
         _hotKey?.Dispose();
         Engine.Dispose();
+        Kit.Dispose();
         _tray?.Dispose();
         Log.Info("NtfyBar stopped");
     }

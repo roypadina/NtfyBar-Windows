@@ -14,6 +14,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\NtfyBar.App\NtfyBar.App.csproj" />
+    <None Include="..\..\setup.iss" Link="setup.iss" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\..\tools\Pictures\MadeUpServer.cs" Link="MadeUpServer.cs" />
     <Using Include="Xunit" />
   </ItemGroup>

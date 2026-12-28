@@ -25,22 +25,29 @@ public static class HotkeySpec
     {
         modifiers = 0;
         virtualKey = 0;
-        foreach (var part in (spec ?? "").Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        var parts = (spec ?? "").Split('+', StringSplitOptions.TrimEntries);
+        foreach (var part in parts[..^1])
         {
             switch (part.ToLowerInvariant())
             {
                 case "ctrl" or "control": modifiers |= Control; break;
-                case "alt": modifiers |= Alt; break;
+                case "alt" or "opt" or "option": modifiers |= Alt; break;
                 case "shift": modifiers |= Shift; break;
-                case "win": modifiers |= Win; break;
-                default:
-                    if (virtualKey != 0 || KeyCode(part) is not { } vk) return false;
-                    virtualKey = vk;
-                    break;
+                case "win" or "cmd" or "command": modifiers |= Win; break;
+                default: return false;
             }
         }
-        return modifiers != 0 && virtualKey != 0;
+        virtualKey = KeyCode(parts[^1]) ?? 0;
+        return (modifiers & (Alt | Control | Win)) != 0 && virtualKey != 0;
     }
+
+    internal static string Name(uint virtualKey) => virtualKey switch
+    {
+        >= '0' and <= '9' or >= 'A' and <= 'Z' => ((char)virtualKey).ToString(),
+        >= 0x70 and <= 0x87 => $"F{virtualKey - 0x70 + 1}",
+        >= 0x60 and <= 0x69 => $"NumPad{virtualKey - 0x60}",
+        _ => Named.FirstOrDefault(p => p.Value == virtualKey).Key ?? "",
+    };
 
     private static uint? KeyCode(string name)
     {
@@ -50,4 +57,31 @@ public static class HotkeySpec
         if (upper.StartsWith("NUMPAD", StringComparison.Ordinal) && upper.Length == 7 && char.IsAsciiDigit(upper[6])) return (uint)(0x60 + upper[6] - '0');
         return Named.TryGetValue(name, out var vk) ? vk : null;
     }
+}
+
+/// <summary>A parsed Windows global shortcut with a canonical display string.</summary>
+public readonly record struct Hotkey(uint Modifiers, uint VirtualKey)
+{
+    public static bool TryParse(string? text, out Hotkey hotkey)
+    {
+        var success = HotkeySpec.TryParse(text, out var modifiers, out var key);
+        hotkey = success ? new Hotkey(modifiers, key) : default;
+        return success;
+    }
+
+    public string Text
+    {
+        get
+        {
+            var parts = new List<string>(5);
+            if ((Modifiers & HotkeySpec.Control) != 0) parts.Add("Ctrl");
+            if ((Modifiers & HotkeySpec.Alt) != 0) parts.Add("Alt");
+            if ((Modifiers & HotkeySpec.Shift) != 0) parts.Add("Shift");
+            if ((Modifiers & HotkeySpec.Win) != 0) parts.Add("Win");
+            parts.Add(HotkeySpec.Name(VirtualKey));
+            return string.Join('+', parts);
+        }
+    }
+
+    public override string ToString() => Text;
 }

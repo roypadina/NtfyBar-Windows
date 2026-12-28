@@ -14,10 +14,16 @@ internal static class Json
     public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
+
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         // Raw UTF-8 instead of \uXXXX: Hebrew/emoji text would otherwise triple in size and can
         // push a 4000-byte message over ntfy's JSON body limit.
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    public static readonly JsonSerializerOptions ConfigOptions = new(Options)
+    {
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) },
     };
 
     /// <summary>Same, without indentation: request bodies count against ntfy's size limits.</summary>
@@ -36,6 +42,35 @@ internal static class Json
             return fallback;
         }
     }
+
+    public static JsonElement Field(this JsonElement o, string name) =>
+        o.ValueKind == JsonValueKind.Object && o.TryGetProperty(name, out var field) ? field : default;
+
+    public static IEnumerable<JsonProperty> ObjectFields(this JsonElement o) =>
+        o.ValueKind == JsonValueKind.Object ? o.EnumerateObject() : [];
+
+    public static Dictionary<string, T> ObjectMap<T>(this JsonElement o, Func<JsonElement, T> read)
+    {
+        var values = new Dictionary<string, T>(StringComparer.Ordinal);
+        foreach (var property in o.ObjectFields()) values[property.Name] = read(property.Value);
+        return values;
+    }
+
+    public static Dictionary<string, JsonElement>? Unknown(this JsonElement o, params string[] known)
+    {
+        Dictionary<string, JsonElement>? extra = null;
+        foreach (var property in o.ObjectFields())
+            if (!known.Contains(property.Name, StringComparer.Ordinal))
+                (extra ??= [])[property.Name] = property.Value.Clone();
+        return extra;
+    }
+
+    public static T GetEnum<T>(this JsonElement o, string name, T fallback) where T : struct, Enum =>
+        ParseEnum<T>(o.Get<string?>(name, null)) ?? fallback;
+
+    public static T? ParseEnum<T>(string? value) where T : struct, Enum =>
+        Enum.TryParse<T>(value, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed)
+        && JsonNamingPolicy.CamelCase.ConvertName(parsed.ToString()) == value ? parsed : null;
 
     /// <summary>Array of objects, each read on its own; non-objects are skipped.</summary>
     public static List<T> GetList<T>(this JsonElement o, string name, Func<JsonElement, T?> read, List<T> fallback) where T : class

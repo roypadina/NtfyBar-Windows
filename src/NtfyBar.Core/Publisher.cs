@@ -23,6 +23,7 @@ public enum PublishStatus
     InvalidTarget,
     /// <summary>Any other non-2xx (including a 3xx: redirects are not followed).</summary>
     HttpError,
+    Canceled,
 }
 
 public sealed record PublishResult(PublishStatus Status, string? Id = null, int HttpStatus = 0)
@@ -39,6 +40,7 @@ public sealed record PublishResult(PublishStatus Status, string? Id = null, int 
         PublishStatus.Unreachable => "server unreachable",
         PublishStatus.TooManyFiles => $"more than {Publisher.MaxFiles} files",
         PublishStatus.FileError => "a file could not be read",
+        PublishStatus.Canceled => "send canceled",
         PublishStatus.InvalidTarget => "invalid server or topic",
         _ => $"HTTP {HttpStatus}",
     };
@@ -75,14 +77,31 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
             // Explicit filename = always an attachment, byte-exact (the text path trims whitespace).
             return PutAsync(server, baseUri, topic, new ByteArrayContent(bytes), "clip.txt", Preview(text), o, UploadTimeout, ct);
 
-        var body = new Dictionary<string, object> { ["topic"] = topic, ["message"] = text, ["priority"] = o.Priority };
-        if (!string.IsNullOrEmpty(o.Title)) body["title"] = o.Title;
-        if (AllTags(o) is { Count: > 0 } tags) body["tags"] = tags;
-        if (bytes.Length <= MaxCopyActionBytes)
-            body["actions"] = new[] { new Dictionary<string, string> { ["action"] = "copy", ["label"] = "Copy", ["value"] = text } };
+        return PublishAsync(server, topic, new PublishRequest(Guid.Empty, text, o.Title, o.Priority,
+            AllTags(o), CopyButton: bytes.Length <= MaxCopyActionBytes), ct);
+    }
+
+    public Task<PublishResult> PublishAsync(ServerConfig server, string topic, PublishRequest request, CancellationToken ct = default)
+    {
+        if (Target(server, topic) is not { } baseUri) return Task.FromResult(new PublishResult(PublishStatus.InvalidTarget));
+        var options = new PublishOptions("", request.Title, request.Tags, request.Priority);
+        if (request.File is { } file)
+        {
+            if (file.Data.LongLength > MaxFileBytes) return Task.FromResult(new PublishResult(PublishStatus.TooLarge));
+            return PutAsync(server, baseUri, topic, new ByteArrayContent(file.Data), file.Name, request.Message, options, UploadTimeout,
+                ct, request.Click, request.Delay);
+        }
+
+        var body = new Dictionary<string, object> { ["topic"] = topic, ["message"] = request.Message, ["priority"] = request.Priority };
+        if (!string.IsNullOrEmpty(request.Title)) body["title"] = request.Title;
+        if (AllTags(options) is { Count: > 0 } tags) body["tags"] = tags;
+        if (SafeOpen.Url(request.Click) is not null) body["click"] = request.Click!;
+        if (request.Delay is { } delay) body["delay"] = FormattableString.Invariant($"{delay}s");
+        if (request.CopyButton)
+            body["actions"] = new[] { new Dictionary<string, string> { ["action"] = "copy", ["label"] = "Copy", ["value"] = request.Message } };
         var content = new StringContent(JsonSerializer.Serialize(body, Json.Compact), Encoding.UTF8, "application/json");
-        // ntfy accepts JSON bodies only on the root URL.
-        return SendAsync(server, new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri.AbsoluteUri.TrimEnd('/') + "/")) { Content = content }, TextTimeout, ct);
+        var post = new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri.AbsoluteUri.TrimEnd('/') + "/")) { Content = content };
+        return SendAsync(server, post, topic, request.Title, request.Message, request.Delay is not null, TextTimeout, ct);
     }
 
     /// <summary>An in-memory file, e.g. a clipboard image as <c>clip.png</c>.</summary>
@@ -112,7 +131,7 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
                 var name = Path.GetFileName(path);
                 r = await PutAsync(server, baseUri, topic, new StreamContent(file), name, name, o, UploadTimeout, ct);
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
                 r = new PublishResult(PublishStatus.FileError);
             }
@@ -128,9 +147,13 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
         if (paths.Count > MaxFiles) return new PublishResult(PublishStatus.TooManyFiles);
         try
         {
-            if (paths.Any(p => new FileInfo(p).Length > MaxFileBytes)) return new PublishResult(PublishStatus.TooLarge);
+            foreach (var path in paths)
+            {
+                using var file = File.OpenRead(path);
+                if (file.Length > MaxFileBytes) return new PublishResult(PublishStatus.TooLarge);
+            }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             return new PublishResult(PublishStatus.FileError);
         }
@@ -152,28 +175,33 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
     private static Uri? Target(ServerConfig server, string topic) => TopicConfig.IsValidTopicName(topic) ? server.BaseUri : null;
 
     private Task<PublishResult> PutAsync(ServerConfig server, Uri baseUri, string topic, HttpContent body, string fileName, string message,
-        PublishOptions o, TimeSpan timeout, CancellationToken ct)
+        PublishOptions o, TimeSpan timeout, CancellationToken ct, string? click = null, int? delay = null)
     {
         var query = new List<(string Key, string Value)> { ("filename", fileName) };
         if (!string.IsNullOrEmpty(o.Title)) query.Add(("title", o.Title));
         if (AllTags(o) is { Count: > 0 } tags) query.Add(("tags", string.Join(',', tags)));
         query.Add(("message", message));
+        if (SafeOpen.Url(click) is not null) query.Add(("click", click!));
+        if (delay is { } seconds) query.Add(("delay", FormattableString.Invariant($"{seconds}s")));
         var url = $"{baseUri.AbsoluteUri.TrimEnd('/')}/{topic}?" + string.Join('&', query.Select(q => $"{q.Key}={Uri.EscapeDataString(q.Value)}"));
         body.Headers.ContentType ??= new MediaTypeHeaderValue("application/octet-stream");
         var request = new HttpRequestMessage(HttpMethod.Put, new Uri(url)) { Content = body };
         request.Headers.TryAddWithoutValidation("X-Priority", o.Priority.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        return SendAsync(server, request, timeout, ct);
+        return SendAsync(server, request, topic, o.Title, message, delay is not null, timeout, ct);
     }
 
-    private async Task<PublishResult> SendAsync(ServerConfig server, HttpRequestMessage request, TimeSpan timeout, CancellationToken ct)
+    private async Task<PublishResult> SendAsync(ServerConfig server, HttpRequestMessage request, string topic,
+        string? title, string text, bool scheduled, TimeSpan timeout, CancellationToken ct)
     {
         using var _ = request;
         if (server.Auth.HeaderValue is { } auth) request.Headers.TryAddWithoutValidation("Authorization", auth);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(timeout);
+        long? ticket = scheduled ? null : echo.Begin(server.Id, topic, title, text);
+        string? id = null;
         try
         {
-            using var response = await http.SendAsync(request, cts.Token);
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
             var status = (int)response.StatusCode;
             if (!response.IsSuccessStatusCode)
             {
@@ -186,9 +214,13 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
                     _ => PublishStatus.HttpError,
                 }, HttpStatus: status);
             }
-            var id = ReadId(await response.Content.ReadAsStringAsync(cts.Token));
-            if (id is not null) echo.Register(id);
-            _log.Info($"published message {id}");
+            try { id = ReadId(await response.Content.ReadAsStringAsync(cts.Token)); }
+            catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException)
+            {
+                // A successful status confirms delivery even when the response body can't be read.
+                _log.Warn($"publish acknowledgement body unreadable ({ex.GetType().Name})");
+            }
+            _log.Info("published message");
             return new PublishResult(PublishStatus.Sent, id, status);
         }
         catch (HttpRequestException e)
@@ -196,10 +228,15 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
             _log.Warn($"publish failed: {e.HttpRequestError}");
             return new PublishResult(PublishStatus.Unreachable);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
+            if (ct.IsCancellationRequested) return new PublishResult(PublishStatus.Canceled);
             _log.Warn("publish timed out");
             return new PublishResult(PublishStatus.Unreachable);
+        }
+        finally
+        {
+            if (ticket is not null) echo.Complete(ticket, server.Id, topic, id);
         }
     }
 

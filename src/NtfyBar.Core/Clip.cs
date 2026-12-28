@@ -65,23 +65,60 @@ public sealed class EchoGuard(Func<DateTimeOffset>? clock = null)
     public static readonly TimeSpan Ttl = TimeSpan.FromMinutes(2);
 
     private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
-    private readonly Dictionary<string, DateTimeOffset> _ids = [];
+    private readonly object _gate = new();
+    private readonly Dictionary<(Guid Server, string Topic, string Id), DateTimeOffset> _ids = [];
+    private readonly Dictionary<long, (Guid Server, string Topic, string Title, string Text, DateTimeOffset At)> _pending = [];
+    private long _sequence;
 
-    public void Register(string id)
+    public void Register(string id) => Complete(null, Guid.Empty, "", id);
+
+    internal long Begin(Guid server, string topic, string? title, string text)
     {
-        lock (_ids)
+        lock (_gate)
         {
             Prune();
-            _ids[id] = _clock();
+            if (_pending.Count >= 1000) _pending.Remove(_pending.Keys.First());
+            var id = ++_sequence;
+            _pending[id] = (server, topic, title?.Trim() ?? "", text.Trim(), _clock());
+            return id;
         }
     }
 
-    public bool IsOwnEcho(NtfyMessage m, string? deviceTag)
+    internal void Complete(long? pending, Guid server, string topic, string? id)
     {
-        lock (_ids)
+        lock (_gate)
         {
             Prune();
-            if (_ids.Remove(m.Id)) return true;
+            if (pending is { } ticket) _pending.Remove(ticket);
+            if (id is null) return;
+            if (_ids.Count >= 1000) _ids.Remove(_ids.Keys.First());
+            _ids[(server, topic, id)] = _clock();
+        }
+    }
+
+    public bool IsOwnEcho(NtfyMessage m, string? deviceTag) => IsOwnEcho(Guid.Empty, m, deviceTag);
+
+    internal bool IsOwnEcho(Guid server, NtfyMessage m, string? deviceTag)
+    {
+        lock (_gate)
+        {
+            Prune();
+            var id = (server, m.Topic, m.Id);
+            if (_ids.Remove(id) || _ids.Remove((Guid.Empty, "", m.Id))) return true;
+            if (server == Guid.Empty)
+            {
+                var any = _ids.Keys.FirstOrDefault(key => key.Id == m.Id);
+                if (any.Id is not null && _ids.Remove(any)) return true;
+            }
+            var title = m.Title?.Trim() ?? "";
+            var text = m.Message?.Trim() ?? "";
+            var hit = _pending.FirstOrDefault(p => p.Value.Server == server && p.Value.Topic == m.Topic
+                && p.Value.Title == title && p.Value.Text == text);
+            if (hit.Key != 0)
+            {
+                _pending.Remove(hit.Key);
+                return true;
+            }
         }
         return !string.IsNullOrEmpty(deviceTag) && m.Tags.Count > 0 && m.Tags[0] == deviceTag;
     }
@@ -89,9 +126,10 @@ public sealed class EchoGuard(Func<DateTimeOffset>? clock = null)
     private void Prune()
     {
         var cutoff = _clock() - Ttl;
-        foreach (var (id, at) in _ids.ToList())
-            if (at < cutoff)
-                _ids.Remove(id);
+        if (_ids.Count > 0 && _ids.First().Value <= cutoff)
+            foreach (var key in _ids.Where(p => p.Value <= cutoff).Select(p => p.Key).ToArray()) _ids.Remove(key);
+        if (_pending.Count > 0 && _pending.First().Value.At <= cutoff)
+            foreach (var key in _pending.Where(p => p.Value.At <= cutoff).Select(p => p.Key).ToArray()) _pending.Remove(key);
     }
 }
 

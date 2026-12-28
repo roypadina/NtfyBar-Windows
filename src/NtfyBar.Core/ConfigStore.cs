@@ -25,7 +25,14 @@ public sealed class StreamCursor
     public long Time { get; set; }
     public List<string> Ids { get; set; } = [];
 
-    public bool HasSeen(NtfyMessage m) => m.Time == Time && Ids.Contains(m.Id);
+    // Old state.json had bare ids. New bookmarks distinguish the wire topic at the same second.
+    public List<CursorId>? TopicIds { get; set; }
+    public sealed record CursorId(string Topic, string Id);
+
+    public bool HasSeen(NtfyMessage m) => m.Time == Time && (TopicIds is null
+        ? Ids.Contains(m.Id) : TopicIds.Contains(new(m.Topic, m.Id)));
+
+    internal StreamCursor Copy() => new() { Time = Time, Ids = [.. Ids], TopicIds = TopicIds is null ? null : [.. TopicIds] };
 
     public void Advance(NtfyMessage m)
     {
@@ -33,10 +40,13 @@ public sealed class StreamCursor
         {
             Time = m.Time;
             Ids = [m.Id];
+            TopicIds = [new(m.Topic, m.Id)];
         }
-        else if (m.Time == Time && !Ids.Contains(m.Id))
+        else if (m.Time == Time)
         {
-            Ids.Add(m.Id);
+            if (!Ids.Contains(m.Id)) Ids.Add(m.Id);
+            var identity = new CursorId(m.Topic, m.Id);
+            if (TopicIds is not null && !TopicIds.Contains(identity)) TopicIds.Add(identity);
         }
     }
 }
@@ -55,6 +65,10 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
 
     public string Directory { get; } = directory ?? DefaultDirectory;
     public string ConfigPath => Path.Combine(Directory, "config.json");
+    public string RulesPath => Path.Combine(Directory, "rules.json");
+    internal Action<IEnumerable<RecentItem>>? LegacyHistoryWriter { get; set; }
+    internal Action<RecentItem, bool>? LegacyHistoryEditor { get; set; }
+    internal void EditLegacyHistory(RecentItem item, bool restore) => LegacyHistoryEditor?.Invoke(item, restore);
     public string StatePath => Path.Combine(Directory, "state.json");
     /// <summary>The panel's messages, encrypted like the secrets: their text can be anything that was ever on a clipboard.</summary>
     public string RecentPath => Path.Combine(Directory, "recent.dat");
@@ -99,7 +113,7 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
 
     public void SaveConfig(AppConfig config)
     {
-        var node = JsonSerializer.SerializeToNode(config, Json.Options)!;
+        var node = JsonSerializer.SerializeToNode(config, Json.ConfigOptions)!;
         foreach (var server in node["servers"]!.AsArray())
         {
             if (server?["auth"] is not JsonObject auth) continue;
@@ -107,7 +121,7 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
                 if (auth[key]?.GetValue<string>() is { Length: > 0 } value)
                     auth[key] = Hide(value);
         }
-        WriteAtomic(ConfigPath, node.ToJsonString(Json.Options));
+        WriteAtomic(ConfigPath, node.ToJsonString(Json.ConfigOptions));
     }
 
     /// <summary>Server id → cursor. Missing or broken file → empty (it is only a cache).</summary>
@@ -128,28 +142,75 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
     public void SaveState(IReadOnlyDictionary<Guid, StreamCursor> state) =>
         WriteAtomic(StatePath, JsonSerializer.Serialize(state, Json.Options));
 
-    /// <summary>Newest first; topics that are gone take their messages with them. Missing or broken file → none.</summary>
+    public RulesFile? LoadRules()
+    {
+        if (!File.Exists(RulesPath)) return new();
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(RulesPath));
+            return doc.RootElement.ValueKind == JsonValueKind.Object ? RulesFile.FromJson(doc.RootElement) : null;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            _log.Warn($"rules.json unreadable ({ex.GetType().Name}); keeping the last good rules");
+            return null;
+        }
+    }
+
+    public string BackupPath(string path) => Path.Combine(Directory, Path.GetFileNameWithoutExtension(path) + ".pre-1.4.json");
+
+    internal void Backup(string path, byte[]? bytes)
+    {
+        if (bytes is null || File.Exists(BackupPath(path))) return;
+        WriteAtomic(BackupPath(path), bytes);
+    }
+
+    public void SaveRules(RulesFile rules) => WriteAtomic(RulesPath, JsonSerializer.Serialize(rules, Json.ConfigOptions));
+
+    /// <summary>Newest first, with current topic labels. Accepts the original recent.dat array.</summary>
     public List<RecentItem> LoadRecent(AppConfig config)
+    {
+        var rows = ReadHistory(config)?.Items ?? [];
+        foreach (var row in rows) row.Message = row.Message with { LegacyHistoryEdit = EditLegacyHistory };
+        return rows;
+    }
+
+    internal (List<RecentItem> Items, List<DeletedRecent> Deleted)? ReadHistory(AppConfig config)
     {
         try
         {
-            if (!File.Exists(RecentPath)) return [];
             var bytes = File.ReadAllBytes(RecentPath);
-            var stored = JsonSerializer.Deserialize<List<StoredRecent>>(protector is null ? bytes : protector.Unprotect(bytes), Json.Compact) ?? [];
-            return [.. stored.Select(r => r.ToItem(config)).OfType<RecentItem>()];
+            using var doc = JsonDocument.Parse(protector is null ? bytes : protector.Unprotect(bytes));
+            var stored = doc.RootElement.ValueKind == JsonValueKind.Array
+                ? new StoredHistory(doc.RootElement.Deserialize<List<StoredRecent>>(Json.Compact) ?? [], [])
+                : doc.RootElement.Deserialize<StoredHistory>(Json.Compact);
+            if (stored?.Items is null || stored.Deleted is null) return null;
+            return ([.. stored.Items.Where(r => r is not null).Select(r => r.ToItem(config)).OfType<RecentItem>()],
+                [.. stored.Deleted.Where(d => d is not null && config.Topic(d.TopicId) is not null)]);
         }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or CryptographicException or NotSupportedException)
         {
-            _log.Warn($"recent.dat unreadable ({e.GetType().Name}); starting without earlier messages");
-            return [];
+            if (e is not FileNotFoundException and not DirectoryNotFoundException)
+                _log.Warn($"recent.dat unreadable ({e.GetType().Name}); starting without earlier messages");
+            return null;
         }
     }
 
     public void SaveRecent(IEnumerable<RecentItem> items)
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(items.Select(StoredRecent.From).ToList(), Json.Compact);
-        WriteAtomic(RecentPath, protector is null ? bytes : protector.Protect(bytes));
+        if (LegacyHistoryWriter is { } writer)
+        {
+            writer(items);
+            return;
+        }
+        WriteProtectedHistory(JsonSerializer.SerializeToUtf8Bytes(items.Select(StoredRecent.From).ToList(), Json.Compact));
     }
+
+    internal void SaveHistory(StoredHistory history) =>
+        WriteProtectedHistory(JsonSerializer.SerializeToUtf8Bytes(history, Json.Compact));
+
+    private void WriteProtectedHistory(byte[] bytes) =>
+        WriteAtomic(RecentPath, protector is null ? bytes : protector.Protect(bytes));
 
     private string Hide(string plain) =>
         protector is null || plain.StartsWith(SecretPrefix, StringComparison.Ordinal)
@@ -175,8 +236,19 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
     private void WriteAtomic(string path, byte[] bytes)
     {
         System.IO.Directory.CreateDirectory(Directory);
-        var tmp = path + ".tmp";
-        File.WriteAllBytes(tmp, bytes);
-        File.Move(tmp, path, overwrite: true);
+        var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var file = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write))
+            {
+                file.Write(bytes);
+                file.Flush(flushToDisk: true);
+            }
+            File.Move(tmp, path, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(tmp);
+        }
     }
 }

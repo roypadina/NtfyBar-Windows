@@ -6,18 +6,40 @@ using System.Text.RegularExpressions;
 namespace NtfyBar.Core;
 
 /// <summary>
-/// <c>config.json</c>: a subset of the macOS NtfyBar schema (same field names), so knowledge and
+/// <c>config.json</c>: the macOS NtfyBar schema with Windows settings, so knowledge and
 /// hand-edited snippets transfer. Secrets are plain text in memory; <see cref="ConfigStore"/>
 /// stores them as <c>dpapi:&lt;base64&gt;</c> on disk.
 /// </summary>
-public sealed class AppConfig
+public sealed class AppConfig : ExtensibleConfig
 {
     public List<ServerConfig> Servers { get; set; } = [new ServerConfig()];
     public List<TopicConfig> Topics { get; set; } = [];
     public PublishSettings Publish { get; set; } = new();
     /// <summary>Where received files go. Default <c>%USERPROFILE%\Downloads\NtfyBar</c>.</summary>
     public string DownloadDir { get; set; } = DefaultDownloadDir;
-    public bool LaunchAtLogin { get; set; }
+    public bool LaunchAtLogin { get; set; } = true;
+    public bool DidRegisterLoginItem { get; set; }
+    public QuietHours QuietHours { get; set; } = new();
+    public PluginSettings Plugins { get; set; } = new();
+    public Dictionary<string, JsonElement> AlertStyles { get; set; } = [];
+    public GroupRows GroupRows { get; set; }
+    public BellOpens BellOpens { get; set; }
+    public int SchemaVersion { get; set; } = 2;
+
+    public AlertStyle AlertStyleFor(PopupUrgency urgency)
+    {
+        var style = AlertStyles.GetValueOrDefault(urgency.Key());
+        return (style.ValueKind == JsonValueKind.String ? Json.ParseEnum<AlertStyle>(style.GetString()) : null) ?? urgency.DefaultStyle();
+    }
+
+    public void SetAlertStyle(PopupUrgency urgency, AlertStyle? style)
+    {
+        if (style is { } value) AlertStyles[urgency.Key()] = JsonSerializer.SerializeToElement(value, Json.ConfigOptions);
+        else AlertStyles.Remove(urgency.Key());
+    }
+
+    public BellOpens OpenBell(bool secondary) => !secondary ? BellOpens
+        : BellOpens == BellOpens.Panel ? BellOpens.Menu : BellOpens.Panel;
     /// <summary>No notifications until then, for every topic; <see cref="MuteTime.Always"/> = until resumed. Copying and saving go on.</summary>
     public DateTimeOffset? PausedUntil { get; set; }
 
@@ -30,7 +52,7 @@ public sealed class AppConfig
     public TopicConfig? Topic(Guid id) => Topics.FirstOrDefault(t => t.Id == id);
 
     /// <summary>Deep copy for editing (Settings form): change the copy, then pass it to <see cref="Engine.UpdateConfig"/>.</summary>
-    public AppConfig Clone() => FromJson(JsonSerializer.SerializeToElement(this, Json.Options));
+    public AppConfig Clone() => FromJson(JsonSerializer.SerializeToElement(this, Json.ConfigOptions));
 
     public static AppConfig FromJson(JsonElement o)
     {
@@ -40,15 +62,24 @@ public sealed class AppConfig
         {
             Servers = o.GetList("servers", ServerConfig.FromJson, d.Servers),
             Topics = o.GetList("topics", TopicConfig.FromJson, []),
-            Publish = o.TryGetProperty("publish", out var p) ? PublishSettings.FromJson(p) : new PublishSettings(),
+            Publish = PublishSettings.FromJson(o.Field("publish")),
             DownloadDir = string.IsNullOrWhiteSpace(dir) ? DefaultDownloadDir : dir,
-            LaunchAtLogin = o.Get("launchAtLogin", false),
+            LaunchAtLogin = o.Get("launchAtLogin", true),
+            DidRegisterLoginItem = o.Get("didRegisterLoginItem", false),
+            QuietHours = QuietHours.FromJson(o.Field("quietHours")),
+            Plugins = PluginSettings.FromJson(o.Field("plugins")),
+            AlertStyles = o.Get<Dictionary<string, JsonElement>>("alertStyles", []),
+            GroupRows = o.GetEnum("groupRows", GroupRows.ClickToExpand),
+            BellOpens = o.GetEnum("bellOpens", BellOpens.Panel),
+            SchemaVersion = o.Get("schemaVersion", 1),
+            Extra = o.Unknown("servers", "topics", "publish", "downloadDir", "launchAtLogin", "didRegisterLoginItem",
+                "quietHours", "plugins", "alertStyles", "groupRows", "bellOpens", "schemaVersion", "pausedUntil"),
             PausedUntil = o.Get<DateTimeOffset?>("pausedUntil", null),
         };
     }
 }
 
-public sealed class ServerConfig
+public sealed class ServerConfig : ExtensibleConfig
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Url { get; set; } = "https://ntfy.sh";
@@ -74,7 +105,8 @@ public sealed class ServerConfig
     {
         Id = o.Get("id", Guid.NewGuid()),
         Url = o.Get("url", "https://ntfy.sh"),
-        Auth = o.TryGetProperty("auth", out var a) ? ServerAuth.FromJson(a) : new ServerAuth(),
+        Auth = ServerAuth.FromJson(o.Field("auth")),
+        Extra = o.Unknown("id", "url", "auth"),
     };
 }
 
@@ -84,7 +116,7 @@ public static class AuthTypes
 }
 
 /// <summary><c>{type:"none"}</c>, <c>{type:"basic",user,pass}</c> or <c>{type:"token",token}</c>.</summary>
-public sealed class ServerAuth
+public sealed class ServerAuth : ExtensibleConfig
 {
     /// <summary>One of <see cref="AuthTypes"/>.</summary>
     public string Type { get; set; } = AuthTypes.None;
@@ -104,15 +136,20 @@ public sealed class ServerAuth
         _ => null,
     };
 
-    public static ServerAuth FromJson(JsonElement o) => o.Get("type", AuthTypes.None) switch
+    public static ServerAuth FromJson(JsonElement o)
     {
-        AuthTypes.Basic => WithBasic(o.Get("user", ""), o.Get("pass", "")),
-        AuthTypes.Token => WithToken(o.Get("token", "")),
-        _ => new ServerAuth(),
-    };
+        var auth = o.Get("type", AuthTypes.None) switch
+        {
+            AuthTypes.Basic => WithBasic(o.Get("user", ""), o.Get("pass", "")),
+            AuthTypes.Token => WithToken(o.Get("token", "")),
+            _ => new ServerAuth(),
+        };
+        auth.Extra = o.Unknown("type", "user", "pass", "token");
+        return auth;
+    }
 }
 
-public sealed partial class TopicConfig
+public sealed partial class TopicConfig : ExtensibleConfig
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid ServerId { get; set; }
@@ -120,7 +157,73 @@ public sealed partial class TopicConfig
     public string Topic { get; set; } = "";
     public string Label { get; set; } = "";
     public bool Enabled { get; set; } = true;
-    public bool Notify { get; set; } = true;
+    [JsonIgnore]
+    public Dictionary<string, AlertBand> Alerts { get; set; } = AlertBand.Expand(true, new PopupSettings { StickyForUrgent = false }, null);
+    private Dictionary<string, JsonElement> UnrecognizedAlerts { get; init; } = [];
+
+    [JsonInclude, JsonPropertyName("alerts")]
+    internal Dictionary<string, JsonElement> SerializedAlerts
+    {
+        get
+        {
+            var alerts = new Dictionary<string, JsonElement>(UnrecognizedAlerts);
+            foreach (var (priority, band) in Alerts)
+                alerts[priority] = JsonSerializer.SerializeToElement(band, Json.ConfigOptions);
+            return alerts;
+        }
+    }
+
+    public PopupStyle Popup { get; set; } = new();
+    public CommandSettings? Command { get; set; }
+    public Retention Retention { get; set; } = new();
+    public string? CopyLatestHotkey { get; set; }
+    public string? RunLatestHotkey { get; set; }
+    public string? SendClipboardHotkey { get; set; }
+    public string? RunLatestCommand { get; set; }
+    public bool InPanel { get; set; } = true;
+
+    // Compatibility for the old Settings form. The five alert bands own the state.
+    [JsonIgnore]
+    public bool Notify
+    {
+        get => NotifiesSomewhere;
+        set
+        {
+            foreach (var priority in Priorities)
+            {
+                var band = Band(priority);
+                Alerts[AlertBand.Key(priority)] = band with { Show = (value, band.ShowsPopup) switch
+                {
+                    (true, true) => AlertShow.Both,
+                    (true, false) => AlertShow.Notification,
+                    (false, true) => AlertShow.Popup,
+                    _ => AlertShow.Nothing,
+                } };
+            }
+        }
+    }
+
+    public static IReadOnlyList<int> Priorities { get; } = Array.AsReadOnly(new[] { 5, 4, 3, 2, 1 });
+    public AlertBand Band(int priority) => Alerts.GetValueOrDefault(AlertBand.Key(Math.Clamp(priority, 1, 5))) ?? new();
+    [JsonIgnore]
+    public bool NotifiesSomewhere => Priorities.Any(p => Band(p).ShowsNotification);
+    [JsonIgnore]
+    public bool PopsUpSomewhere => Priorities.Any(p => Band(p).ShowsPopup);
+    [JsonIgnore]
+    public (PlanShape Shape, int? MinPriority) Plan
+    {
+        get
+        {
+            var bands = Enumerable.Range(1, 5).Select(p => Band(p).Effective).ToArray();
+            if (bands.All(b => b == bands[0])) return (PlanShape.Same, null);
+            foreach (var threshold in new[] { 4, 5 })
+                if (bands.Take(threshold - 1).All(b => b == bands[0]) && bands.Skip(threshold - 1).All(b => b == bands[4]))
+                    return (PlanShape.Important, threshold);
+            return (PlanShape.Custom, null);
+        }
+    }
+
+    public enum PlanShape { Same, Important, Custom }
     public bool CopyToClipboard { get; set; }
     public bool DownloadAttachments { get; set; }
     public bool CopyAttachment { get; set; }
@@ -131,7 +234,7 @@ public sealed partial class TopicConfig
 
     public bool IsMuted(DateTimeOffset now) => MutedUntil > now;
 
-    public TopicConfig Copy() => (TopicConfig)MemberwiseClone();
+    public TopicConfig Copy() => FromJson(JsonSerializer.SerializeToElement(this, Json.ConfigOptions));
 
     [JsonIgnore]
     public string DisplayLabel => Label.Length == 0 ? "Untitled topic" : Label;
@@ -142,30 +245,52 @@ public sealed partial class TopicConfig
     /// <summary>A name nobody can guess: on a public server the name is all that protects a topic.</summary>
     public static string RandomName() => "ntfybar-" + System.Security.Cryptography.RandomNumberGenerator.GetString("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789", 20);
 
-    [GeneratedRegex("^[-_A-Za-z0-9]{1,64}$")]
+    [GeneratedRegex("\\A[-_A-Za-z0-9]{1,64}\\z")]
     private static partial Regex TopicName();
 
     public static TopicConfig FromJson(JsonElement o)
     {
-        var d = new TopicConfig();
+        var popup = o.Field("popup");
+        var alerts = o.Field("alerts");
+        var bands = alerts.ValueKind == JsonValueKind.Undefined
+            ? AlertBand.Expand(o.Get("notify", true), PopupSettings.FromJson(popup), o.Get<string?>("soundOverride", null))
+            : alerts.ObjectMap(AlertBand.FromJson);
+        var unrecognized = new Dictionary<string, JsonElement>();
+        foreach (var property in alerts.ObjectFields())
+            if (property.Name is not ("1" or "2" or "3" or "4" or "5"))
+            {
+                unrecognized[property.Name] = property.Value.Clone();
+                bands.Remove(property.Name);
+            }
+        foreach (var priority in Priorities) bands.TryAdd(AlertBand.Key(priority), new());
         return new TopicConfig
         {
             Id = o.Get("id", Guid.NewGuid()),
             ServerId = o.Get("serverId", Guid.Empty),
             Topic = o.Get("topic", ""),
             Label = o.Get("label", ""),
-            Enabled = o.Get("enabled", d.Enabled),
-            Notify = o.Get("notify", d.Notify),
-            CopyToClipboard = o.Get("copyToClipboard", d.CopyToClipboard),
-            DownloadAttachments = o.Get("downloadAttachments", d.DownloadAttachments),
-            CopyAttachment = o.Get("copyAttachment", d.CopyAttachment),
-            ProcessMissed = o.Get("processMissed", d.ProcessMissed),
+            Enabled = o.Get("enabled", true),
+            Alerts = bands, UnrecognizedAlerts = unrecognized, Popup = PopupStyle.FromJson(popup),
+            Command = o.Field("command").ValueKind == JsonValueKind.Object ? CommandSettings.FromJson(o.Field("command")) : null,
+            Retention = Retention.FromJson(o.Field("retention")),
+            InPanel = o.Get("inPanel", true),
+            CopyLatestHotkey = o.Get<string?>("copyLatestHotkey", null),
+            RunLatestHotkey = o.Get<string?>("runLatestHotkey", null),
+            SendClipboardHotkey = o.Get<string?>("sendClipboardHotkey", null),
+            RunLatestCommand = o.Get<string?>("runLatestCommand", null),
+            Extra = o.Unknown("id", "serverId", "topic", "label", "enabled", "alerts", "popup", "command", "retention", "inPanel",
+                "copyLatestHotkey", "runLatestHotkey", "sendClipboardHotkey", "runLatestCommand", "copyToClipboard",
+                "downloadAttachments", "copyAttachment", "processMissed", "mutedUntil", "notify", "soundOverride"),
+            CopyToClipboard = o.Get("copyToClipboard", false),
+            DownloadAttachments = o.Get("downloadAttachments", false),
+            CopyAttachment = o.Get("copyAttachment", false),
+            ProcessMissed = o.Get("processMissed", false),
             MutedUntil = o.Get<DateTimeOffset?>("mutedUntil", null),
         };
     }
 }
 
-public sealed class PublishSettings
+public sealed class PublishSettings : ExtensibleConfig
 {
     /// <summary>Sender id, always the first tag of everything this app publishes.</summary>
     public string DeviceTag { get; set; } = "ntfybar-win";
@@ -184,6 +309,7 @@ public sealed class PublishSettings
             Title = o.Get("title", d.Title),
             LastTopicId = o.Get<Guid?>("lastTopicId", null),
             Hotkey = o.Get("hotkey", d.Hotkey),
+            Extra = o.Unknown("deviceTag", "title", "lastTopicId", "hotkey"),
         };
     }
 }

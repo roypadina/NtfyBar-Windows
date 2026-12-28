@@ -82,7 +82,8 @@ public class EngineTests
         Assert.Equal("https://ntfy.example/example-topic,other-topic/json", request.Uri.AbsoluteUri);
         Assert.Equal(ServerAuth.WithBasic("someone", "secret-pass").HeaderValue, request.Header("Authorization"));
         Assert.Equal(StreamState.Connected, rig.Engine.OverallStatus!.State);
-        Assert.Equal(T + 2, rig.Store.LoadState()[rig.ServerId].Time);
+        Assert.True(await Wait.Until(() => rig.Store.LoadState().GetValueOrDefault(rig.ServerId)?.Time == T + 2));
+        Assert.Equal(6, rig.Store.LoadRecent(rig.Config).Count);
     }
 
     [Fact]
@@ -249,18 +250,18 @@ public class EngineTests
     }
 
     [Fact]
-    public void FirstSaveAfterInvalidConfigKeepsTheBadFileAside()
+    public void SaveAfterInvalidConfigLeavesTheBadFileInPlace()
     {
         using var rig = new Rig();
         File.WriteAllText(rig.Store.ConfigPath, "{ broken");
         Assert.False(rig.Start());
         var c = rig.Engine.Config.Clone();
         c.LaunchAtLogin = true;
+        Assert.Throws<IOException>(() => rig.Engine.UpdateConfig(c));
+        Assert.Equal("{ broken", File.ReadAllText(rig.Store.ConfigPath));
+        File.Delete(rig.Store.ConfigPath);
         rig.Engine.UpdateConfig(c);
-        Assert.Equal("{ broken", File.ReadAllText(rig.Store.ConfigPath + ".invalid"));
         Assert.True(rig.Store.LoadConfig()!.LaunchAtLogin);
-        rig.Engine.UpdateConfig(c);  // only the first save moves anything
-        Assert.Equal("{ broken", File.ReadAllText(rig.Store.ConfigPath + ".invalid"));
     }
 
     [Fact]

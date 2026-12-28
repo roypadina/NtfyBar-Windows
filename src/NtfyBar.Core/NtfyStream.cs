@@ -68,11 +68,16 @@ public sealed class NtfyStream(
     private readonly Func<double> _jitter = jitter ?? Random.Shared.NextDouble;
     private CancellationTokenSource? _run;
     private int _attempt;
+    private bool _recoveringTerminal;
     private readonly Queue<DateTimeOffset> _retries = new();  // wake/network retries of a stopped stream
 
     public StreamStatus Status { get; private set; } = StreamStatus.Stopped;
     /// <summary>Advanced before each <see cref="MessageReceived"/>; persist it to resume after a restart.</summary>
     public StreamCursor Cursor { get; } = cursor;
+
+    internal Func<StreamCursor>? DurableCursor { get; set; }
+    internal Action<long>? FirstOpened { get; set; }
+    internal Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.UtcNow;
 
     public event Action<StreamStatus>? StatusChanged;
     /// <summary>(message, isCatchUp): catch-up = older than the server's <c>open</c> event, i.e. cached while we were away.</summary>
@@ -99,11 +104,12 @@ public sealed class NtfyStream(
     /// </summary>
     public void ReconnectNow()
     {
-        if (Status.IsTerminal && !AllowRetry())
+        if ((Status.IsTerminal || _recoveringTerminal) && !AllowRetry())
         {
             _log.Info("stopped by the server; retry budget (5 per 10 min) used up, skipping this reconnect");
             return;
         }
+        _recoveringTerminal |= Status.IsTerminal;
         _run?.Cancel();
         _run = null;
         _attempt = 0;
@@ -112,11 +118,14 @@ public sealed class NtfyStream(
 
     private bool AllowRetry()
     {
-        var now = DateTimeOffset.UtcNow;
-        while (_retries.TryPeek(out var at) && now - at > TimeSpan.FromMinutes(10)) _retries.Dequeue();
-        if (_retries.Count >= 5) return false;
-        _retries.Enqueue(now);
-        return true;
+        lock (_retries)
+        {
+            var now = Clock();
+            while (_retries.TryPeek(out var at) && now - at >= TimeSpan.FromMinutes(10)) _retries.Dequeue();
+            if (_retries.Count >= 5) return false;
+            _retries.Enqueue(now);
+            return true;
+        }
     }
 
     /// <summary><c>{server}/{t1,t2,…}/json[?since=&lt;unix&gt;]</c>.</summary>
@@ -141,7 +150,7 @@ public sealed class NtfyStream(
                 return;
             }
             var delay = _timing.Backoff(_attempt++, _jitter());
-            SetStatus(new StreamStatus(StreamState.Reconnecting, RetryAt: DateTimeOffset.Now + delay));
+            SetStatus(new StreamStatus(StreamState.Reconnecting, RetryAt: Clock() + delay));
             try
             {
                 await Task.Delay(delay, ct);
@@ -160,7 +169,9 @@ public sealed class NtfyStream(
         watchdog.CancelAfter(_timing.KeepaliveTimeout);
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, BuildUri(baseUri, _topics, Cursor.Time));
+            var bookmark = DurableCursor?.Invoke() ?? Cursor;
+            var uri = BuildUri(baseUri, _topics, bookmark.Time);
+            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             if (authHeader is not null) request.Headers.TryAddWithoutValidation("Authorization", authHeader);
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, watchdog.Token);
             var status = (int)response.StatusCode;
@@ -175,6 +186,7 @@ public sealed class NtfyStream(
             long? openTime = null;
             await foreach (var line in ReadLinesAsync(body, MaxLineBytes, watchdog.Token))
             {
+                ct.ThrowIfCancellationRequested();
                 watchdog.CancelAfter(_timing.KeepaliveTimeout);
                 if (line is null)
                 {
@@ -191,12 +203,16 @@ public sealed class NtfyStream(
                 {
                     case "open":
                         openTime = m.Time;
+                        // The first connection ever starts here, not with everything the server still holds.
+                        if (bookmark.Time <= 0) FirstOpened?.Invoke(m.Time);
                         _attempt = 0;
+                        _recoveringTerminal = false;
+                        lock (_retries) _retries.Clear();
                         _log.Info($"stream connected ({_topics.Count} topics)");
                         SetStatus(new StreamStatus(StreamState.Connected));
                         break;
-                    case "message" when _topics.Contains(m.Topic) && !Cursor.HasSeen(m):
-                        Cursor.Advance(m);
+                    case "message" when _topics.Contains(m.Topic) && !bookmark.HasSeen(m):
+                        if (DurableCursor is null) Cursor.Advance(m);
                         Raise(m, openTime is { } open && m.Time < open);
                         break;
                     // keepalive only feeds the watchdog; poll_request, message_delete, message_clear: ignored.

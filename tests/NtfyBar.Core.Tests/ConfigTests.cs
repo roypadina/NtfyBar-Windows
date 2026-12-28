@@ -17,7 +17,7 @@ public class ConfigTests
         Assert.Equal("Ctrl+Alt+Shift+C", c.Publish.Hotkey);
         Assert.Null(c.Publish.LastTopicId);
         Assert.Equal(AppConfig.DefaultDownloadDir, c.DownloadDir);
-        Assert.False(c.LaunchAtLogin);
+        Assert.True(c.LaunchAtLogin);
     }
 
     [Fact]
@@ -50,7 +50,7 @@ public class ConfigTests
         Assert.Equal("Desk", c.Publish.Title);
         Assert.Equal("Win+V", c.Publish.Hotkey);
         Assert.Equal(AppConfig.DefaultDownloadDir, c.DownloadDir);
-        Assert.False(c.LaunchAtLogin);
+        Assert.True(c.LaunchAtLogin);
     }
 
     [Theory]

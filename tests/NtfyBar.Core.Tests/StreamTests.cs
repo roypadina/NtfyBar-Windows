@@ -18,7 +18,7 @@ public class StreamParsingTests
         Assert.Equal(("abc", 1700000000L, "message", "example-topic", "Laptop", "photo.jpg", 4), (m.Id, m.Time, m.Event, m.Topic, m.Title, m.Message, m.PriorityValue));
         Assert.Equal(["ntfybar-win", "x"], m.Tags);
         Assert.Equal(2, m.Actions.Count);
-        Assert.Equal(new NtfyAction("copy", "Copy", null, "hi"), m.Actions[0]);
+        Assert.Equal(new NtfyAction("copy", "Copy", null, "hi") { Id = "a1", Clear = true }, m.Actions[0]);
         Assert.Equal(new NtfyAttachment("photo.jpg", "https://ntfy.example/file/abc.jpg", "image/jpeg", 12345, 1700010800), m.Attachment);
     }
 

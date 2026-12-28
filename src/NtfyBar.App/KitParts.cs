@@ -133,11 +133,15 @@ internal sealed class KitParts : IDisposable
 
     public PDMenuEntry SupportEntry() => new("Support on Ko-fi ☕", () => model.LeavePanel(Cards.OpenTip));
 
-    internal static SupportReceipt Receipt(int deliveries, int actions, DateTimeOffset? since) =>
-        new($"{Format(deliveries)} notifications{(since is { } date ? $" since {SupportReceipt.Date(date)}" : "")}.\nStraight to your PC.",
-            actions > 0 ? [("Notifications delivered", Format(deliveries)), ("Actions taken", Format(actions))]
-                : [("Notifications delivered", Format(deliveries))],
-            "If NtfyBar saves you time, tip a coffee on Ko-fi.", "This appears only occasionally.");
+    internal static SupportReceipt Receipt(int deliveries, int actions, DateTimeOffset? since)
+    {
+        List<(string Label, string Value)> lines = [("Notifications delivered", Format(deliveries))];
+        if (actions > 0) lines.Add(("Actions taken", Format(actions)));
+        lines.Add(("Price paid", "$0.00"));
+        return new($"{Format(deliveries)} notifications{(since is { } date ? $" since {SupportReceipt.Date(date)}" : "")}.\nStraight to your PC. 🎯", lines,
+            "NtfyBar is free, open source and made by one person. Tip the human behind the bell?",
+            "I only ask after you handle a notification — at most 3× a year.");
+    }
 
     private static string Format(int value) => value.ToString("N0", CultureInfo.CurrentCulture);
 

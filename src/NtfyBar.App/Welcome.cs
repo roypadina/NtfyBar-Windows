@@ -114,7 +114,7 @@ internal static class Welcome
                 Point(PDGlyph.File, "Send files", "Click the bell, then Publish, and drop them there."),
                 new PDGroup("", start)),
             [new PDButton("Open Settings", () => { close(); model.ShowSettings("Topics"); }, "More topics, and what each one does"), new PDButton("Done", close, "Close this window (Enter)", PDButtonKind.Filled) { IsDefault = true, IsCancel = true }],
-            leading: addTopic is null ? null : new PDButton("Add a Topic…", addTopic, "Set up another topic"),
+            leading: addTopic is null ? null : new PDButton("Add a Topic…", addTopic, "Set up another topic") { HorizontalAlignment = HorizontalAlignment.Left },
             sign: new Image { Source = PDLook.AppIcon, Width = 52, Height = 52, VerticalAlignment = VerticalAlignment.Top });
     }
 }

@@ -59,7 +59,7 @@ public class SystemTests
         using var app = new AppFixture();
         var topic = app.Config.Topics[0];
         var now = DateTimeOffset.Now;
-        app.Model.Recent.Add(new IncomingMessage(topic.ServerId, topic, new NtfyMessage { Id = "last", Time = now.ToUnixTimeSeconds(), Event = "message", Message = "Lock the door" },
+        app.Model.Engine.History.Add(new IncomingMessage(topic.ServerId, topic, new NtfyMessage { Id = "last", Time = now.ToUnixTimeSeconds(), Event = "message", Message = "Lock the door" },
             ClipKind.Text, Handling.Live, false, now));
         app.Model.Dispose();
         Assert.Contains(app.Store.LoadRecent(app.Config), item => item.Text == "Lock the door");

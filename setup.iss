@@ -7,5 +7,6 @@
 #define Publisher "Roy Padina"
 #define RepoUrl "https://github.com/roypadina/NtfyBar-Windows"
 #define DataDir "{userappdata}\NtfyBar"
+#define LogDir "{localappdata}\NtfyBar"
 #define SettingsFiles "config.json;rules.json"
 #include "external\PadinaDesignSystem\windows\Setup\padina.iss"

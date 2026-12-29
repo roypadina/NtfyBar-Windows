@@ -62,7 +62,7 @@ The Windows and Mac apps use the same clipboard protocol and can share message p
 
 ## Uninstall
 
-Open **Windows Settings › Apps › Installed apps › NtfyBar › Uninstall**. Setup closes NtfyBar and removes its startup entry, Explorer Send to shortcut and notification registration. Your settings, messages and downloaded files stay on the PC. To remove them yourself, delete the NtfyBar data folders above and your configured download folder.
+Open **Windows Settings › Apps › Installed apps › NtfyBar › Uninstall**. Setup closes NtfyBar and removes its startup entry, Explorer Send to shortcut and notification registration. It also asks whether to delete everything NtfyBar has saved on this PC. **Yes** removes both NtfyBar folders above: settings, sign-ins, message history, plugins and logs. A file that another program has open goes at the next sign-in. **No** keeps them for a later installation. Files you received stay in your download folder either way.
 
 ## Build, test and take pictures
 

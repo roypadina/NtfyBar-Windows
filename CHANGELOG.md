@@ -16,7 +16,7 @@
 - Preview a draft topic plan locally and check read access from the Servers page.
 - Copy text or open links and files from Windows notification buttons.
 - Send from the clipboard with a global shortcut, or send files through Explorer or `--send`.
-- Install and uninstall NtfyBar from Windows, with settings, messages and downloads kept on uninstall.
+- Install and uninstall NtfyBar from Windows. Uninstall asks whether to delete everything NtfyBar saved, logs included, or to keep it. Received files always stay.
 - Check for updates from the tray or Settings, with optional automatic installation when the PC is idle.
 - Open the NtfyBar Guide for a tour of the panel, topics, clipboard sharing, sending and History.
 - Report a bug or request a feature from NtfyBar, with optional app and system details.

@@ -18,6 +18,8 @@ public class SetupTests
         Assert.Contains("#define AppExe \"NtfyBar.exe\"", script);
         Assert.Contains("#define AppFolder \"NtfyBar\"", script);
         Assert.Contains("#define DataDir \"{userappdata}\\NtfyBar\"", script);
+        Assert.Contains("#define LogDir \"{localappdata}\\NtfyBar\"", script);
+        Assert.Equal(["NtfyBar", "logs"], Path.GetRelativePath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), FileLog.DefaultDirectory).Split(Path.DirectorySeparatorChar));
         Assert.Contains("#define SettingsFiles \"config.json;rules.json\"", script);
     }
 }

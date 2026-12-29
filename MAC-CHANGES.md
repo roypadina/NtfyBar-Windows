@@ -23,11 +23,11 @@ pin `external/NtfyBar` has passed one. States: `to do`, `done` and the commit he
 | The Mac app in Simplified Chinese: every text can be translated, the Chinese, dates in the language of the app | `eac5c21`, `92c5b19` | 2026-12-29 | not for Windows: for now, the maintainer's decision |
 | An unsent report keeps its choices, and is stored at every edit | `e5d5c57` | 2026-12-29 | done `1f77524` |
 | Version number, release texts, Guide pages and the README of 1.17.0 | `536cce0` | 2026-12-29 | not for Windows: the Mac app's own |
-| Sender name and device tag as fields in Settings | `43526ab` | 2026-12-30 | done `5cd4bfb`, `ca75ee6` |
+| Sender name and device tag as fields in Settings | `43526ab` | 2026-12-30 | done `ca75ee6` |
 | What was sent from here is stored as sent, has its own sign and is never unread; "Sent" in the Recent menu | `43526ab` | 2026-12-30 | done `da6a4a3` |
-| Files that arrive together show one notice; a failed download is reported | `43526ab` | 2026-12-30 | done `1e9c277`, `76d8eda` |
-| A download folder of your choice, opened from the menu | `43526ab` | 2026-12-30 | done `5cd4bfb`, `76d8eda` |
+| Files that arrive together show one notice; a failed download is reported | `43526ab` | 2026-12-30 | done `76d8eda` |
+| A download folder of your choice, opened from the menu | `43526ab` | 2026-12-30 | done `76d8eda` |
 | Send with NtfyBar in Finder (Windows: Send to) opens Publish; `--topic` and `--send` on the command line | `43526ab` | 2026-12-30 | done `7b71cef` |
-| Test Connection, Show Log, pictures in pop-ups, search by topic and file name, Copy and Open per message, Mute and a plan per priority on the topic page, a notice when a server refuses | `43526ab` | 2026-12-30 | done `1e9c277`, `288750e`, `62d9fc0`, `da6a4a3` |
+| Test Connection, Show Log, pictures in pop-ups, search by topic and file name, Copy and Open per message, Mute and a plan per priority on the topic page, a notice when a server refuses | `43526ab` | 2026-12-30 | done `da6a4a3` |
 | Where the Mac went further: a typed title stays on a sent message, a test never names topics to an address that is not saved yet, a redirect has its own notice text, the same words from another device are not taken for our own, files with one name that arrive together are all kept, Open starts only harmless file types | `43526ab` | 2026-12-30 | no answer yet |
 | Tests of the command line port | `c6fbdaa`, `7840c88` | 2026-12-30 | not for Windows: tests of the Mac app's own code |

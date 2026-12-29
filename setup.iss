@@ -2,6 +2,7 @@
 #define AppSlug "ntfybar-windows"
 #define AppFolder "NtfyBar"
 #define AppExe "NtfyBar.exe"
+#define AppIcon "src\NtfyBar.App\Resources\NtfyBar.ico"
 #define AppId "{30F07E26-988D-42D2-9E1F-D135E224BC57}"
 #define Publisher "Roy Padina"
 #define RepoUrl "https://github.com/roypadina/NtfyBar-Windows"

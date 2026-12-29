@@ -26,6 +26,54 @@ public class SetupTests
 
 public class KitTests
 {
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void SendToComesBackOnlyIfItWasOnAndDataWasKept(bool wasOn, bool hasData) => Run(() =>
+    {
+        var folder = Directory.CreateTempSubdirectory("ntfybar-send-to-test-").FullName;
+        try
+        {
+            var data = Path.Combine(folder, "data");
+            var shortcut = Path.Combine(folder, "Example.lnk");
+            if (hasData) Directory.CreateDirectory(data);
+            if (wasOn) File.WriteAllText(shortcut, "");
+
+            Cleanup.RemoveSendTo(data, shortcut);
+            Assert.False(File.Exists(shortcut));
+            Assert.Equal(hasData, Directory.Exists(data));
+            var app = KitParts.AppFor(data);
+            var store = KitStore.For(app);
+            Assert.Equal(wasOn && hasData, store.Node("sendTo") is not null);
+
+            Shell.RestoreSendTo(store, shortcut, NullLog.Instance);
+            Assert.Equal(wasOn && hasData, File.Exists(shortcut));
+            Assert.Null(KitStore.For(app).Node("sendTo"));
+            Assert.Equal(hasData, Directory.Exists(data));
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    });
+
+    [Fact]
+    public void FailedSendToRestoreKeepsTheValueAndLogsOnce() => Run(() =>
+    {
+        var folder = Directory.CreateTempSubdirectory("ntfybar-send-to-test-").FullName;
+        try
+        {
+            var app = KitParts.AppFor(folder);
+            var store = KitStore.For(app);
+            store.Set("sendTo", true);
+            var log = new FileLog(folder);
+
+            Shell.RestoreSendTo(store, Path.Combine(folder, "missing", "Example.lnk"), log);
+
+            Assert.NotNull(KitStore.For(app).Node("sendTo"));
+            Assert.Contains("Send To shortcut could not be restored", Assert.Single(File.ReadAllLines(log.CurrentPath)));
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    });
+
     [Fact]
     public void SecondStartsAndToastCallbacksWaitForTheModel() => Run(() =>
     {

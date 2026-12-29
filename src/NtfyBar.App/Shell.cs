@@ -9,6 +9,7 @@ namespace NtfyBar.App;
 /// <summary>Explorer, autostart and Send To integration. Everything is per user (HKCU, %APPDATA%): no admin rights.</summary>
 internal static class Shell
 {
+    internal const string SendToKey = "sendTo";
     private static string ExePath => Environment.ProcessPath ?? throw new InvalidOperationException("no process path");
 
     public static string SendToShortcut =>
@@ -31,22 +32,35 @@ internal static class Shell
 
     public static bool SendToExists => File.Exists(SendToShortcut);
 
+    internal static void RestoreSendTo(KitStore store, string shortcut, ILog log)
+    {
+        if (store.Node(SendToKey) is null) return;
+        try { SetSendTo(true, shortcut); }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            log.Warn($"Send To shortcut could not be restored ({e.GetType().Name})");
+            return;
+        }
+        store.Remove(SendToKey);
+    }
+
     /// <summary>
     /// Creates or removes <c>SendTo\NtfyBar.lnk</c> → <c>NtfyBar.exe --send</c>; Explorer appends the
     /// selected files. WScript.Shell COM writes the .lnk (fewer lines than IShellLink interop).
     /// </summary>
-    public static void SetSendTo(bool on)
+    public static void SetSendTo(bool on, string? shortcut = null)
     {
+        shortcut ??= SendToShortcut;
         if (!on)
         {
-            File.Delete(SendToShortcut);
+            File.Delete(shortcut);
             return;
         }
         var type = Type.GetTypeFromProgID("WScript.Shell") ?? throw new COMException("WScript.Shell is not available");
         dynamic shell = Activator.CreateInstance(type)!;
         try
         {
-            dynamic link = shell.CreateShortcut(SendToShortcut);
+            dynamic link = shell.CreateShortcut(shortcut);
             try
             {
                 link.TargetPath = ExePath;

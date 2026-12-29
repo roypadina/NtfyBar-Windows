@@ -34,6 +34,8 @@ jobs:
       - name: Windows tests
         timeout-minutes: 5
         run: dotnet test tests/NtfyBar.App.Tests -c Release --no-build
+        env:
+          NTFYBAR_PICTURES: ${{ github.workspace }}\pictures
 
       - name: Plugin worker of the published app
         timeout-minutes: 5

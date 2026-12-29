@@ -35,6 +35,7 @@
 
 ### Fixed
 
+- File Explorer's Send to entry comes back after reinstalling if you kept your data and had it turned on.
 - A saved sign-in is only used for the server it was saved for. After the address changes, Settings asks for it again.
 - A rule whose topics cannot be read, or whose only topic was removed, never applies to every topic. Turned on again, it waits until you choose its topics.
 - Unsaved work survives a quit or an update: a message in Publish, unsaved edits in Settings and a report you were writing are back at the next start. A password or token you had not saved yet has to be typed again.

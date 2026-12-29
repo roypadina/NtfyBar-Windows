@@ -297,7 +297,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     }
 
     public bool SetAutostart(bool on) => TrySystem("Start with Windows", () => Shell.SetAutostart(on));
-    public bool SetSendTo(bool on) => TrySystem("the Send To menu", () => Shell.SetSendTo(on));
+    public bool SetSendTo(bool on) => TrySystem("the Send To menu", () => Kit.SetSendTo(on));
 
     private bool TrySystem(string what, Action action, bool quiet = false)
     {

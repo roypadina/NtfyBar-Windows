@@ -16,6 +16,7 @@ internal sealed class KitParts : IDisposable
 
     private readonly AppModel model;
     private readonly KitStore store;
+    private readonly bool preview;
     private readonly DispatcherTimer hourly = new() { Interval = TimeSpan.FromHours(1) };
     private readonly DispatcherTimer calm = new() { Interval = TimeSpan.FromSeconds(5) };
     private UpdateWindow? updateWindow;
@@ -24,7 +25,8 @@ internal sealed class KitParts : IDisposable
     public KitParts(AppModel model, bool preview, KitApp? pictureApp)
     {
         this.model = model;
-        App = pictureApp ?? KitApp.From(typeof(KitParts).Assembly, "NtfyBar", Slug, Repository, model.DataFolder);
+        this.preview = preview;
+        App = pictureApp ?? AppFor(model.DataFolder);
         store = preview ? new KitStore(null) : KitStore.For(App);
         Updater = new(App, store, UpdateWindow.Host(Application.Current, () => model.BusyWith ?? Cards?.Report.BusyWith, model.FinishWork, model.Quit));
         Usage = new(App, store, Build, () => Updater.ForUsageData, KitApps.UninstallKeys,
@@ -39,6 +41,8 @@ internal sealed class KitParts : IDisposable
     }
 
     public KitApp App { get; }
+    internal static KitApp AppFor(string dataFolder) =>
+        KitApp.From(typeof(KitParts).Assembly, "NtfyBar", Slug, Repository, dataFolder);
     public Updater Updater { get; }
     public UsageData Usage { get; }
     public Guide Guide { get; }
@@ -57,8 +61,16 @@ internal sealed class KitParts : IDisposable
 
     public void MarkWelcomeShown() => store.Set(Welcome, true);
 
+    public void SetSendTo(bool on)
+    {
+        Shell.SetSendTo(on);
+        if (store.Node(Shell.SendToKey) is not null) store.Remove(Shell.SendToKey);
+    }
+
     public async Task Begin(StartOptions options, bool ranBefore)
     {
+        if (!preview)
+            Shell.RestoreSendTo(store, Shell.SendToShortcut, model.Log);
         var now = DateTimeOffset.UtcNow;
         if (store.Date(Installed) is null) store.Set(Installed, now);
         if (!options.Quiet) updateWindow = new(Updater);

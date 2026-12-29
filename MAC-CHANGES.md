@@ -15,6 +15,7 @@ pin `external/NtfyBar` has passed one. States: `to do`, `done` and the commit he
 | After a partial send only the rest is left to send; what is added during a send stays | `11a7284`, `ab73c37` | 2026-12-29 | done `74ead15` |
 | A rule with unreadable topics matches none; waiting commands are checked again before they start, survive a quit and keep the order of the messages; a half-edited settings file is not applied | `2a81959`, `ab73c37` | 2026-12-29 | done `74ead15` |
 | Plugins: cards and history follow the topic's present server, refused sends are reported, a removed source loses its permissions, a failed install keeps the old files, one bad marketplace entry is skipped | `2a81959`, `ab73c37` | 2026-12-29 | done `74ead15` |
-| A damaged message history is kept as a copy and a new one starts; the Mac app also tells the user its file name | `2a81959` | 2026-12-29 | no answer yet |
-| Unsent and unsaved work (Publish, Settings, a report) is back after a quit, not only held at an update | `11a7284`, `ab73c37` | 2026-12-29 | no answer yet |
-| A rule whose only topic was removed keeps that scope, so turning it on again does not apply it to every topic | `2a81959` | 2026-12-29 | no answer yet |
+| A damaged message history is kept as a copy and a new one starts; the Mac app also tells the user its file name | `2a81959` | 2026-12-29 | done `0cd82d9` |
+| Unsent and unsaved work (Publish, Settings, a report) is back after a quit, not only held at an update | `11a7284`, `ab73c37` | 2026-12-29 | done `0cd82d9` |
+| A rule whose only topic was removed keeps that scope, so turning it on again does not apply it to every topic | `2a81959` | 2026-12-29 | done `0cd82d9` |
+| Version number, release texts and the README of 1.16.3 | `e05ff47`, `ef139d9` | 2026-12-29 | not for Windows: the Mac app's own |

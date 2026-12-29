@@ -36,6 +36,7 @@ jobs:
         run: dotnet test tests/NtfyBar.App.Tests -c Release --no-build
 
       - name: Pictures
+        if: ${{ !cancelled() }}  # also when a test failed: the picture often shows why
         timeout-minutes: 5
         run: dotnet run --project tools/Pictures -c Release --no-build -- pictures
 

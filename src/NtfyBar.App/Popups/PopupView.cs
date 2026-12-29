@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
@@ -29,6 +30,7 @@ internal sealed class PopupView(
     Action pin) : UserControl
 {
     internal const double PreferredWidth = 520;
+    private const string StackGlyph = "\uE7C4";
 
     protected override AutomationPeer OnCreateAutomationPeer() => new FrameworkElementAutomationPeer(this);
 
@@ -51,6 +53,7 @@ internal sealed class PopupView(
         var newest = feed.Items.Last();
         var style = feed.Mode == PopupMode.Single ? newest.Style : AlertStyle.Thread;
         var compact = style is AlertStyle.Capsule or AlertStyle.Island;
+        if (style == AlertStyle.Island && !compactOpen) Width = Math.Min(Width, 420);
         var hero = style == AlertStyle.Island || feed.Mode == PopupMode.Block;
         FrameworkElement? header = null;
         FrameworkElement? body = null;
@@ -61,14 +64,17 @@ internal sealed class PopupView(
             {
                 header = CompactHeader(entry, style, compactOpen);
                 if (compactOpen)
-                    body = V(6, Details(entry), Actions(entry, includeDismiss: style == AlertStyle.Island,
-                        skip: style == AlertStyle.Capsule ? Primary(entry.Content)?.Id : null));
+                    body = V(6, style == AlertStyle.Island ? Said(entry.Content.Title, PDFont.Title, wrap: true) : null,
+                        Details(entry), Actions(entry, includeDismiss: style == AlertStyle.Island,
+                            skip: style == AlertStyle.Capsule ? Primary(entry.Content)?.Id : null,
+                            skipCopy: style == AlertStyle.Capsule));
             }
             else
             {
                 var c = entry.Content;
                 var plain = style == AlertStyle.Thread;
-                header = Fill(Said(c.Header, PDFont.BodyStrong, wrap: true).Heading(2),
+                header = Fill(Said(c.Header, plain ? PDFont.BodyStrong : PDFont.Meta,
+                        plain ? PDColor.Ink : PDColor.SecondaryInk, wrap: plain).Heading(2),
                     left: H(7, Source(), plain ? null : Signal(c, filled: true)).Margin(0, 0, 7),
                     right: H(4, plain ? Signal(c) : null, Time(c), plain ? Copy(entry) : null,
                         plain || !c.Buttons.Any(IsDismiss) ? Close(entry) : null));
@@ -77,7 +83,7 @@ internal sealed class PopupView(
             }
 
             header.Margin(13, 7, 10, body is null ? 7 : 4);
-            body?.Margin(13, 0, 12, 12);
+            body?.Margin(13, 0, 12, 9);
         }
         else if (feed.Mode == PopupMode.Thread)
         {
@@ -93,7 +99,7 @@ internal sealed class PopupView(
         {
             var urgent = feed.Items.Count(e => e.Content.Urgency == PopupUrgency.Urgent);
             var words = $"{feed.Count} messages" + (urgent > 0 ? $" · {urgent} urgent" : "");
-            header = Fill(Text(words, PDFont.BodyStrong).Heading(2), left: Source().Margin(0, 0, 7),
+            header = Fill(Text(words, PDFont.BodyStrong).Heading(2), left: H(7, Source(), Icon(StackGlyph, 12, PDColor.SecondaryInk)).Margin(0, 0, 7),
                 right: new PDButton("Dismiss All", dismissAll, "Dismiss every message", small: true) { Focusable = false })
                 .Margin(13, 6, 8, 6);
             var list = V(4, [.. feed.VisibleRows.Select(e => Row(feed, e))]);
@@ -105,7 +111,7 @@ internal sealed class PopupView(
                 list.Children.Add(new PDButton(label, openHistory, "Open History", small: true)
                 { Focusable = false, HorizontalAlignment = HorizontalAlignment.Left });
             }
-            if (feed.Threads().ToArray() is { Length: > 0 } groups) list.Children.Add(Thread(groups, includeFirstTopic: true));
+            if (feed.Threads().ToArray() is { Length: > 0 } groups) list.Children.Add(Thread(groups, includeFirstTopic: true, mixed: true));
             body = list.Margin(7, 0, 7, 7);
         }
 
@@ -150,16 +156,28 @@ internal sealed class PopupView(
     {
         var c = entry.Content;
         var capsule = style == AlertStyle.Capsule;
-        var primary = capsule ? Primary(c) : null;
-        var words = V(0, c.Title == c.Header ? null : Said(c.Header, PDFont.Small, PDColor.SecondaryInk, wrap: open),
-            Said(c.Title, PDFont.SmallStrong, wrap: open, lines: open ? 0 : 2));
+        var left = H(6, Source(), Signal(c, filled: true)).Margin(0, 0, 7);
+        if (!capsule)
+        {
+            var label = open ? Said(c.Header, PDFont.Meta, PDColor.SecondaryInk)
+                : Said(c.Title, PDFont.BodyStrong, lines: 2);
+            return Fill(Click(label, pin, open ? "Collapse" : "Show message"),
+                left: left, right: Time(c)?.Margin(8));
+        }
+
+        var primary = Primary(c);
+        var meta = c.Title != c.Header ? Topic(c.Header, open) : null;
+        var time = Time(c);
+        var topicAndTime = time is null ? meta : meta is null ? time
+            : Fill(meta, right: time.Margin(5));
+        if (topicAndTime is not null) topicAndTime.HorizontalAlignment = HorizontalAlignment.Left;
+        var words = V(0, topicAndTime,
+            Said(c.Title, PDFont.BodyStrong, wrap: open, lines: open ? 0 : 2));
         return Fill(Click(words, pin, open ? "Collapse" : "Show message"),
-            left: H(6, Source(), Signal(c, filled: true)).Margin(0, 0, 7),
-            right: H(5, Time(c),
-                primary is not null ? ActionButton(entry, primary, primary.Style == PopupButtonStyle.Prominent) : null,
-                capsule && !open && primary?.Id != QuietCopy(c)?.Id ? Copy(entry) : null,
-                capsule ? primary?.Action is Core.PopupAction.Dismiss ? null : Close(entry)
-                    : open && c.Buttons.Any(IsDismiss) ? null : Close(entry)));
+            left: left,
+            right: H(5, primary is not null ? ActionButton(entry, primary, primary.Style == PopupButtonStyle.Prominent) : null,
+                primary?.Action is Core.PopupAction.Dismiss ? null : Close(entry),
+                primary?.Id != QuietCopy(c)?.Id ? Copy(entry, pill: true) : null).Margin(7));
     }
 
     private FrameworkElement Row(PopupFeed feed, PopupFeed.Entry entry)
@@ -168,38 +186,101 @@ internal sealed class PopupView(
         var s = state(entry);
         var open = feed.IsOpen(entry) || s.Feedback?.Failed == true || s.Running is not null;
         var toggle = feed.CanToggle(entry);
-        var title = V(0, c.Title == c.Header ? null : Said(c.Header, PDFont.Small, PDColor.SecondaryInk, wrap: open),
+        var title = V(0, c.Title == c.Header ? null : Topic(c.Header, open),
             Said(c.Title, PDFont.BodyStrong, wrap: open, lines: open ? 0 : 2));
-        var label = Fill(title, left: H(6, toggle ? Icon(open ? PDGlyph.Down : PDGlyph.Right, 10, PDColor.SecondaryInk) : null,
-            Signal(c, filled: true)).Margin(0, 0, 7));
+        title.VerticalAlignment = VerticalAlignment.Center;
+        var leading = H(7, toggle ? Icon(open ? PDGlyph.Down : PDGlyph.Right, 10, PDColor.SecondaryInk) : null,
+            Signal(c, filled: true)).Margin(0, 0, 7);
+        leading.Height = 28;
+        leading.VerticalAlignment = VerticalAlignment.Top;
+        var label = Fill(title, left: leading);
         FrameworkElement expansion = toggle ? Click(label, () => { if (feed.Toggle(c.Key)) refresh(); },
             $"{c.Header}: {c.Title}", open ? "Hides the message" : "Shows the message and its buttons") : label;
         var primary = Primary(c, includeDismiss: false);
-        var row = Fill(expansion, right: H(5, Time(c), !open && primary is not null ? ActionButton(entry, primary) : null,
+        var trailing = H(5, Time(c), !open && primary is not null ? ActionButton(entry, primary) : null,
             !open && c.Buttons.Count(b => !IsDismiss(b)) > 1
-                ? IconButton(PDGlyph.More, "More Actions", () => { if (feed.Toggle(c.Key)) refresh(); }) : null,
-            open ? Copy(entry) : null, Close(entry)));
-        return Surface(V(4, row, open ? Details(entry) : null,
-            open ? Actions(entry, includeDismiss: false, skip: QuietCopy(c)?.Id) : null), PDColor.Surface, PDRadius.Quote, 8, 4);
+                ? IconButton(PDGlyph.More, "More Actions", () => { if (feed.Toggle(c.Key)) refresh(); }, pill: true) : null,
+            open ? Copy(entry) : null, Close(entry)).Margin(12);
+        trailing.Height = 28;
+        trailing.VerticalAlignment = VerticalAlignment.Top;
+        var row = Fill(expansion, right: trailing);
+        var inset = toggle ? 17 : 0;
+        return Surface(V(4, row, open ? Details(entry).Margin(inset) : null,
+            open ? Actions(entry, includeDismiss: false, skipCopy: true)?.Margin(inset, 2) : null),
+            PDColor.Surface, PDRadius.Quote, 8, 5);
     }
 
-    private FrameworkElement Thread(IGrouping<(Guid? TopicId, string? Label), PopupFeed.Entry>[] groups, bool includeFirstTopic)
+    private static FrameworkElement Topic(string text, bool open)
+    {
+        var words = Said(text, PDFont.Small, PDColor.SecondaryInk, wrap: open);
+        return open ? words : new MiddleTopic(words, text);
+    }
+
+    private sealed class MiddleTopic : Decorator
+    {
+        private readonly TextBlock _text;
+        private readonly string _full;
+
+        internal MiddleTopic(TextBlock text, string full)
+        {
+            _text = text;
+            _full = full;
+            Child = text;
+        }
+
+        protected override Size MeasureOverride(Size constraint)
+        {
+            var text = _text;
+            var typeface = new Typeface(text.FontFamily, text.FontStyle, text.FontWeight, text.FontStretch);
+            var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+            text.Text = MiddleCut(_full, constraint.Width - text.Padding.Right, words =>
+                new FormattedText(words, CultureInfo.CurrentCulture, text.FlowDirection, typeface, text.FontSize, Brushes.Black, dpi)
+                    .WidthIncludingTrailingWhitespace);
+            return base.MeasureOverride(constraint);
+        }
+    }
+
+    internal static string MiddleCut(string words, double width, Func<string, double> measure)
+    {
+        if (measure(words) <= width || words.Length == 0) return words;
+        var boundaries = StringInfo.ParseCombiningCharacters(words);
+        var low = 0;
+        var high = boundaries.Length - 1;
+        var result = "…";
+        while (low <= high)
+        {
+            var count = (low + high) / 2;
+            var end = count / 2;
+            var shortened = words[..boundaries[count - end]] + "…" +
+                (end == 0 ? "" : words[boundaries[^end]..]);
+            if (measure(shortened) <= width)
+            {
+                result = shortened;
+                low = count + 1;
+            }
+            else high = count - 1;
+        }
+        return result;
+    }
+
+    private FrameworkElement Thread(IGrouping<(Guid? TopicId, string? Label), PopupFeed.Entry>[] groups, bool includeFirstTopic, bool mixed = false)
     {
         var result = V(5);
         for (var index = 0; index < groups.Length; index++)
         {
             var group = groups[index];
             if (index > 0) result.Children.Add(Hairline().Margin(0, 3));
-            if (index > 0 || includeFirstTopic) result.Children.Add(GroupName(group).Margin(7, 3));
+            if (index > 0 || includeFirstTopic) result.Children.Add(GroupName(group).Margin(10, 5, 0, 5));
             foreach (var entry in group)
             {
                 var c = entry.Content;
                 var title = c.Title != c.Header || c.Blocks.Count == 0 ? Said(c.Title, PDFont.BodyStrong, wrap: true) : null;
-                var side = H(4, Signal(c), Time(c), Copy(entry));
+                var side = H(4, Signal(c), Time(c), Copy(entry)).Margin(6, -5, 0, -5);
+                side.VerticalAlignment = VerticalAlignment.Top;
                 var details = Details(entry);
                 var top = Fill((UIElement?)title ?? details, right: side);
-                result.Children.Add(Surface(V(4, top, title is null ? null : details, Actions(entry, includeDismiss: false,
-                    skip: QuietCopy(c)?.Id)), PDColor.Soft, PDRadius.Quote, 8, 4));
+                result.Children.Add(Surface(V(3, top, title is null ? null : details, Actions(entry, includeDismiss: false,
+                    skipCopy: true)?.Margin(0, 4)), mixed ? PDColor.Surface : PDColor.Soft, PDRadius.Quote, 9, 8));
             }
         }
         return result;
@@ -211,27 +292,60 @@ internal sealed class PopupView(
         return new PopupDetails(entry.Content, b => run(entry, b)).Draw(s.Expanded, () => { s.Expanded = !s.Expanded; refresh(); }, s.Picture);
     }
 
-    private FrameworkElement? Actions(PopupFeed.Entry entry, bool includeDismiss, string? skip = null)
+    private FrameworkElement? Actions(PopupFeed.Entry entry, bool includeDismiss, string? skip = null, bool skipCopy = false)
     {
         var c = entry.Content;
         var s = state(entry);
         // Keep one primary even when a plugin supplied several.
         var primary = c.Buttons.FirstOrDefault(b => b.Style == PopupButtonStyle.Prominent);
-        var buttons = c.Buttons.Where(b => b.Id != skip && (!IsDismiss(b) || includeDismiss))
+        var copy = skipCopy ? QuietCopy(c) : null;
+        var buttons = c.Buttons.Where(b => b.Id != skip && b != copy && (!IsDismiss(b) || includeDismiss))
             .OrderBy(b => IsDismiss(b) ? 2 : ReferenceEquals(b, primary) ? 0 : 1).ToArray();
         if (buttons.Length == 0) return null;
         var other = buttons.Where(b => !IsDismiss(b)).ToArray();
-        var hasOverflow = other.Length > 3;
-        var shown = hasOverflow && !s.MoreActions ? other.Take(2) : other;
-        var controls = shown.Select(b => (UIElement)ActionButton(entry, b, ReferenceEquals(b, primary))).ToList();
-        if (hasOverflow)
-            controls.Add(new PDButton(s.MoreActions ? "Less" : "More", () => { s.MoreActions = !s.MoreActions; refresh(); },
-                "More actions", small: true) { Focusable = false });
-
-        var bar = new PDFlow(6, [.. controls]);
+        var controls = other.Select(b => ActionButton(entry, b, ReferenceEquals(b, primary))).ToArray();
+        var more = new PDButton(s.MoreActions ? "Less" : "More", () => { s.MoreActions = !s.MoreActions; refresh(); },
+            "More actions", small: true) { Focusable = false };
+        var bar = new FittingActions(controls, more, s.MoreActions);
         return buttons.FirstOrDefault(IsDismiss) is { } close
             ? Fill(bar, right: ActionButton(entry, close, ReferenceEquals(close, primary)).Margin(8))
             : bar;
+    }
+
+    private sealed class FittingActions(PDButton[] actions, PDButton more, bool expanded) : Decorator
+    {
+        private int _shown = -1;
+
+        protected override Size MeasureOverride(Size constraint)
+        {
+            const double gap = 6;
+            var unbounded = new Size(double.PositiveInfinity, double.PositiveInfinity);
+            foreach (var action in actions) action.Measure(unbounded);
+            more.Measure(unbounded);
+            var widths = actions.Select(a => a.DesiredSize.Width).ToArray();
+            var shown = FittingActionCount(widths, more.DesiredSize.Width, gap, constraint.Width);
+            if (shown != _shown)
+            {
+                if (Child is Panel old) old.Children.Clear();
+                var controls = (expanded ? actions : actions.Take(shown)).Cast<UIElement>().ToList();
+                if (shown < actions.Length) controls.Add(more);
+                Child = new PDFlow(gap, [.. controls]);
+                _shown = shown;
+            }
+            return base.MeasureOverride(constraint);
+        }
+    }
+
+    private static int FittingActionCount(IReadOnlyList<double> widths, double more, double gap, double available)
+    {
+        if (widths.Sum() + Math.Max(0, widths.Count - 1) * gap <= available) return widths.Count;
+        var shown = 0;
+        while (shown < widths.Count && more + widths[shown] + gap <= available)
+        {
+            more += widths[shown] + gap;
+            shown++;
+        }
+        return shown;
     }
 
     private PDButton ActionButton(PopupFeed.Entry entry, PopupContent.Button b, bool filled = false)
@@ -247,14 +361,14 @@ internal sealed class PopupView(
 
     internal static PDButton MakeActionButton(PopupContent content, PopupContent.Button b, Action run, bool filled, bool keyboard)
     {
-        var kind = filled ? PDButtonKind.Filled : b.Style == PopupButtonStyle.Destructive ? PDButtonKind.Danger : PDButtonKind.Quiet;
+        var kind = filled ? PDButtonKind.Filled : PDButtonKind.Quiet;
         var tip = b.SenderHost is { } host ? $"From the message: {host}" : "";
         var button = new PDButton("", run, tip, kind, small: true) { Focusable = keyboard, MaxWidth = 220 };
         SetActionLabel(button, b, b.Label);
         if (filled)
         {
             button.Color(Control.BackgroundProperty, SignalColor(content));
-            button.Color(Control.ForegroundProperty, content.Accent == PopupAccent.Success ? PDColor.CircleInk : Theme.OnSignal);
+            button.Color(Control.ForegroundProperty, Theme.OnSignal);
         }
         return button;
     }
@@ -266,12 +380,12 @@ internal sealed class PopupView(
         button.Named(b.SenderHost is { } sender ? $"{label}, {(b.Action is Core.PopupAction.Http ? "request to" : "link to")} {sender}" : label);
     }
 
-    private FrameworkElement? Copy(PopupFeed.Entry entry)
+    private FrameworkElement? Copy(PopupFeed.Entry entry, bool pill = false)
     {
         if (QuietCopy(entry.Content) is not { } button) return null;
         var s = state(entry);
         if (s.FeedbackId == button.Id || s.Running?.Id == button.Id) return ActionButton(entry, button);
-        var copy = IconButton(PDGlyph.Copy, "Copy the message", () => run(entry, button));
+        var copy = IconButton(PDGlyph.Copy, "Copy the message", () => run(entry, button), pill);
         copy.IsEnabled = s.Running is null;
         return copy;
     }
@@ -292,12 +406,12 @@ internal sealed class PopupView(
             Padding = new Thickness(0), HorizontalContentAlignment = HorizontalAlignment.Stretch,
         }.Named(name, help);
 
-    private static PDButton IconButton(string glyph, string name, Action run)
+    private static PDButton IconButton(string glyph, string name, Action run, bool pill = false)
     {
-        var button = PDButton.OnlyIcon(glyph, name, run, PDButtonKind.OnHero, 12)
-            .Color(Control.ForegroundProperty, PDColor.SecondaryInk);
+        var button = PDButton.OnlyIcon(glyph, name, run, pill ? PDButtonKind.Quiet : PDButtonKind.OnHero, 12);
+        if (!pill) button.Color(Control.ForegroundProperty, PDColor.SecondaryInk);
         button.Focusable = false;
-        button.Width = 24;
+        button.Width = pill ? 34 : 24;
         return button;
     }
 
@@ -329,12 +443,9 @@ internal sealed class PopupView(
         if (filled)
         {
             var pill = new PDPill(word, glyph, Role(c), filled: true);
-            if (c.Accent != PopupAccent.Success)
-            {
-                pill.Color(Border.BackgroundProperty, ink);
-                foreach (FrameworkElement child in ((PDStack)pill.Child).Children)
-                    child.Color(TextBlock.ForegroundProperty, Theme.OnSignal);
-            }
+            pill.Color(Border.BackgroundProperty, ink);
+            foreach (FrameworkElement child in ((PDStack)pill.Child).Children)
+                child.Color(TextBlock.ForegroundProperty, Theme.OnSignal);
             return pill;
         }
         return H(4, Icon(glyph, 11, ink), Text(word, PDFont.SmallStrong, PDColor.SecondaryInk));
@@ -361,7 +472,7 @@ internal sealed class PopupView(
     {
         PopupAccent.Critical => Theme.Critical,
         PopupAccent.Warning => Theme.Warning,
-        PopupAccent.Success => PDColor.RoleCircle(PDRole.Ready),
+        PopupAccent.Success => Theme.Success,
         _ => Theme.Info,
     };
 }

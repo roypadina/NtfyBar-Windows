@@ -81,16 +81,16 @@ internal sealed partial class SettingsWindow
                 s => { plan.SetGroup(high, draft.Band(high ? 5 : 3) with { Sound = s.Length == 0 ? null : s }); touch(); });
         }
 
-        PDLine CustomRow(int priority)
+        PDBlock CustomRow(int priority)
         {
             var band = draft.Band(priority);
             var word = PopupContent.PriorityInfo(priority).Word;
-            return new PDLine($"{word} · {priority}", control: new PDFlow(5,
-                PlanCell($"{word}: Show", ShowOptions, band.Show, show => { plan.SetBand(priority, draft.Band(priority) with { Show = show }); refresh(); }, 146),
+            return new PDBlock(V(5, Text($"{word} · {priority}", PDFont.BodyStrong), new PDFlow(5,
+                PlanCell($"{word}: Show", ShowOptions, band.Show, show => { plan.SetBand(priority, draft.Band(priority) with { Show = show }); refresh(); }, 190),
                 PlanCell($"{word}: Close after", Durations(band.TimeoutSec), band.TimeoutSec,
-                    n => { plan.SetBand(priority, draft.Band(priority) with { TimeoutSec = n }); touch(); }, 78, band.ShowsPopup && draft.Popup.Card is null),
+                    n => { plan.SetBand(priority, draft.Band(priority) with { TimeoutSec = n }); touch(); }, 86, band.ShowsPopup && draft.Popup.Card is null),
                 PlanCell($"{word}: Sound", SoundOptions(band.Sound), band.Sound ?? "",
-                    s => { plan.SetBand(priority, draft.Band(priority) with { Sound = s.Length == 0 ? null : s }); touch(); }, 102)));
+                    s => { plan.SetBand(priority, draft.Band(priority) with { Sound = s.Length == 0 ? null : s }); touch(); }, 128))));
         }
 
         static IEnumerable<(int, string)> Durations(int current) => Timeouts.Append(current).Distinct().Select(n => (n, Duration(n)));
@@ -102,14 +102,20 @@ internal sealed partial class SettingsWindow
     private static ComboBox PlanCell<T>(string title, IEnumerable<(T Value, string Words)> options,
         T selected, Action<T> change, double width, bool enabled = true)
     {
-        var box = new ComboBox { Width = width, IsEnabled = enabled }.Named(title);
+        var box = new ComboBox { Width = width, MinWidth = 0, IsEnabled = enabled }.Named(title);
         foreach (var (value, words) in options)
         {
             var item = new ComboBoxItem { Content = words, Tag = value };
             box.Items.Add(item);
             if (EqualityComparer<T>.Default.Equals(value, selected)) box.SelectedItem = item;
         }
-        box.SelectionChanged += (_, _) => { if (box.SelectedItem is ComboBoxItem { Tag: T value }) change(value); };
+        box.ToolTip = (box.SelectedItem as ComboBoxItem)?.Content;
+        box.SelectionChanged += (_, _) =>
+        {
+            if (box.SelectedItem is not ComboBoxItem { Tag: T value } item) return;
+            box.ToolTip = item.Content;
+            change(value);
+        };
         return box;
     }
 

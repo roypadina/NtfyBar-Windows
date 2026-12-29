@@ -210,7 +210,7 @@ public sealed class RulesSettingsTests
         Find<TextBox>(group, "Message").Text = "Now match me";
         Click(group, "Try it");
         Assert.Contains("Publish message · Workshop", Words(group));
-        Assert.Empty(app.Server.Requests);
+        Assert.Empty(app.Sent);
         Assert.Equal(0, engine.Commands.Pending(topic.Id));
         Assert.Same(newest, Assert.Single(engine.History.Items));
         Assert.Equal(stored, File.ReadAllText(app.Store.RulesPath));

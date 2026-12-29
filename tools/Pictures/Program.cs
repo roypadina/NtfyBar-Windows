@@ -89,7 +89,7 @@ internal static class Program
         ("welcome-sign-in", () => Welcome.Setup(Model(topics: false), () => { }, () => { }, e => (e.Url, e.Type, e.User) = ("https://ntfy.example", AuthTypes.Basic, "sam")), Welcome.Width, 0, "Welcome"),
         ("welcome-ready", () => Take(Welcome.Window(Model())), Welcome.Width, 0, "Welcome"),
         .. GuidePages.Tour.Select((page, index) => ("guide-" + page.Id,
-            (Func<FrameworkElement>)(() => KitPictures.Guide(index)), 560d, 560d, (string?)"NtfyBar Guide")),
+            (Func<FrameworkElement>)(() => KitPictures.Guide(index)), 560d, 560d + 32, (string?)"NtfyBar Guide")),
         ("update", () => KitPictures.Update(Model()), 560, 0, "NtfyBar"),
         ("report-bug", () => KitPictures.Report(Model(), FeedbackKind.Bug), 540, 0, "Report a Bug"),
         ("request-feature", () => KitPictures.Report(Model(), FeedbackKind.Feature), 540, 0, "Request a Feature"),
@@ -169,8 +169,8 @@ internal static class Program
     private static IEnumerable<RecentItem> Messages(AppConfig c, bool hebrew, bool mac = false)
     {
         var today = new DateTimeOffset(mac ? DateTime.Today.AddMinutes(54) : DateTime.Today.AddHours(19).AddMinutes(33));
-        RecentItem Make(string id, int topic, double hoursAgo, string? title, string text, int priority = 3, bool read = false, ClipKind kind = ClipKind.Text, NtfyAttachment? file = null, Handling handling = Handling.Live, string? click = null, bool saved = false, string tag = "") =>
-            new(new IncomingMessage(c.Topics[topic].ServerId, c.Topics[topic], new NtfyMessage { Id = id, Time = today.AddHours(-hoursAgo).ToUnixTimeSeconds(), Event = "message", Title = title, Message = text, Priority = priority, Attachment = file, Click = click, Tags = tag.Length > 0 ? [tag] : [] }, kind, handling, handling == Handling.Missed, today))
+        RecentItem Make(string id, int topic, double hoursAgo, string? title, string text, int priority = 3, bool read = false, ClipKind kind = ClipKind.Text, NtfyAttachment? file = null, Handling handling = Handling.Live, string? click = null, bool saved = false, string tag = "", bool markdown = false) =>
+            new(new IncomingMessage(c.Topics[topic].ServerId, c.Topics[topic], new NtfyMessage { Id = id, Time = today.AddHours(-hoursAgo).ToUnixTimeSeconds(), Event = "message", Title = title, Message = text, Priority = priority, Attachment = file, Click = click, ContentType = markdown ? "text/markdown" : null, Tags = tag.Length > 0 ? [tag] : [] }, kind, handling, handling == Handling.Missed, today))
             { Read = read || handling == Handling.OwnEcho, Path = saved ? @"C:\Users\Sam\Downloads\NtfyBar\" + file!.Name : null };
         if (hebrew)
         {
@@ -181,8 +181,8 @@ internal static class Program
             yield return Make("h4", 0, 2, null, "חשבונית.pdf", kind: ClipKind.File, file: new("חשבונית דצמבר 2026.pdf", "https://ntfy.example/file/h4.pdf", "application/pdf", 88_000, null), saved: true);
             yield break;
         }
-        yield return Make("m1", 1, 0, "Disk almost full", "Volume 1 is at 94%. The nightly snapshot may fail.",
-            5, click: "https://storage.example/volumes", tag: "warning");
+        yield return Make("m1", 1, 0, "Disk almost full", "Volume 1 is at **94%**. The nightly snapshot may fail.",
+            5, click: "https://storage.example/volumes", tag: "warning", markdown: true);
         if (!mac)
         {
             yield return Make("m2", 0, 0.4, null, "Meeting notes: move the regatta to Saturday, ask Dana about the sails, and book the harbour for the whole weekend before Friday noon. The second boat needs a new mast; the order takes two weeks.");

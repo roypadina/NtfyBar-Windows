@@ -18,14 +18,26 @@ internal static class PopupGuide
         Art = Art,
     };
 
-    private static FrameworkElement Art()
+    internal static FrameworkElement Sample()
     {
         var feed = new PopupFeed();
         feed.Add(PopupFixtures.Content(PopupUrgency.Urgent) with { Header = "Home" }, AlertStyle.Hairline);
-        var card = PopupView.Picture(feed);
+        return PopupView.Picture(feed);
+    }
+
+    internal static FrameworkElement ThreadSample()
+    {
+        var feed = new PopupFeed();
+        feed.Add(PopupFixtures.Message("Builds", "main deployed", "Build #482 went live.", 3), AlertStyle.Thread);
+        feed.Add(PopupFixtures.Message("Builds", "Backup finished", "1,204 files, no errors.", 2), AlertStyle.Thread);
+        return PopupView.Picture(feed);
+    }
+
+    private static FrameworkElement Art()
+    {
         var stage = PD.Box(new Viewbox
         {
-            Child = card, Width = 430, StretchDirection = StretchDirection.DownOnly,
+            Child = Sample(), Width = 430, StretchDirection = StretchDirection.DownOnly,
             VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(16, 44, 16, 0),
         }, PDColor.Hero, PDRadius.Group, stroke: PDColor.Stroke);
         stage.Height = 250;

@@ -35,7 +35,7 @@ public sealed class SettingsPlansTests
         Select(Group(root, "Important messages"), "Priority", "Urgent only (5)");
         Select(Group(root, "Important messages"), "Show", "NtfyBar's popup");
         Select(Group(root, "Important messages"), "Sound", "Exclamation");
-        Select(root, "Position", "Top right");
+        Select(root, "Position", "By the clock");
         Select(root, "Show over", "Full-screen apps too");
         Set(root, "Copy button", false);
         Set(root, "Open button (click URL)", false);
@@ -113,7 +113,7 @@ public sealed class SettingsPlansTests
         Assert.Equal("Draft label", host.TestedTopic!.Label);
         Assert.True(host.TestedTopic.CopyToClipboard);
         Assert.NotSame(draft, host.TestedTopic);
-        Assert.Empty(app.Server.Requests);
+        Assert.Empty(app.Sent);
         Assert.Equal(AppFixture.FirstLabel, app.Store.LoadConfig()!.Topic(id)!.Label);
         Assert.Contains("Test complete", Words(root));
     });

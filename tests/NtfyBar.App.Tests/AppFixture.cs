@@ -16,6 +16,8 @@ internal sealed class AppFixture : IDisposable
     public ConfigStore Store { get; }
     public MadeUpServer Server { get; }
     public AppModel Model { get; }
+    /// <summary>What the app asked the server for besides listening.</summary>
+    public IEnumerable<SentRequest> Sent => Server.Requests.Where(r => !r.Uri.AbsolutePath.EndsWith("/json", StringComparison.Ordinal));
     public FakePopups Popups { get; } = new();
     public List<ToastNotice> Toasts { get; } = [];
     public List<string> Clipboard { get; } = [];

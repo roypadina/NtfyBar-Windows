@@ -2,11 +2,10 @@ namespace NtfyBar.Core;
 
 internal static class PluginFiles
 {
+    /// <summary>The folder itself may not be a link. Its parents may: a redirected profile or a OneDrive folder is the user's own choice.</summary>
     internal static void RequireDirectory(string path)
     {
-        for (DirectoryInfo? directory = new(path); directory is not null; directory = directory.Parent)
-            if (directory.LinkTarget is not null || directory.Exists && (directory.Attributes & FileAttributes.ReparsePoint) != 0)
-                throw new IOException("Plugin folders cannot use links or junctions.");
+        if (new DirectoryInfo(path).LinkTarget is not null) throw new IOException("Plugin folders cannot use links or junctions.");
     }
 
     internal static long Size(string folder, string name, int nameLimit = 100)
@@ -15,7 +14,7 @@ internal static class PluginFiles
         RequireDirectory(folder);
         var file = new FileInfo(Path.Combine(folder, name));
         if (!file.Exists || file.LinkTarget is not null
-            || (file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
+            || (file.Attributes & (FileAttributes.Directory | FileAttributes.Device)) != 0)
             throw new IOException("Plugin file must be a regular file.");
         return file.Length;
     }

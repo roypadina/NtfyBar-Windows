@@ -17,7 +17,7 @@ internal sealed class RecentPanel : DockPanel
 
     private readonly AppModel _model;
     private readonly ContentControl _footer = new() { Focusable = false };
-    private readonly PDStack _bar = V(8), _list = V(6);
+    private readonly PDStack _bar = V(7), _list = V(6);
     private readonly PDPanelList _body;
     private readonly PDSearch _search;
     private readonly Border _filters = new();
@@ -40,13 +40,14 @@ internal sealed class RecentPanel : DockPanel
         _search = new PDSearch("Search titles and messages", _ => { ResetPage(); MarkButton(); Fill(); }, "Search titles and messages", "Clear the search");
 
         _list.Margin = new Thickness(14, 0, 14, 14);
-        _body = new PDPanelList(_list) { Bar = new Border { Child = _bar, Padding = new Thickness(14, 10, 14, 8) } };
+        _body = new PDPanelList(_list) { Bar = new Border { Child = _bar, Padding = new Thickness(14, 9, 14, 7) } };
+        _body.Children.OfType<PDScroll>().Single().SetResourceReference(StyleProperty, typeof(ScrollViewer));
         _body.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, e) =>
         {
             if (e.OriginalSource is not PDScroll || !_hasMore || e.VerticalOffset + e.ViewportHeight < e.ExtentHeight - 200) return;
             Dispatcher.BeginInvoke(() => { if (_hasMore) LoadMore(); });
         }));
-        var foot = new Border { Child = _footer, Padding = new Thickness(14, 10, 14, 11), BorderThickness = new Thickness(0, 1, 0, 0) }.Color(Border.BorderBrushProperty, PDColor.Stroke);
+        var foot = new Border { Child = _footer, Padding = new Thickness(14, 8, 14, 8), BorderThickness = new Thickness(0, 1, 0, 0) }.Color(Border.BorderBrushProperty, PDColor.Stroke);
         SetDock(foot, Dock.Bottom);
         Children.Add(foot);
         Children.Add(_body);
@@ -112,7 +113,7 @@ internal sealed class RecentPanel : DockPanel
         var now = DateTimeOffset.Now;
         if (StatusSummary.Paused(Engine.Config, now) is { } paused)
             _bar.Children.Add(new PDBanner($"{paused}. Messages still come in here.", PDGlyph.BellOff, PDRole.Waiting,
-                new PDButton("Resume", () => _model.Pause(null), "Show notifications and pop-ups again", small: true)));
+                new PDButton("Resume", () => _model.Pause(null), "Show notifications and popups again", small: true)));
         var status = StatusSummary.Connection(Engine.Config, Engine.StreamStates);
         if (status.Problem == StatusSummary.Problem.Settings)
             _bar.Children.Add(new PDBanner(status.Text, action: new PDButton("Open Settings", () => _model.ShowSettings("Servers"), "Settings › Servers", small: true)));
@@ -285,10 +286,17 @@ internal sealed class RecentPanel : DockPanel
             var name = title == AppModel.AttachmentName(item) ? "" : AppModel.AttachmentName(item);
             var state = item.Message.Kind == ClipKind.ExpiredAttachment ? "no longer on the server" : item.Sent ? "" : item.Path is not null ? "saved" : "not downloaded";
             line.Children.Add(Text(string.Join(" · ", new[] { name, m.Attachment?.Size is { } size and > 0 ? Size(size) : "", state }.Where(w => w.Length > 0)), PDFont.Body, PDColor.SecondaryInk));
-            if (body.Length > 0) line.Children.Add(open ? new PDSelectable(body, PDFont.Body) : Said(OneLine(body), PDFont.Body, PDColor.SecondaryInk, lines: 2));
+            if (body.Length > 0)
+                line.Children.Add(PopupDetails.MessageText(open ? body : OneLine(body), m.IsMarkdown, selectable: open));
         }
-        else if (open) line.Children.Add(new PDSelectable(body, PDFont.Body));
-        else if (!untitled) line.Children.Add(Said(body.Trim(), PDFont.Body, PDColor.SecondaryInk, lines: 2));
+        else if (open) line.Children.Add(PopupDetails.MessageText(body, m.IsMarkdown, selectable: true, ink: PDColor.Ink));
+        else if (!untitled) line.Children.Add(PopupDetails.MessageText(body.Trim(), m.IsMarkdown));
+        else if (m.IsMarkdown)
+        {
+            line.Children.Add(PopupDetails.MessageText(title, true,
+                font: item.Read ? PDFont.TitleCalm : PDFont.Title, ink: PDColor.Ink));
+            title = "";
+        }
 
         UIElement? facts = null;
         if (open)
@@ -297,14 +305,17 @@ internal sealed class RecentPanel : DockPanel
             facts = V(3, item.Link is { } link ? new PDSelectable(link, PDFont.Meta, PDColor.Accent) : null, Text(string.Join(" · ", words.Where(w => w.Length > 0)), PDFont.Small, PDColor.SecondaryInk, wrap: true));
         }
         // An open message without a title: only its whole text, not its first words twice.
+        var more = PDMenu.Button(() => MenuFor(item), "More: mute, delete, open in History");
+        more.Height = 22;
         var row = new PDRow(Sign(item), open && untitled && !isFile ? item.Emoji : title, strong: !item.Read, over: over, when: m.Date.LocalDateTime.ToString("t"), isNew: !item.Read, line: line.Children.Count > 0 ? line : null,
-            actions: Actions(item, isFile), trailing: PDMenu.Button(() => MenuFor(item), "More: mute, delete, open in History"), details: facts, titleLines: untitled && !isFile ? 2 : 1)
+            actions: Actions(item, isFile), trailing: more, details: facts, titleLines: untitled && !isFile ? 2 : 1)
         {
             Toggle = () => Toggle(item),
             Menu = () => MenuFor(item),
             Tag = item.Key,
             Selected = item.Key == _cursor,
         };
+        row.Padding = row.Selected ? new Thickness(9, 3, 8, 3) : new Thickness(10, 4, 9, 4);
         return row;
     }
 
@@ -333,6 +344,7 @@ internal sealed class RecentPanel : DockPanel
         else if (item.Link is not null) all.Add(new PDButton("Open", () => _model.Open(item), "Open its page in the browser (Enter)", PDButtonKind.Tinted, small: true));
         if (!gone) all.Add(new PDButton(_copied == item.Key ? "Copied ✓" : "Copy", () => Copy(item), isFile ? "Copy the file (C)" : "Copy the message (C)", all.Count == 0 ? PDButtonKind.Tinted : PDButtonKind.Quiet, small: true));
         if (!item.Sent) all.Add(new PDButton(item.Read ? "Mark Unread" : "Mark Read", () => SetRead(item), item.Read ? "Count it as unread again (R)" : "Mark this message read (R)", small: true));
+        foreach (var button in all.OfType<PDButton>()) button.Height = 22;
         return all;
     }
 
@@ -398,10 +410,14 @@ internal sealed class RecentPanel : DockPanel
             }, 14, ink).Margin(4, 0, 10)), MinHeight = 32 };
             return;
         }
+        var canSend = Engine.Config.Topics.Any(t => t.Enabled);
         _footer.Content = H(7,
-            new PDButton("History", () => _model.ShowHistory(), "Open the window with every message"),
-            new PDButton("Publish", () => _model.ShowPublish([]), "Send a message to a topic") { IsEnabled = Engine.Config.Topics.Any(t => t.Enabled) },
-            new PDButton("Settings", () => _model.ShowSettings(), "Open Settings (Ctrl+,)"));
+            new PDButton("History", () => _model.ShowHistory(), "Open the window with every message", small: true),
+            new PDButton("Publish", () => _model.ShowPublish([]), "Send a message to a topic", small: true) { IsEnabled = canSend },
+            new PDButton("Send Clipboard", _model.SendClipboard,
+                _model.LastTopic is { } topic ? $"Send what you copied last to “{topic.DisplayLabel}”" : "Send what you copied last",
+                small: true, glyph: PDGlyph.Clipboard) { IsEnabled = canSend },
+            new PDButton("Settings", () => _model.ShowSettings(), "Open Settings (Ctrl+,)", small: true));
     }
 
     // ---- Keys ----

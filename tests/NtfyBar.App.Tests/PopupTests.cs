@@ -71,6 +71,62 @@ public class PopupTests
     }
 
     [Fact]
+    public void ThreadShowsAllAttachmentActionsWhenTheyFit() => Ui.Run(() =>
+    {
+        var feed = new PopupFeed();
+        foreach (var message in PopupFixtures.Thread()) feed.Add(message, AlertStyle.Thread);
+        var states = feed.Items.ToDictionary(e => e, _ => new PopupMessageViewState());
+        var view = new PopupView(e => states[e], (_, _) => { }, _ => { }, () => { }, () => { }, () => { }, () => { });
+
+        view.Draw(feed, 520, 590, compactOpen: true);
+        using var scene = new HiddenView(view, 520, 590);
+        var names = ActionNames();
+        Assert.Equal(2, names.Count(name => name == "Download"));
+        Assert.Equal(2, names.Count(name => name == "Open folder"));
+        Assert.DoesNotContain("More", names);
+
+        view.Draw(feed, 260, 590, compactOpen: true);
+        view.UpdateLayout();
+        Ui.Pump();
+        names = ActionNames();
+        Assert.Contains("More", names);
+        Assert.DoesNotContain("Open folder", names);
+
+        string[] ActionNames() => Ui.Parts<Button>(view)
+            .Select(System.Windows.Automation.AutomationProperties.GetName).ToArray();
+    });
+
+    [Fact]
+    public void LongTopicKeepsBothEndsWhenItsRowIsClosed() => Ui.Run(() =>
+    {
+        const string topic = "Greenhouse sensors and pumps on the north side of the old garden behind the house";
+        var feed = new PopupFeed();
+        var message = PopupFixtures.Message(topic, "Pump stopped", "Restart it by hand.", 4);
+        feed.Add(message, AlertStyle.Hairline);
+        feed.Add(PopupFixtures.Content(PopupUrgency.High), AlertStyle.Hairline);
+        var picture = PopupView.Picture(feed);
+        using var scene = new HiddenView(picture, 520, 400);
+        var shortened = Assert.Single(Ui.Words(picture), w => w.Contains('…') && w.StartsWith("Greenhouse", StringComparison.Ordinal));
+        Assert.EndsWith("the house", shortened);
+        Assert.DoesNotContain(topic, Ui.Words(picture));
+        Assert.Equal("a🌿…e", PopupView.MiddleCut("a🌿bcd e", 4, w => new System.Globalization.StringInfo(w).LengthInTextElements));
+    });
+
+    [Fact]
+    public void LongPopupBodyEndsInAnEllipsisAndKeepsItsFormatting() => Ui.Run(() =>
+    {
+        var feed = new PopupFeed();
+        var body = string.Join("\n", Enumerable.Range(1, 12).Select(i => $"Line {i}: **bold** words"));
+        feed.Add(PopupFixtures.Message("Builds", "Report", body, 4, markdown: true), AlertStyle.Hairline);
+        var picture = PopupView.Picture(feed);
+        using var scene = new HiddenView(picture, 520, 400);
+        var preview = Assert.Single(Ui.Words(picture), words => words.StartsWith("Line 1:", StringComparison.Ordinal));
+        Assert.EndsWith("Line 8: bold words…", preview);
+        Assert.Contains(Ui.Parts<Run>(picture), run => run.Text == "bold" && run.FontWeight == FontWeights.Bold);
+        Assert.Equal(Visibility.Visible, Ui.Find<Button>(picture, "Show more").Visibility);
+    });
+
+    [Fact]
     public void PanelActionsHaveKeyboardFocusAndShowTheirFeedback()
     {
         Ui.Run(() =>
@@ -120,7 +176,7 @@ public class PopupTests
             {
                 popups.ShowPreview(PopupUrgency.High, AlertStyle.Hairline);
                 Ui.Until(() => Application.Current.Windows.OfType<Window>().Any(w => w.IsVisible && Ui.Parts<PopupView>(w).Any()),
-                    "the pop-up preview");
+                    "the popup preview");
                 var window = Assert.Single(Application.Current.Windows.OfType<Window>(),
                     w => w.IsVisible && Ui.Parts<PopupView>(w).Any());
                 var hwnd = new WindowInteropHelper(window).Handle;

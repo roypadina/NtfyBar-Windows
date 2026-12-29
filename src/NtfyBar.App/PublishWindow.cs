@@ -100,7 +100,7 @@ internal sealed class PublishWindow : PDWindow
         _fileGroup.Set(_files.Count == 0 ? [new PDNothing("Drop files here, or Add…")]
             : [.. _files.Select(f => new PDLine(Path.GetFileName(f), glyph: PDGlyph.File, control: H(8,
                 Text(RecentPanel.Size(new FileInfo(f) is { Exists: true } i ? i.Length : 0), PDFont.Meta, PDColor.SecondaryInk),
-                PDButton.OnlyIcon(PDGlyph.Close, $"Remove {Path.GetFileName(f)}", () => { if (!_sending) { _files.Remove(f); Files(); } }, size: 11))))]);
+                PDButton.OnlyIcon(PDGlyph.Close, $"Remove {Path.GetFileName(f)}", () => { if (!_sending) { _files.Remove(f); Files(); } }, size: 14).Color(Control.ForegroundProperty, PDColor.Accent))))]);
         Update();
     }
 

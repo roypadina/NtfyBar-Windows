@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using NtfyBar.Core;
 using PadinaDesign;
 using static PadinaDesign.PD;
@@ -59,7 +60,8 @@ internal sealed class HistoryView : DockPanel
             BorderThickness = new Thickness(0, 0, 0, 1),
             Padding = new Thickness(12, 10, 12, 10),
         }.Color(Border.BorderBrushProperty, PDColor.Stroke);
-        _scroll = new PDScroll(V(10, _rows, _more).Margin(8, 7, 8, 12));
+        _scroll = new PDScroll(V(10, _rows, _more).Margin(8, 7, 18, 12));
+        _scroll.SetResourceReference(StyleProperty, typeof(ScrollViewer));
         SetDock(bar, Dock.Top);
         SetDock(_footer, Dock.Bottom);
         Children.Add(bar);
@@ -152,7 +154,13 @@ internal sealed class HistoryView : DockPanel
         _mark.IsEnabled = Engine.UnreadCount > 0;
         _clear.IsEnabled = Engine.History.Count(_topic) > 0;
         _more.Visibility = page.Count > _limit ? Visibility.Visible : Visibility.Collapsed;
-        _rows.Set(_messages.Select(item => Row(item, filter)));
+        var list = new List<UIElement>();
+        foreach (var item in _messages)
+        {
+            if (list.Count > 0) list.Add(Hairline().Margin(56, 0, 11));
+            list.Add(Row(item, filter));
+        }
+        _rows.Set(list);
         _main.Content = _messages.Length > 0 ? _scroll
             : filter.Text.Length == 0
                 ? new PDEmpty("No messages yet", "Messages from your topics will show up here.", PDGlyph.Inbox, PDRole.News)
@@ -166,17 +174,20 @@ internal sealed class HistoryView : DockPanel
         var label = _model.Label(item.Message);
         var over = label + (muted ? " · topic muted" : "") + (item.IsCatchUp ? " · while away" : "");
         var title = (item.Emoji.Length > 0 ? item.Emoji + " " : "") + (item.Title is { Length: > 0 } name ? name : label);
-        var when = item.Date.LocalDateTime.ToString("g");
+        var date = item.Date.LocalDateTime;
+        var when = $"{date:d MMM yyyy} at {date:t}";
         var body = item.Body.Length > 0 ? item.Body : item.Ntfy.Attachment?.Name ?? "";
         var row = new PDRow(RecentPanel.Sign(item), title, strong: !item.Read, over: over, when: when, isNew: !item.Read,
-            line: body.Length == 0 ? null : Said(body, PDFont.Body, PDColor.SecondaryInk, lines: 2))
+            line: body.Length == 0 ? null : PopupDetails.MessageText(body, item.Body.Length > 0 && item.Ntfy.IsMarkdown))
         {
             Key = item.Key,
             Launch = () => _model.ShowRecent(item),
             Menu = () => _model.MessageMenu(item, filter, inPanel: false, async () => await _model.CopyAsync(item), () => _model.Delete(item)),
             CornerRadius = new CornerRadius(0),
         };
+        row.Resources[PDColor.Stroke] = Brushes.Transparent;
         row.Color(Border.BackgroundProperty, PDColor.Window);
+
         return row.Named(string.Join(", ", new[] { item.Read ? "" : "Unread", $"{PopupContent.PriorityInfo(item.Priority).Word} priority",
             over, title, body, when }.Where(s => s.Length > 0)));
     }

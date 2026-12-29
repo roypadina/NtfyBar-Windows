@@ -31,7 +31,7 @@ public class SettingsWindowTests
         Click(root, "Save");
         Assert.Contains("You already subscribe to this topic on this server.", Words(root));
         Assert.Equal(AppFixture.FirstName, Assert.Single(app.Store.LoadConfig()!.Topics).Topic);
-        Assert.Contains("New topic", Words(root));
+        Assert.Contains("Another workshop", Words(root));
     });
 
     [Fact]

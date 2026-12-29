@@ -5,7 +5,7 @@ namespace NtfyBar.App.Tests;
 public class PowerShellTests
 {
     [Fact]
-    public async Task EncodedPowerShellKeepsStdinAsDataAndPreservesUnicodeAndExitCode()
+    public async Task PowerShellKeepsStdinAsDataAndPreservesQuotesUnicodeAndExitCode()
     {
         var topic = new TopicConfig { Topic = "example-topic" };
         var message = SettingsRules.Example(topic, "Test", "'plain sample text'", 3);

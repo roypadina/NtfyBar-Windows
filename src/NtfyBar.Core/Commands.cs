@@ -59,29 +59,17 @@ public sealed class CommandRunner(
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardInputEncoding = Utf8, StandardOutputEncoding = Utf8, StandardErrorEncoding = Utf8,
         };
-        if (arguments is null)
+        // PowerShell runs its input as commands when the script is only "-", and the input is the message.
+        // A line break in front prevents that. Not -EncodedCommand: Windows PowerShell then writes errors as XML.
+        var script = arguments is null ? "\n" + settings.Command : settings.Command;
+        // Quotes and backslashes can take two characters. 100 covers the switches and the quotes around both parts.
+        if (arguments is null && executable.Length + script.Length + script.Count(c => c is '"' or '\\') + 100 > 32_767)
         {
-            // Base64 for UTF-16LE, plus space for the quoted executable, switches and terminator.
-            var encodedLength = 4L * ((2L * settings.Command.Length + 2) / 3);
-            if (encodedLength + executable.Length + 104 > 32_767)
-            {
-                const string refusal = "The PowerShell script is too long. Move it to a .ps1 file and call that file from a shorter script.";
-                return new CommandResult(-1, false, "", refusal) { Refusal = refusal };
-            }
-            info.ArgumentList.Add("-NoProfile");
-            info.ArgumentList.Add("-NonInteractive");
-            info.ArgumentList.Add("-InputFormat");
-            info.ArgumentList.Add("Text");
-            info.ArgumentList.Add("-OutputFormat");
-            info.ArgumentList.Add("Text");
-            info.ArgumentList.Add("-EncodedCommand");
-            info.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(settings.Command)));
+            const string refusal = "The PowerShell script is too long. Move it to a .ps1 file and call that file from a shorter script.";
+            return new CommandResult(-1, false, "", refusal) { Refusal = refusal };
         }
-        else
-        {
-            foreach (var arg in arguments) info.ArgumentList.Add(arg);
-            info.ArgumentList.Add(settings.Command);
-        }
+        foreach (var arg in arguments ?? ["-NoProfile", "-NonInteractive", "-Command"]) info.ArgumentList.Add(arg);
+        info.ArgumentList.Add(script);
         foreach (var (key, val) in EnvironmentFor(message, topic))
             info.Environment[key] = OperatingSystem.IsWindows() && val.Length > 32_766
                 ? val[..(char.IsHighSurrogate(val[32_765]) ? 32_765 : 32_766)] : val;

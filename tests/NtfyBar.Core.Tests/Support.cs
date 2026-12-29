@@ -142,15 +142,71 @@ internal sealed class CapturingLog : ILog
 
 internal static class Wait
 {
+    /// <summary>Counted in polls, not on the clock: on a busy machine the code under test gets as many turns as the test does.</summary>
     public static async Task<bool> Until(Func<bool> condition, int timeoutMs = 5000)
     {
-        var end = Environment.TickCount64 + timeoutMs;
-        while (Environment.TickCount64 < end)
+        for (var left = timeoutMs / 10; left > 0; left--)
         {
             if (condition()) return true;
             await Task.Delay(10);
         }
         return condition();
+    }
+}
+
+/// <summary>A clock that moves only when the test says so; its timers fire inside <see cref="Advance"/>.</summary>
+internal sealed class ManualTime : TimeProvider
+{
+    private readonly Lock _lock = new();
+    private readonly List<ManualTimer> _timers = [];
+    private TimeSpan _now;
+    private int _sets;
+
+    /// <summary>How often a timer was set or pushed out.</summary>
+    public int Sets { get { lock (_lock) return _sets; } }
+
+    public void Advance(TimeSpan by)
+    {
+        List<ManualTimer> due;
+        lock (_lock)
+        {
+            _now += by;
+            due = _timers.Where(t => t.Due <= _now).ToList();
+            foreach (var t in due) t.Due = null;
+        }
+        foreach (var t in due) t.Fire();
+    }
+
+    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+    {
+        var timer = new ManualTimer(this, () => callback(state));
+        lock (_lock) _timers.Add(timer);
+        timer.Change(dueTime, period);
+        return timer;
+    }
+
+    private sealed class ManualTimer(ManualTime time, Action fire) : ITimer
+    {
+        public TimeSpan? Due { get; set; }
+        public void Fire() => fire();
+
+        public bool Change(TimeSpan dueTime, TimeSpan period)
+        {
+            lock (time._lock)
+            {
+                Due = dueTime == Timeout.InfiniteTimeSpan ? null : time._now + dueTime;
+                time._sets++;
+            }
+            return true;
+        }
+
+        public void Dispose() { lock (time._lock) time._timers.Remove(this); }
+
+        public ValueTask DisposeAsync()
+        {
+            Dispose();
+            return ValueTask.CompletedTask;
+        }
     }
 }
 

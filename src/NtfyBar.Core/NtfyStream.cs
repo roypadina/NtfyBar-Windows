@@ -80,6 +80,8 @@ public sealed class NtfyStream(
     internal event Action<NtfyMessage, bool>? ClassifiedMessage;
     internal Func<long, Task>? FirstOpened { get; set; }
     internal Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.UtcNow;
+    /// <summary>Runs the watchdog.</summary>
+    internal TimeProvider WatchdogTime { get; set; } = TimeProvider.System;
 
     public event Action<StreamStatus>? StatusChanged;
     /// <summary>(message, isCatchUp): catch-up = older than the server's <c>open</c> event, i.e. cached while we were away.</summary>
@@ -167,15 +169,15 @@ public sealed class NtfyStream(
     private async Task<(StreamState? Terminal, int HttpStatus)> ConnectOnceAsync(CancellationToken ct)
     {
         // Watchdog: every received line pushes the deadline out again.
-        using var watchdog = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        watchdog.CancelAfter(_timing.KeepaliveTimeout);
+        using var watchdog = new CancellationTokenSource(_timing.KeepaliveTimeout, WatchdogTime);
+        using var stopOrSilent = CancellationTokenSource.CreateLinkedTokenSource(ct, watchdog.Token);
         try
         {
             var (bookmark, seen) = Bookmark?.Invoke() ?? (Cursor, null);
             var uri = BuildUri(baseUri, _topics, bookmark.Time);
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             if (authHeader is not null) request.Headers.TryAddWithoutValidation("Authorization", authHeader);
-            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, watchdog.Token);
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, stopOrSilent.Token);
             var status = (int)response.StatusCode;
             if (status is 401 or 403) return (StreamState.AuthFailed, status);
             if (status is >= 300 and < 400) return (StreamState.Redirected, status);
@@ -184,10 +186,10 @@ public sealed class NtfyStream(
                 _log.Warn($"stream HTTP {status}");
                 return (null, status);
             }
-            await using var body = await response.Content.ReadAsStreamAsync(watchdog.Token);
+            await using var body = await response.Content.ReadAsStreamAsync(stopOrSilent.Token);
             long? openTime = null;
             var liveWindow = LiveWindow;
-            await foreach (var line in ReadLinesAsync(body, MaxLineBytes, watchdog.Token))
+            await foreach (var line in ReadLinesAsync(body, MaxLineBytes, stopOrSilent.Token))
             {
                 ct.ThrowIfCancellationRequested();
                 watchdog.CancelAfter(_timing.KeepaliveTimeout);

@@ -222,25 +222,34 @@ public class StreamConnectionTests
     [Fact]
     public async Task WatchdogReconnectsASilentConnection()
     {
-        var h = new Harness(timing: Fast with { KeepaliveTimeout = TimeSpan.FromMilliseconds(150) });
+        var h = new Harness();
+        var time = new ManualTime();
+        h.Stream.WatchdogTime = time;
         var body = h.Server.NextStream();
         h.Stream.Start();
-        body.Send(Msg.Open(1000));  // then silence: no keepalives
-        Assert.True(await Wait.Until(() => h.Server.StreamRequests.Count >= 2, 3000));
+        body.Send(Msg.Open(1000));
+        Assert.True(await Wait.Until(() => h.Stream.Status.State == StreamState.Connected));
+        time.Advance(Fast.KeepaliveTimeout + TimeSpan.FromSeconds(1));  // silence: no keepalives
+        Assert.True(await Wait.Until(() => h.Server.StreamRequests.Count == 2));
         h.Stream.Stop();
     }
 
     [Fact]
     public async Task KeepalivesHoldTheConnectionOpen()
     {
-        var h = new Harness(timing: Fast with { KeepaliveTimeout = TimeSpan.FromSeconds(1) });
+        var h = new Harness();
+        var time = new ManualTime();
+        h.Stream.WatchdogTime = time;
         var body = h.Server.NextStream();
         h.Stream.Start();
         body.Send(Msg.Open(1000));
-        for (var i = 0; i < 15; i++)
+        Assert.True(await Wait.Until(() => h.Stream.Status.State == StreamState.Connected));
+        for (var i = 0; i < 4; i++)  // silences of two thirds of the limit, a keepalive after each
         {
-            await Task.Delay(100);
+            time.Advance(Fast.KeepaliveTimeout * 2 / 3);
+            var sets = time.Sets;
             body.Send(Msg.Keepalive(1000 + i));
+            Assert.True(await Wait.Until(() => time.Sets > sets), "the keepalive pushed the watchdog out");
         }
         Assert.Single(h.Server.StreamRequests);
         h.Stream.Stop();

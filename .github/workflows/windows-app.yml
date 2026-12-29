@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   windows:
-    uses: roypadina/PadinaDesignSystem/.github/workflows/windows-app.yml@69fc0b29b16d19ba59a4fdafb155828ceefb4e98
+    uses: roypadina/PadinaDesignSystem/.github/workflows/windows-app.yml@c8ec34ea7a73eba815f4cf85da8ec100d261eedd
     with:
       tests: dotnet test tests/NtfyBar.App.Tests --filter FullyQualifiedName~SetupTests
       publish: ./publish.ps1

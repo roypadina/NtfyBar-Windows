@@ -199,6 +199,7 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
         cts.CancelAfter(timeout);
         long? ticket = scheduled ? null : echo.Begin(server.Id, topic, title, text);
         string? id = null;
+        var sent = false;
         try
         {
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
@@ -214,6 +215,7 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
                     _ => PublishStatus.HttpError,
                 }, HttpStatus: status);
             }
+            sent = true;
             try { id = ReadId(await response.Content.ReadAsStringAsync(cts.Token)); }
             catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException)
             {
@@ -236,7 +238,7 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
         }
         finally
         {
-            if (ticket is not null) echo.Complete(ticket, server.Id, topic, id);
+            if (ticket is not null) echo.Complete(ticket, server.Id, topic, id, sent);
         }
     }
 
@@ -245,7 +247,7 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
         try
         {
             using var doc = JsonDocument.Parse(json);
-            return doc.RootElement.Get<string?>("id", null);
+            return AlertBand.EmptyToNull(doc.RootElement.Get<string?>("id", null)?.Trim());
         }
         catch (JsonException)
         {

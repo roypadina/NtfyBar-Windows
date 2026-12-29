@@ -29,11 +29,11 @@ public sealed class PluginIntegrationTests
         Assert.IsType<PopupAction.Plugin>(ack.Buttons[0].Action);
         Assert.Equal(PopupButtonStyle.Prominent, ack.Buttons[0].Style);
         Assert.Null(await app.Engine.PluginPopupAction(ack, "ack"));
-        Assert.Equal("Got Disk full", Assert.Single(app.Effects.OfType<Effect.Publish>()).Request.Message);
+        Assert.Equal("Got Disk full", Assert.Single(app.Published).Field("message").Text());
         var again = await app.Popup(Ack + ".show", item);
         Assert.Contains(new PopupContent.BadgeBlock("Already acknowledged"), again.Blocks);
         Assert.Null(await app.Engine.PluginPopupAction(ack, "forged"));
-        Assert.Single(app.Effects.OfType<Effect.Publish>());
+        Assert.Single(app.Published);
         Assert.Equal(1, app.Starts);
 
         var values = Params(("timeoutSec", 30), ("position", "topRight"), ("level", "overFullScreen"),
@@ -49,18 +49,17 @@ public sealed class PluginIntegrationTests
         Assert.Equal(PopupAccent.Critical, urgent.Accent);
         Assert.Contains(new PopupContent.BadgeBlock("2nd time today"), urgent.Blocks);
         Assert.Null(await app.Engine.PluginPopupAction(alert, "snooze"));
-        var snooze = app.Effects.OfType<Effect.Publish>().Last();
-        Assert.Equal(900, snooze.Request.Delay);
-        Assert.Equal(4, snooze.Request.Priority);
-        Assert.Contains("ntfybar-snoozed", snooze.Request.Tags!);
-        Assert.Equal(Alert, snooze.RateKey);
+        var snooze = app.Published.Last();
+        Assert.Equal("900s", snooze.Field("delay").Text());
+        Assert.Equal(4, snooze.Field("priority").GetInt32());
+        Assert.Contains("ntfybar-snoozed", snooze.Field("tags").EnumerateArray().Select(tag => tag.Text()));
         var back = await app.Popup(Alert + ".show", app.Message("a4", "94%", tags: ["ntfybar-snoozed"]), values);
         Assert.Contains(new PopupContent.BadgeBlock("Snoozed"), back.Blocks);
         app.Plugins.SetPermission(app.Plugins.Package(Alert)!, "publish", false);
         var limited = await app.Popup(Alert + ".show", item, values);
         Assert.DoesNotContain(limited.Buttons, b => b.Id == "snooze");
         Assert.Null(await app.Engine.PluginPopupAction(alert, "snooze"));
-        Assert.Equal(2, app.Effects.OfType<Effect.Publish>().Count());
+        Assert.Equal(2, app.Published.Count);
     }
 
     [Fact]
@@ -70,8 +69,8 @@ public sealed class PluginIntegrationTests
         app.Allow(Fields, History, Extract);
         var now = app.Message("j2", """{"state":"red"}""");
         var before = app.Message("j1", """{"state":"green"}""", time: Now.ToUnixTimeSeconds() - 600);
-        app.Engine.History.Insert(now);
         app.Engine.History.Insert(before);
+        app.Engine.History.Insert(now);
         Assert.True(await app.Condition(Fields + ".equals", now, Params(("field", "state"), ("value", "red"))));
         Assert.False(await app.Condition(Fields + ".equals", now, Params(("field", "state"), ("value", "blue"))));
         Assert.True(await app.Condition(Fields + ".changed", now, Params(("field", "state"))));
@@ -124,11 +123,13 @@ public sealed class PluginIntegrationTests
                 return false;
             }
             function popup() { return {popup:{title:'demo'}}; }
-            """, ["history.read", "topics.read", "clipboard.write", "openURL", "ui"], popup: true);
+            """, ["history.read", "topics.read", "clipboard.write", "openURL", "ui"], popup: true,
+            parameters: [new("probe", "Probe"), new("other", "Other", ParamKind.Topic), new("url", "URL")]);
         app.Plugins.Consent(package);
         var item = app.Message();
         for (var i = 0; i < 210; i++) app.Engine.History.Insert(app.Message($"x{i}"));
         app.Engine.History.Insert(app.Message("other", topic: app.Other));
+        app.Engine.History.Insert(item);
         var test = LocalId + ".test";
         Assert.True(await app.Condition(test, item, Params(("probe", "own"))));
         Assert.True(await app.Condition(test, item, Params(("probe", "other"), ("other", app.Other.Id))));
@@ -167,22 +168,22 @@ public sealed class PluginIntegrationTests
                 }
                 return false;
             }
-            """, ["storage", "publish"]);
+            """, ["storage", "publish"], parameters: [new("probe", "Probe"), new("delay", "Delay", ParamKind.Number)]);
         app.Plugins.Consent(package);
         var item = app.Message();
         foreach (var probe in new[] { "keep", "read", "flip" })
             Assert.True(await app.Condition(LocalId + ".test", item, Params(("probe", probe))));
         app.Engine.ReloadPlugins();
         Assert.True(await app.Condition(LocalId + ".test", item, Params(("probe", "read"))));
-        foreach (var probe in new[] { "big", "invalid", "circular" })
+        Assert.False(await app.Condition(LocalId + ".test", item, Params(("probe", "invalid"))));
+        foreach (var probe in new[] { "big", "circular" })
             await Assert.ThrowsAsync<ProviderException>(() => app.Condition(LocalId + ".test", item, Params(("probe", probe))).AsTask());
         Assert.True(await app.Condition(LocalId + ".test", item, Params(("probe", "rm"))));
         Assert.True(await app.Condition(LocalId + ".test", item, Params(("probe", "delay"), ("delay", 600))));
         await Assert.ThrowsAsync<ProviderException>(() => app.Condition(LocalId + ".test", item, Params(("probe", "delay"), ("delay", 5))).AsTask());
-        var published = app.Effects.OfType<Effect.Publish>().ToArray();
-        Assert.Equal(2, published.Length);
-        Assert.All(published, e => Assert.Equal(app.Topic.Id, e.Request.TopicId));
-        Assert.Equal(600, published[^1].Request.Delay);
+        Assert.Equal(2, app.Published.Count);
+        Assert.All(app.Published, e => Assert.Equal(app.Topic.Topic, e.Field("topic").Text()));
+        Assert.Equal("600s", app.Published[^1].Field("delay").Text());
     }
 
     [Fact]
@@ -195,7 +196,7 @@ public sealed class PluginIntegrationTests
                 return text.includes('safe-id') && !text.includes(p.topic) && !text.includes(p.host)
                     && !text.includes(p.other) && !('topic' in ctx.message);
             }
-            """, ["history.read", "topics.read"]);
+            """, ["history.read", "topics.read"], parameters: [new("topic", "Topic"), new("host", "Host"), new("other", "Other")]);
         app.Plugins.Consent(package);
         var item = app.Message("safe-id", $"one {app.Topic.Topic} two {app.Other.Topic}", ntfy => ntfy with
         {
@@ -227,21 +228,15 @@ public sealed class PluginIntegrationTests
     {
         var fake = new FakeNtfy();
         var stream = fake.NextStream();
-        using var app = new Fixture(fake: fake, enableStream: true);
-        app.Plugins.Consent(app.Local("""
-            function test(ctx) {
-                if (ctx.message.id === 'first') {
-                    const end = Date.now() + 150;
-                    while (Date.now() < end) {}
-                }
-                return true;
-            }
-            """, []));
+        using var app = new Fixture(() => new PluginTestProcess("--steady-child"), fake);
+        app.Plugins.Consent(app.Local("function test() { return true; }", []));
         app.Engine.UpdateRules(new() { Rules = [new Rule("Demo") { Conditions = [new(LocalId + ".test")], Actions = [new("builtin.notify")] }] });
         stream.Send(Msg.Open(Now.ToUnixTimeSeconds(), app.Topic.Topic));
         stream.Send(Msg.Line("first", Now.ToUnixTimeSeconds(), app.Topic.Topic));
+        Assert.True(await Wait.Until(() => Volatile.Read(ref app.Starts) == 1));
         stream.Send(Msg.Line("second", Now.ToUnixTimeSeconds(), app.Topic.Topic));
-        Assert.True(await Wait.Until(() => app.Effects.OfType<Effect.Notify>().Count() == 2));
+        Assert.True(await Wait.Until(() => app.Effects.OfType<Effect.Notify>().Count() == 2),
+            $"Received {app.Engine.History.Count(app.Topic.Id)} messages. {string.Join(Environment.NewLine, app.Log.Lines)}");
         Assert.Equal(["first", "second"], app.Effects.OfType<Effect.Notify>().Select(n => n.Message.Id));
     }
 
@@ -276,7 +271,7 @@ public sealed class PluginIntegrationTests
         Assert.Equal("Card 1", preview?.Content.Title);
         Assert.Single(app.Effects.OfType<Effect.Copy>());
         Assert.Equal("Card 2", (await app.Popup(LocalId + ".popup", item)).Title);
-        Assert.Equal(1, app.Starts);
+        Assert.Equal(2, app.Starts);
     }
 
     [Fact]
@@ -303,7 +298,7 @@ public sealed class PluginIntegrationTests
         Assert.Null(app.Plugins.HostProblem);
         await Assert.ThrowsAsync<ProviderException>(() => app.Action(Ack + ".show", app.Message()).AsTask());
         Assert.False(app.Plugins.HasActive);
-        Assert.Contains("Windows job", app.Plugins.HostProblem);
+        Assert.Contains("sandbox", app.Plugins.HostProblem);
         Assert.Empty(app.Effects);
         Assert.Empty(app.Plugins.Cards);
         Assert.Equal(1, app.Starts);
@@ -353,20 +348,31 @@ public sealed class PluginIntegrationTests
         internal TopicConfig Topic { get; } = new() { Label = "Builds", Topic = "random-demo-topic73" };
         internal TopicConfig Other { get; } = new() { Label = "Ops", Topic = "other-demo-topic47" };
         internal ConcurrentQueue<Effect> Effects { get; } = [];
+        internal CapturingLog Log { get; } = new();
+        private readonly FakeNtfy _fake;
+        internal IReadOnlyList<JsonElement> Published => _fake.Handler.Requests.Where(r => r.Method == HttpMethod.Post)
+            .Select(r => JsonSerializer.Deserialize<JsonElement>(r.BodyText)).ToArray();
         internal int Starts;
+        internal ConcurrentQueue<(string Id, string Source, bool Preview)> Launches { get; } = [];
 
-        internal Fixture(Func<IPluginProcess>? start = null, FakeNtfy? fake = null, bool enableStream = false)
+        internal Fixture(Func<IPluginProcess>? start = null, FakeNtfy? fake = null)
         {
             var store = new ConfigStore(_temp.Path);
             var server = new ServerConfig { Url = "https://demo.invalid/" };
-            if (enableStream) Topic.ServerId = server.Id;
+            Topic.ServerId = Other.ServerId = server.Id;
+            _fake = fake ?? new FakeNtfy();
             var config = new AppConfig { SchemaVersion = 2, Servers = [server], Topics = [Topic, Other] };
             foreach (var topic in config.Topics)
                 foreach (var priority in TopicConfig.Priorities)
                     topic.Alerts[AlertBand.Key(priority)] = new(AlertShow.Nothing, 0);
             store.SaveConfig(config);
-            Engine = new Engine(store, handler: (fake ?? new FakeNtfy()).Handler, clock: () => Now,
-                pluginProcess: () => { Interlocked.Increment(ref Starts); return start?.Invoke() ?? new PluginTestProcess(); });
+            Engine = new Engine(store, log: Log, handler: _fake.Handler, clock: () => Now,
+                pluginProcess: (id, source, preview) =>
+                {
+                    Launches.Enqueue((id, source, preview));
+                    Interlocked.Increment(ref Starts);
+                    return start?.Invoke() ?? new PluginTestProcess();
+                });
             Engine.OnEffects += effects => { foreach (var effect in effects) Effects.Enqueue(effect); };
             Assert.True(Engine.Start());
         }
@@ -376,10 +382,10 @@ public sealed class PluginIntegrationTests
             foreach (var id in ids) Plugins.Consent(Plugins.Package(id)!);
         }
 
-        internal PluginPackage Local(string script, string[] permissions, bool popup = false) =>
-            LocalPackage(LocalId, script, permissions, popup);
+        internal PluginPackage Local(string script, string[] permissions, bool popup = false, ParamSpec[]? parameters = null) =>
+            LocalPackage(LocalId, script, permissions, popup, parameters);
 
-        internal PluginPackage LocalPackage(string id, string script, string[] permissions, bool popup = false)
+        internal PluginPackage LocalPackage(string id, string script, string[] permissions, bool popup = false, ParamSpec[]? parameters = null)
         {
             var folder = Path.Combine(_temp.Path, "local", id);
             Directory.CreateDirectory(folder);
@@ -389,7 +395,7 @@ public sealed class PluginIntegrationTests
                 Id = id, Name = "Demo", Version = "1.0.0", Description = "Example plugin", ApiVersion = 1,
                 Entry = "main.js", Files = ["plugin.json", "main.js"], Permissions = permissions,
                 PermissionReasons = permissions.ToDictionary(p => p, _ => "Demonstrate this feature."),
-                Providers = [new(id + ".test", "condition", "Test", "Tests this message", "test", null),
+                Providers = [new(id + ".test", "condition", "Test", "Tests this message", "test", parameters),
                     new(id + ".popup", "action", "Popup", "Shows a demo popup", "popup", null)],
                 Popup = popup ? new("declarative") : null,
             }, Json.ConfigOptions));
@@ -407,7 +413,10 @@ public sealed class PluginIntegrationTests
                 Id = id, Time = time ?? Now.ToUnixTimeSeconds(), Event = "message", Topic = topic.Topic, Title = "Disk full",
                 Message = body, Priority = priority, Tags = tags ?? [],
             };
-            return new(new(topic.ServerId, topic, change?.Invoke(ntfy) ?? ntfy, ClipKind.Text, Handling.Live, false, Now));
+            return new(new(topic.ServerId, topic, change?.Invoke(ntfy) ?? ntfy, ClipKind.Text, Handling.Live, false, Now))
+            {
+                ServerAddress = Engine.Config.Server(topic.ServerId)?.BaseUri?.AbsoluteUri,
+            };
         }
 
         private ProviderContext Context(RecentItem item) => new(item, Engine.Config.Topic(item.TopicId)!, Engine.Config);

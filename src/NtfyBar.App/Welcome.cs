@@ -33,6 +33,7 @@ internal static class Welcome
         var edit = new ServerEdit(known ?? new ServerConfig());
         fill?.Invoke(edit);
         var (topic, shared) = ("", true);
+        var revision = 0;
         var said = V(0);
         PDButton? connect = null, anyway = null;
         PDField? name = null;
@@ -44,28 +45,34 @@ internal static class Welcome
         }
         void Changed()
         {
+            revision++;
             anyway!.Visibility = Visibility.Collapsed;
             Say("");
         }
-        anyway = new PDButton("Save Anyway", () => Save(), "Keep these settings and try again later") { Visibility = Visibility.Collapsed };
+        anyway = new PDButton("Save Anyway", () => { if (Check() is { } proposed) Save(proposed); }, "Keep these settings and try again later") { Visibility = Visibility.Collapsed };
         connect = new PDButton("Connect", Connect, "Test the connection, then start (Enter)", PDButtonKind.Filled) { IsDefault = true };
         name = new PDField("Topic name", "", s => { topic = s.Trim(); name!.Problem = ""; Changed(); }, "the same on every device", mono: true, width: 214,
             button: new PDButton("Random", () => name!.Box.Text = TopicConfig.RandomName(), "A long name nobody can guess", small: true));
         var server = new ServerFields(edit, Changed, "Your server", "The free public one is fine to start with, or enter your own ntfy server. A sign-in is stored encrypted for your Windows account.");
-        return new PDSetupSheet("Welcome to NtfyBar", "Share text, pictures and files between your phone and this PC.",
+        var sheet = new PDSetupSheet("Welcome to NtfyBar", "Share text, pictures and files between your phone and this PC.",
             V(0, V(18, server.Group,
                 new PDGroup("One topic", "The channel your devices share. On your phone, install the free ntfy app and subscribe to the same name. Pick one nobody can guess.", null, name,
-                    new PDToggle("Share the clipboard", true, on => shared = on, "Text from your phone lands on this PC's clipboard. Files are saved and copied."))), said),
-            [anyway, connect], leading: new PDButton(known is not null && model.Engine.Config.Topics.Count > 0 ? "Back" : "Set Up Later", later, "Return to setup later") { HorizontalAlignment = HorizontalAlignment.Left }, sign: new Image { Source = PDLook.AppIcon, Width = 52, Height = 52, VerticalAlignment = VerticalAlignment.Top });
+                    new PDToggle("Share the clipboard", true, on => { shared = on; Changed(); }, "Text from your phone lands on this PC's clipboard. Files are saved and copied."))), said),
+            [anyway, connect], leading: new PDButton(known is not null && model.Engine.Config.Topics.Count > 0 ? "Back" : "Set Up Later", () => { revision++; later(); }, "Return to setup later") { HorizontalAlignment = HorizontalAlignment.Left }, sign: new Image { Source = PDLook.AppIcon, Width = 52, Height = 52, VerticalAlignment = VerticalAlignment.Top });
+
+        sheet.Unloaded += (_, _) => revision++;
+        return sheet;
 
         async void Connect()
         {
             if (Check() is not { } s) return;
+            var testedRevision = revision;
             connect!.IsEnabled = false;
             Say("Asking the server…");
             var r = await model.Engine.TestConnectionAsync(s, [topic]);
             connect.IsEnabled = true;
-            if (r.Check == ConnectionCheck.Ok) { Save(); return; }
+            if (testedRevision != revision) return;
+            if (r.Check == ConnectionCheck.Ok) { Save(s); return; }
             Say(r.Describe(), PDRole.Fix);
             if (r.Check is ConnectionCheck.Unreachable or ConnectionCheck.NotAllowed or ConnectionCheck.HttpError) anyway!.Visibility = Visibility.Visible;
         }
@@ -81,13 +88,27 @@ internal static class Welcome
             return null;
         }
 
-        void Save()
+        void Save(ServerConfig proposed)
         {
-            if (Check() is not { } s) return;
             var problem = model.Update(c =>
             {
-                var at = c.Servers.FindIndex(x => x.Id == s.Id);
-                if (at < 0) c.Servers.Add(s); else c.Servers[at] = s;
+                var at = c.Servers.FindIndex(x => x.Id == edit.Id);
+                ServerConfig s;
+                if (edit.AddressChanged && (c.Topics.Any(t => t.ServerId == edit.Id) || File.Exists(model.Engine.Store.ConfigPath)))
+                {
+                    var match = c.Servers.FirstOrDefault(x => Equals(x.BaseUri, proposed.BaseUri)
+                        && x.Auth.Type == proposed.Auth.Type && x.Auth.User == proposed.Auth.User
+                        && x.Auth.Pass == proposed.Auth.Pass && x.Auth.Token == proposed.Auth.Token);
+                    s = match ?? new ServerConfig { Url = proposed.Url, Auth = proposed.Auth };
+                    if (match is null) c.Servers.Add(s);
+                }
+                else
+                {
+                    if (at < 0 && known is not null) throw new IOException("This server was removed from config.json.");
+                    var (merged, missing) = edit.Build(at < 0 ? null : c.Servers[at]);
+                    s = merged ?? throw new IOException(missing);
+                    if (at < 0) c.Servers.Add(s); else c.Servers[at] = s;
+                }
                 var t = c.Topics.FirstOrDefault(x => x.ServerId == s.Id && x.Topic == topic);
                 if (t is null)
                 {

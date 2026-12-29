@@ -35,6 +35,10 @@
 
 ### Fixed
 
+- A saved sign-in is only used for the server it was saved for. After the address changes, Settings asks for it again.
+- A rule whose topics cannot be read is switched off instead of applying to every topic.
+- Quitting, signing out of Windows or a damaged settings file does not lose messages or run an action twice.
+- Settings keeps changes made elsewhere while a page is open.
 - Saving in Settings can repair broken configuration or rules and keeps the invalid file as a backup.
 - Notification clicks and requests from another launch arrive even while NtfyBar is starting.
 - Marking the search results read leaves unrelated messages unread.

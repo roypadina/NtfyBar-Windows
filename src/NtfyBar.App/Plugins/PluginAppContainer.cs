@@ -53,6 +53,14 @@ internal static class PluginAppContainer
     }
 
     internal static void RemovePackage(string id, string source) => RemoveTracked(Name(id, source));
+
+    /// <summary>A profile that stays behind is empty and still in the catalog: --cleanup removes it.</summary>
+    internal static void TryRemovePackage(string id, string source)
+    {
+        try { RemovePackage(id, source); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException) { }
+    }
+
     internal static void RemoveAll() => RemoveTracked(null);
 
     internal static void Remove(string name)

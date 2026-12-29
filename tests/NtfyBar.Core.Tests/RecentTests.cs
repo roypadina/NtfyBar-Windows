@@ -8,7 +8,7 @@ namespace NtfyBar.Core.Tests;
 public class RecentTests : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("ntfybar-recent").FullName;
-    private readonly TopicConfig _topic = new() { Topic = "example-topic", Label = "Garden" };
+    private readonly TopicConfig _topic = new() { Topic = "example-topic", Label = "Garden", ServerId = Guid.NewGuid() };
 
     public void Dispose() => Directory.Delete(_dir, true);
 
@@ -63,7 +63,7 @@ public class RecentTests : IDisposable
         store.SaveRecent(list.Items);
         Assert.DoesNotContain("secret-words", Encoding.UTF8.GetString(File.ReadAllBytes(store.RecentPath)));
 
-        var config = new AppConfig { Topics = [new TopicConfig { Id = _topic.Id, Topic = "example-topic", Label = "Garden 2" }] };
+        var config = new AppConfig { Topics = [new TopicConfig { Id = _topic.Id, ServerId = _topic.ServerId, Topic = "example-topic", Label = "Garden 2" }] };
         var back = store.LoadRecent(config);
         Assert.Equal(["clip", "a"], back.Select(i => i.Id));
         Assert.Equal(("the whole text", false), (back[0].Text, back[0].Read));
@@ -77,7 +77,7 @@ public class RecentTests : IDisposable
     public void APasswordWrittenByHandIsEncryptedAtTheNextStart()
     {
         var store = new ConfigStore(_dir, new Flip());
-        File.WriteAllText(store.ConfigPath, """{"servers":[{"url":"https://ntfy.example","auth":{"type":"token","token":"tk_by_hand"}}],"topics":[]}""");
+        File.WriteAllText(store.ConfigPath, """{"servers":[{"id":"3c9cf849-b38c-4576-a308-851204075503","url":"https://ntfy.example","auth":{"type":"token","token":"tk_by_hand"}}],"topics":[]}""");
         using var engine = new Engine(store);
         Assert.True(engine.Start());
         Assert.DoesNotContain("tk_by_hand", File.ReadAllText(store.ConfigPath));

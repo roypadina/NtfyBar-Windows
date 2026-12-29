@@ -82,13 +82,16 @@ internal static class PluginWire
         value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) ? number : -1;
 }
 
+/// <summary>Starts a worker that serves only this plugin of this source.</summary>
+public delegate IPluginProcess PluginLaunch(string id, string source, bool preview);
+
 public interface IPluginProcess : IDisposable
 {
     Stream Input { get; }
     Stream Output { get; }
 }
 
-internal sealed record PluginInvocation(string Id, long Revision, byte[] Script, string[] Grants, string Hook, string Mode, JsonElement Arguments, bool Preview = false);
+internal sealed record PluginInvocation(string Id, long Revision, byte[] Script, string[] Grants, string Hook, string Mode, JsonElement Arguments, bool Preview = false, string Source = "");
 internal sealed record PluginBridgeResult(bool Ok, JsonElement? Value = null)
 {
     public static PluginBridgeResult Allow<T>(T value) => new(true, PluginWire.Value(value));

@@ -17,6 +17,7 @@ internal sealed class PopupInteraction(PopupAction perform)
 
     internal async Task<Result> Run(PopupContent content, PopupContent.Button button)
     {
+        if (content.IsPreview && button.Action is Core.PopupAction.Open) return new();
         if (!CanRun(button)) return new(Label: Failure, Failed: true);
         try
         {

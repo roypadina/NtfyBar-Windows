@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -24,7 +25,7 @@ internal sealed class PluginRedactor(AppConfig config)
         if (node is JsonObject obj)
         {
             var result = new JsonObject();
-            foreach (var (key, value) in obj) result[Redact(key)] = Redact(value);
+            foreach (var (key, value) in obj) result[key] = Redact(value);
             return result;
         }
         if (node is JsonArray array) return new JsonArray(array.Select(Redact).ToArray());
@@ -36,27 +37,55 @@ internal sealed class PluginRedactor(AppConfig config)
     public JsonNode? Message(RecentItem item)
     {
         var n = item.Ntfy;
-        // Keep the wire's field names even if they contain part of a topic's name.
+        // Keep documented web links and the display fields of actions and attachments.
         var message = (JsonObject)JsonSerializer.SerializeToNode(new
         {
-            item.Id, n.Time, message = n.Message ?? "", item.Priority, item.Tags, item.IsCatchUp, n.Title, n.Click, n.Icon,
-            n.ContentType, actions = n.Actions.Count == 0 ? null : n.Actions, n.Attachment,
+            item.Id, n.Time, message = n.Message ?? "", item.Priority, item.Tags, item.IsCatchUp, n.Title, click = WebLink(n.Click), icon = WebLink(n.Icon),
+            n.ContentType,
+            actions = n.Actions.Count == 0 ? null : n.Actions.Select(a => new { a.Id, a.Action, a.Label, url = WebLink(a.Url), a.Method, a.Clear }),
+            attachment = n.Attachment is { } a ? new { a.Name, url = WebLink(a.Url), a.Type, a.Size, a.Expires } : null,
         }, Json.Compact)!;
         var redacted = new JsonObject();
         foreach (var (key, value) in message) redacted[key] = Redact(value);
         return redacted;
     }
+
+    private static string? WebLink(string? value) => SafeOpen.Url(value) is not null ? value : null;
 }
 
 public sealed partial class PluginManager
 {
     private const int StorageCap = 1024 * 1024;
 
-    private PluginBridgeResult Bridge(PluginPackage package, Guid trigger, string method, JsonElement args, bool preview)
+    private async Task<PluginBridgeResult> Bridge(PluginPackage package, PluginTrigger trigger, RecentItem message, string method,
+        JsonElement args, bool preview, CancellationToken token)
     {
-        if (!_engine.PluginCallsAllowed || !Active(package) || !preview && _engine.Config.Topic(trigger) is not { Enabled: true }
-            || !PluginPermissions.Bridge.TryGetValue(method, out var permission)
-            || permission is not null && !Allowed(package, permission)) return PluginBridgeResult.Deny;
+        Func<PluginBridgeResult>? offThread = null;
+        Task<PublishResult>? sending = null;
+        var reply = await _engine.OnPluginContext(() =>
+        {
+            if (!CanBridge()) return PluginBridgeResult.Deny;
+            return PrepareBridge(package, trigger, method, args, preview, token,
+                work => offThread = work, send => sending = send, CanBridge);
+        }, token).ConfigureAwait(false);
+        if (sending is not null)
+        {
+            var sent = (await sending.WaitAsync(token).ConfigureAwait(false)).Ok;
+            if (sent) _engine.CountPluginSend();
+            return PluginBridgeResult.Allow(sent);
+        }
+        if (offThread is null) return reply;
+        return CanBridge() ? offThread() : PluginBridgeResult.Deny;
+
+        bool CanBridge() => !token.IsCancellationRequested && _engine.PluginCallsAllowed && Active(package)
+            && (preview || Current(trigger, message))
+            && PluginPermissions.Bridge.TryGetValue(method, out var permission)
+            && (permission is null || Allowed(package, permission));
+    }
+
+    private PluginBridgeResult PrepareBridge(PluginPackage package, PluginTrigger trigger, string method, JsonElement args,
+        bool preview, CancellationToken token, Action<Func<PluginBridgeResult>> offThread, Action<Task<PublishResult>> send, Func<bool> canCommit)
+    {
         if (preview)
             return method switch
             {
@@ -69,31 +98,28 @@ public sealed partial class PluginManager
         switch (method)
         {
             case "history":
-                var topicId = Guid.TryParse(arg.Field("topicId").Text(), out var requested) ? requested : trigger;
-                if (topicId != trigger && (!Allowed(package, "topics.read") || config.Topic(topicId) is null))
-                    return PluginBridgeResult.Deny;
+                var topicId = Guid.TryParse(arg.Field("topicId").Text(), out var requested) ? requested : trigger.Id;
+                Func<RecentItem, bool> owned = trigger.Includes;
+                if (topicId != trigger.Id)
+                {
+                    if (!Allowed(package, "topics.read") || config.Topic(topicId) is not { } other
+                        || config.Server(other.ServerId)?.BaseUri is not { } otherAddress) return PluginBridgeResult.Deny;
+                    owned = row => row.Ntfy.Topic == other.Topic && Equals(ServerConfig.ValidatedUri(row.ServerAddress), otherAddress)
+                        && trigger.Reached(row);
+                }
                 var limit = Math.Clamp(Integer(arg.Field("limit")) ?? 50, 1, 200);
                 var before = Integer(arg.Field("before"));
                 var after = before is null ? Integer(arg.Field("after")) : null;
-                var redactor = new PluginRedactor(config);
-                var rows = _engine.History.Recent(topicId).Where(m => (before is null || m.Ntfy.Time < before)
-                    && (after is null || m.Ntfy.Time > after));
-                if (after is not null) rows = rows.Reverse().Take((int)limit).Reverse();
-                var history = new List<JsonNode?>();
-                var bytes = 0;
-                foreach (var row in rows.Take((int)limit))
-                {
-                    var value = redactor.Message(row);
-                    bytes += Encoding.UTF8.GetByteCount(value!.ToJsonString(Json.Compact));
-                    if (bytes > 2 * StorageCap) break;
-                    history.Add(value);
-                }
-                return PluginBridgeResult.Allow(history);
+                var rows = _engine.History.PluginPage(topicId, (int)limit, after is not null,
+                    m => owned(m) && (before is null || m.Ntfy.Time < before)
+                        && (after is null || m.Ntfy.Time > after));
+                offThread(() => History(config, rows));
+                return new(true);
             case "topics":
                 var topics = new PluginRedactor(config);
                 return PluginBridgeResult.Allow(config.Topics.Select(topics.Topic).ToArray());
             case "publish":
-                if (!Guid.TryParse(arg.Field("topicId").Text(), out var target) || config.Topic(target) is null
+                if (!Guid.TryParse(arg.Field("topicId").Text(), out var target)
                     || arg.Field("message").Text() is not { Length: > 0 and <= 4096 } body) return PluginBridgeResult.Deny;
                 var delay = Integer(arg.Field("delay"));
                 if (arg.Field("delay").ValueKind != JsonValueKind.Undefined && delay is not (>= 10 and <= 259_200))
@@ -104,8 +130,9 @@ public sealed partial class PluginManager
                 var request = new PublishRequest(target, body, Shorten(arg.Field("title").Text(), 256),
                     (int)Math.Clamp(Integer(arg.Field("priority")) ?? 3, 1, 5), tagList,
                     SafeOpen.Url(arg.Field("click").Text())?.AbsoluteUri, (int?)delay);
-                _engine.EmitPluginEffect(new Effect.Publish(request, package.Id));
-                return PluginBridgeResult.Allow(true);
+                if (config.Topic(target) is not { Enabled: true }) return PluginBridgeResult.Allow(false);
+                send(_engine.PublishPluginAsync(request, package.StorageName, token, canCommit));
+                return new(true);
             case "copy":
                 if (arg.Text() is not { } text || Encoding.UTF8.GetByteCount(text) > StorageCap) return PluginBridgeResult.Deny;
                 _engine.EmitPluginEffect(new Effect.Copy(text));
@@ -121,20 +148,42 @@ public sealed partial class PluginManager
                 _engine.LogPluginActivity(package.Id);
                 return PluginBridgeResult.Allow(true);
             default:
-                return Storage(package.Id, method, arg, args);
+                offThread(() => Storage(package, method, arg, args, canCommit));
+                return new(true);
         }
     }
 
-    private PluginBridgeResult Storage(string id, string method, JsonElement arg, JsonElement args)
+    private static PluginBridgeResult History(AppConfig config, IReadOnlyList<RecentItem> rows)
+    {
+        var redactor = new PluginRedactor(config);
+        var history = new List<JsonNode?>();
+        var bytes = 0;
+        foreach (var row in rows)
+        {
+            var value = redactor.Message(row);
+            bytes += Encoding.UTF8.GetByteCount(value!.ToJsonString(Json.Compact));
+            if (bytes > 2 * StorageCap) break;
+            history.Add(value);
+        }
+        return PluginBridgeResult.Allow(history);
+    }
+
+    internal static string StorageName(string id, string source) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(id + "\0" + source))) + ".json";
+
+    private PluginBridgeResult Storage(PluginPackage package, string method, JsonElement arg, JsonElement args, Func<bool> canCommit)
     {
         if (arg.Text() is not { Length: > 0 and <= 200 } key) return PluginBridgeResult.Deny;
         try
         {
-            var name = id + ".json";
+            var name = package.StorageName;
             var path = Path.Combine(DataDirectory, name);
             PluginFiles.RequireDirectory(DataDirectory);
-            var values = File.Exists(path)
-                ? JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(PluginFiles.Read(DataDirectory, name, StorageCap, nameLimit: 105), Json.Compact) ?? []
+            // A bundled id has always belonged to the app, so its old id-only data has a known owner.
+            var legacy = package.Source == Bundled && !File.Exists(path) && File.Exists(Path.Combine(DataDirectory, package.Id + ".json"));
+            var dataName = legacy ? package.Id + ".json" : name;
+            var values = legacy || File.Exists(path)
+                ? JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(PluginFiles.Read(DataDirectory, dataName, StorageCap, nameLimit: 105), Json.Compact) ?? []
                 : new Dictionary<string, JsonElement>(StringComparer.Ordinal);
             if (method == "storage.get") return values.TryGetValue(key, out var value) ? new(true, value) : new(true);
             if (method == "storage.set") values[key] = args[1];
@@ -150,7 +199,14 @@ public sealed partial class PluginManager
                     file.Write(data);
                     file.Flush(flushToDisk: true);
                 }
-                File.Move(tmp, path, overwrite: true);
+                lock (_state)
+                {
+                    if (!canCommit()) return PluginBridgeResult.Deny;
+                    File.Move(tmp, path, overwrite: true);
+                    if (legacy)
+                        try { File.Delete(Path.Combine(DataDirectory, dataName)); }
+                        catch (Exception ex) when (PluginFiles.StorageError(ex)) { }
+                }
             }
             finally { File.Delete(tmp); }
             return PluginBridgeResult.Allow(true);

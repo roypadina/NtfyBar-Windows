@@ -45,43 +45,67 @@ internal static class Program
         // receive the click that caused it to start, then pass the actual button arguments on.
         if (toastStart) Toasts.Listen(Activated);
 
-        void Receive(string message)
+        (SingleInstance? Instance, bool Accepted) Claim(StartRequest command, bool receiptRequired)
         {
-            var request = messages.Take(message);
-            if (request?.Options is not { } forwarded || forwarded.Files is null) return;
-            ui.BeginInvoke(() => starts.Post(model => model.HandleStart(forwarded, request.ToastArguments)));
-        }
-
-        SingleInstance? Claim(StartRequest command)
-        {
-            var wire = messages.Prepare(command);
+            Guid? receipt = receiptRequired ? messages.RequestReceipt() : null;
+            string? wire = null;
+            var owner = new TaskCompletionSource<SingleInstance>(TaskCreationOptions.RunContinuationsAsynchronously);
             try
             {
+                wire = messages.Prepare(command with { ReceiptId = receipt });
                 var instance = SingleInstance.Claim(InstanceName, wire, Receive);
-                if (instance is not null) messages.Abandon(wire);
-                return instance;
+                if (instance is null)
+                {
+                    var accepted = receipt is not { } id || messages.WaitForReceipt(id, TimeSpan.FromSeconds(8));
+                    if (!accepted) messages.Abandon(wire);
+                    return (null, accepted);
+                }
+                owner.SetResult(instance);
+                messages.Abandon(wire);
+                if (receipt is { } ownReceipt) messages.WaitForReceipt(ownReceipt, TimeSpan.Zero);
+                return (instance, true);
             }
             catch
             {
-                messages.Abandon(wire);
+                if (wire is not null) messages.Abandon(wire);
+                if (receipt is { } id) messages.WaitForReceipt(id, TimeSpan.Zero);
                 throw;
+            }
+
+            void Receive(string message)
+            {
+                var request = messages.Take(message);
+                if (request?.Options is not { } forwarded || forwarded.Files is null) return;
+                if (forwarded.Action == StartAction.Quit)
+                {
+                    if (!messages.Accept(request)) return;
+                    // The kit serves one client at a time and calls us before it accepts the next one.
+                    owner.Task.GetAwaiter().GetResult().StopTaking();
+                    ui.BeginInvoke(() => starts.Post(model => model.HandleStart(forwarded, request.ToastArguments)));
+                    return;
+                }
+                ui.BeginInvoke(() => starts.Post(model =>
+                {
+                    if (!model.IsEnding && messages.Accept(request)) model.HandleStart(forwarded, request.ToastArguments);
+                }));
             }
         }
 
         var request = new StartRequest(options);
         // Cleanup must only run after the other copy has ended.
         var silentClaim = toastStart || options.Action == StartAction.Cleanup;
-        using var first = Claim(silentClaim
-            ? new(new(StartAction.Background, true, [], null, null)) : request);
+        var claim = Claim(silentClaim ? new(new(StartAction.Background, true, [], null, null)) : request, receiptRequired: !silentClaim);
+        using var first = claim.Instance;
 
         if (first is null)
         {
             if (options.Action == StartAction.Cleanup) return 1;
-            if (!toastStart) return 0;
+            if (!toastStart) return claim.Accepted ? 0 : 1;
             try { request = request with { ToastArguments = toast.Task.WaitAsync(ToastPatience).GetAwaiter().GetResult() }; }
             catch (TimeoutException) { } // A marker without COM data opens the panel.
-            using var retry = Claim(request);
-            if (retry is null) return 0;
+            var retried = Claim(request, receiptRequired: true);
+            using var retry = retried.Instance;
+            if (retry is null) return retried.Accepted ? 0 : 1;
             messages.Sweep();
             return RunOwner(retry, starts, request, toast.Task);
         }

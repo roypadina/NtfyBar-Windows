@@ -13,7 +13,8 @@ public class ConfigPresentationTests
         File.WriteAllText(store.ConfigPath, """
             {
               "appFuture":{"nested":[1,true]}, "launchAtLogin":"bad", "publish":{"hotkey":"Win+F5","future":1},
-              "topics":[{"label":"Builds","enabled":"no","inPanel":false,"copyLatestHotkey":42,"runLatestHotkey":"banana",
+              "servers":[{"id":"3c9cf849-b38c-4576-a308-851204075503","url":"https://ntfy.example"}],
+              "topics":[{"id":"7af4a61e-3425-451c-a34e-17b6f8f41a34","serverId":"3c9cf849-b38c-4576-a308-851204075503","topic":"example-topic","label":"Builds","enabled":"no","inPanel":false,"copyLatestHotkey":42,"runLatestHotkey":"banana",
                 "retention":{"count":-3,"days":"bad","future":2},"command":{"command":"echo test","timeoutSec":0,"notifyOnFailure":false,"future":true},
                 "alerts":{"4":{"show":"popup","timeoutSec":0,"sound":"SystemHand","future":"kept"},"5":{"show":17,"sound":""},"extra":[12]},
                 "popup":{"level":"overFullScreen","position":0,"showCopy":false,"card":{"providerId":"example.card","params":{"n":2}},"future":3},

@@ -278,16 +278,21 @@ internal sealed partial class SettingsWindow
         var last = c.Publish.LastTopicId is { } id && c.Topic(id) is { Enabled: true } saved
             ? saved : c.Topics.Where(t => t.Enabled).ToArray() is [var only] ? only : null;
         var target = last is not null ? $"“{last.DisplayLabel}”, where you sent last" : "the topic you last sent to";
+        string LiveProblem() => new HotkeyPlan(Engine.Config, includeDisabled: true).GlobalSendProblem ?? _host?.HotKeyProblem ?? "";
         PDShortcut? shortcut = null;
         shortcut = new PDShortcut("Send Clipboard shortcut", c.Publish.Hotkey, keys =>
         {
-            _model.Try(x => x.Publish.Hotkey = keys);
+            var problem = _model.Update(x =>
+            {
+                x.Publish.Hotkey = keys;
+                if (new HotkeyPlan(x, includeDisabled: true).GlobalSendProblem is { } conflict) throw new IOException(conflict);
+            });
             _host?.ApplyHotKey(quiet: true);
-            shortcut!.Problem = _host?.HotKeyProblem ?? "";
+            shortcut!.Problem = problem.Length > 0 ? problem : LiveProblem();
         }, recording =>
         {
-            if (recording) _host?.SuspendHotKey(); else { _host?.ApplyHotKey(quiet: true); shortcut!.Problem = _host?.HotKeyProblem ?? ""; }
-        }, $"Sends what you copied last, from any app, to {target}.") { Problem = _host?.HotKeyProblem ?? "", IsEnabled = _host is not null };
+            if (recording) _host?.SuspendHotKey(); else { _host?.ApplyHotKey(quiet: true); shortcut!.Problem = LiveProblem(); }
+        }, $"Sends what you copied last, from any app, to {target}.") { Problem = LiveProblem(), IsEnabled = _host is not null };
 
         return shortcut;
     }

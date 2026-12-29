@@ -76,6 +76,9 @@ public sealed partial record PopupContent
     public string? MessageId { get; init; }
     public string? CopyText { get; init; }
     public PluginRef? Plugin { get; init; }
+    public bool IsPreview { get; init; }
+    internal RecentItem? TriggerItem { get; init; }
+    internal long? TriggerRevision { get; init; }
     public PopupUrgency Urgency => PopupUrgencies.Of(Priority, Accent);
 
     public static (string Word, string Icon, PopupAccent Accent) PriorityInfo(int priority) => priority switch
@@ -171,6 +174,7 @@ public sealed partial record PopupContent
             Tags = Emoji.Split(message.Tags).OtherTags, Attachment = attachment, Buttons = buttons,
             TimeoutSec = message.Priority == 5 && settings.StickyForUrgent ? 0 : settings.TimeoutSec,
             Level = settings.Level, Position = settings.Position, TopicId = message.TopicId, MessageId = message.Id, CopyText = message.Body,
+            TriggerItem = message,
         };
     }
 

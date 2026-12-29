@@ -27,7 +27,7 @@ internal sealed class PopupDetails(PopupContent content, Action<PopupContent.But
                     var plain = string.Concat(parts.Select(p => p.Text));
                     said.Add(plain);
                     var rendered = NewBody(plain, PDFont.Body, PDColor.Ink, 0);
-                    void Render(int length) => RenderParts(rendered.Inlines, parts, plain, length, run, keyboard);
+                    void Render(int length) => RenderParts(rendered.Inlines, parts, plain, length, run, keyboard, links: !content.IsPreview);
                     Render(plain.Length);
                     body.Children.Add(toggle is null ? rendered : new BodyText(rendered,
                         new PDButton(expanded ? "Show less" : "Show more", toggle, "", PDButtonKind.Plain, small: true)
@@ -77,7 +77,7 @@ internal sealed class PopupDetails(PopupContent content, Action<PopupContent.But
             var line = Said("", PDFont.Meta, PDColor.SecondaryInk, wrap: true);
             line.FlowDirection = Direction(file.Label);
             var label = new Run(file.Label);
-            var url = file.Url is { } uri && SafeOpen.IsAllowed(uri) ? uri : null;
+            var url = !content.IsPreview && file.Url is { } uri && SafeOpen.IsAllowed(uri) ? uri : null;
             if (url is not null)
             {
                 var link = Link(url, run, keyboard);
@@ -140,7 +140,7 @@ internal sealed class PopupDetails(PopupContent content, Action<PopupContent.But
     }
 
     private static void RenderParts(InlineCollection inlines, IReadOnlyList<PopupText.Part> parts, string plain, int length,
-        Action<PopupContent.Button> run, bool keyboard)
+        Action<PopupContent.Button> run, bool keyboard, bool links = true)
     {
         inlines.Clear();
         var footer = PopupContent.FooterStart(plain) ?? int.MaxValue;
@@ -150,7 +150,7 @@ internal sealed class PopupDetails(PopupContent content, Action<PopupContent.But
         {
             if (pos >= length) break;
             var value = part.Text[..Math.Min(part.Text.Length, length - pos)];
-            if (part.Link is not { } url) link = null;
+            if (!links || part.Link is not { } url) link = null;
             else if (link?.NavigateUri != url)
             {
                 link = Link(url, run, keyboard);

@@ -115,23 +115,17 @@ internal sealed class PopupView(
             body = list.Margin(7, 0, 7, 7);
         }
 
-        _scroll = body is null ? null : new ScrollViewer
-        {
-            Content = body, Focusable = false, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-        };
         // A long title or topic can grow beyond the work area too. Scroll the header with the body in that case.
         var limit = Math.Max(1, height);
         header.Measure(new Size(Width - Math.Min(2, Width), double.PositiveInfinity));
-        FrameworkElement content;
-        if (header.DesiredSize.Height + 55 >= limit)
+        var scrollHeader = header.DesiredSize.Height + 55 >= limit;
+        var scrollBody = scrollHeader ? V(0, header, body) : body;
+        _scroll = scrollBody is null ? null : new ScrollViewer
         {
-            _scroll ??= new ScrollViewer { Focusable = false, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            _scroll.Content = V(0, header, body);
-            content = _scroll;
-        }
-        else content = Fill((UIElement?)_scroll ?? new Border(), top: header);
+            Content = scrollBody, Focusable = false, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        };
+        FrameworkElement content = scrollHeader ? _scroll! : Fill((UIElement?)_scroll ?? new Border(), top: header);
 
         var radius = compact && !compactOpen ? 22 : hero ? 19 : PDRadius.Card;
         Content = Surface(content, hero ? PDColor.Hero : PDColor.Surface, radius);

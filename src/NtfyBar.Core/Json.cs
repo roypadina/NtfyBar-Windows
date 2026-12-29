@@ -72,6 +72,44 @@ internal static class Json
         Enum.TryParse<T>(value, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed)
         && JsonNamingPolicy.CamelCase.ConvertName(parsed.ToString()) == value ? parsed : null;
 
+    public static Dictionary<string, T> ReadMap<T>(this JsonElement o, string name, Func<JsonElement, T> read)
+    {
+        var field = o.Field(name);
+        if (field.ValueKind == JsonValueKind.Undefined) return [];
+        if (field.ValueKind != JsonValueKind.Object) throw new JsonException($"{name} must be an object");
+        return field.ObjectMap(read);
+    }
+
+    public static List<string> ReadStrings(this JsonElement o, string name, List<string> fallback)
+    {
+        var field = o.Field(name);
+        if (field.ValueKind == JsonValueKind.Undefined) return fallback;
+        if (field.ValueKind != JsonValueKind.Array || field.EnumerateArray().Any(i => i.ValueKind != JsonValueKind.String))
+            throw new JsonException($"{name} must be an array of strings");
+        return [.. field.EnumerateArray().Select(i => i.GetString()!)];
+    }
+
+    public static void CheckId(this JsonElement o, string name)
+    {
+        var field = o.Field(name);
+        if (field.ValueKind != JsonValueKind.Undefined && (field.ValueKind != JsonValueKind.String || !field.TryGetGuid(out _)))
+            throw new JsonException($"{name} must be a GUID");
+    }
+
+    public static List<T> ReadObjectList<T>(this JsonElement o, string name, Func<JsonElement, T> read, List<T> fallback)
+    {
+        var field = o.Field(name);
+        if (field.ValueKind == JsonValueKind.Undefined) return fallback;
+        if (field.ValueKind != JsonValueKind.Array) throw new JsonException($"{name} must be an array");
+        var items = new List<T>();
+        foreach (var item in field.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) throw new JsonException($"{name} must contain objects");
+            items.Add(read(item));
+        }
+        return items;
+    }
+
     /// <summary>Array of objects, each read on its own; non-objects are skipped.</summary>
     public static List<T> GetList<T>(this JsonElement o, string name, Func<JsonElement, T?> read, List<T> fallback) where T : class
     {

@@ -13,6 +13,7 @@ internal interface IPopups
     bool Contains(PopupContent content) => true;
     void Dismiss(string key);
     void DismissAll();
+    void SetSessionLocked(bool locked) { }
 }
 
 /// <summary>Does what a pop-up's button says. Null: it worked; else what went wrong, in words for the button's line.</summary>

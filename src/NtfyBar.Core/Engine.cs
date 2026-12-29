@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 namespace NtfyBar.Core;
 
 /// <summary>A received message with everything the UI needs to act on it.</summary>
-/// <param name="IsCatchUp">Replayed from the server cache (older than the stream's <c>open</c>); see <see cref="Handling"/> for the decision.</param>
+/// <param name="IsCatchUp">Replayed outside the stream's live window, based on server time.</param>
 public sealed record IncomingMessage(
     Guid ServerId, TopicConfig Topic, NtfyMessage Message, ClipKind Kind, Handling Handling, bool IsCatchUp, DateTimeOffset ReceivedAt);
 
@@ -29,40 +29,43 @@ public sealed record ConnectionResult(ConnectionCheck Check, int HttpStatus = 0)
 /// publishing and attachment downloads. No UI types. Events run on the
 /// <see cref="SynchronizationContext"/> that called <see cref="Start"/> (the UI thread in the app).
 /// </summary>
-public sealed class Engine : IDisposable
+public sealed partial class Engine : IDisposable
 {
     private readonly ConfigStore _store;
     private readonly ILog _log;
     private readonly HttpClient _http;
     private readonly StreamTiming? _timing;
     private readonly Func<DateTimeOffset> _clock;
+    private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _missedDebounce;
     private readonly EchoGuard _echo;
     private readonly Publisher _publisher;
     private readonly AttachmentDownloader _downloader;
     private readonly Dictionary<Guid, (NtfyStream Stream, string Signature)> _streams = [];
     private readonly Dictionary<Guid, StreamCursor> _cursors = [];
-    private Dictionary<Guid, StreamCursor> _durableCursors = [];
+    private readonly Dictionary<Guid, StreamCursor> _baselines = [];
+    private readonly Dictionary<Guid, Dictionary<StreamCursor.CursorId, long>> _unbookmarked = [];
+    private readonly HistoryWriter _writer;
+    private bool _receiving;
+    private volatile bool _intakeClosed;
+    private long _arrivalOrder, _latestCopy;
     private readonly object _gate = new();
     private readonly TimeSpan _saveDebounce;
     private readonly TimeSpan _reloadInterval;
     private readonly ICommandRunner _commandRunner;
     private readonly RateLimiter _publishLimiter = new();
-    private readonly Dictionary<Guid, Task> _dispatches = [];
     private Timer? _maintenance;
     private Timer? _saveTimer;
     private Timer? _missedTimer;
     private Timer? _reconnectTimer;
     private SynchronizationContext? _context;
     private CancellationTokenSource? _lifetime;
-    private long _savedHistoryVersion;
-    private bool _cursorDirty;
+    private long _cursorVersion;
     private byte[]? _configBytes, _rulesBytes;
     private bool _validConfig, _pluginsStopping;
     private DateTimeOffset? _lastReconnect;
     private long? _reconnectDue;
     private DateTimeOffset _lastPurge;
-    private long _historyChanges;
     private Action<IReadOnlyList<Effect>>? _onEffects;
 
     /// <param name="handler">Tests pass a fake; the default never follows redirects and keeps no cookies.</param>
@@ -70,12 +73,14 @@ public sealed class Engine : IDisposable
     public Engine(ConfigStore store, ILog? log = null, HttpMessageHandler? handler = null, StreamTiming? timing = null,
         Func<DateTimeOffset>? clock = null, TimeSpan? missedDebounce = null,
         MessageDispatcher? dispatcher = null, ICommandRunner? commandRunner = null, TimeSpan? saveDebounce = null, TimeSpan? reloadInterval = null,
-        Func<IPluginProcess>? pluginProcess = null)
+        PluginLaunch? pluginProcess = null, TimeProvider? timeProvider = null)
     {
         _store = store;
+        _writer = new HistoryWriter(store);
         _log = log ?? NullLog.Instance;
         _timing = timing;
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
+        _timeProvider = timeProvider ?? TimeProvider.System;
         _missedDebounce = missedDebounce ?? TimeSpan.FromSeconds(2);
         _saveDebounce = saveDebounce ?? TimeSpan.FromMilliseconds(400);
         _reloadInterval = reloadInterval ?? TimeSpan.FromSeconds(1);
@@ -83,7 +88,9 @@ public sealed class Engine : IDisposable
         Dispatcher = dispatcher ?? new MessageDispatcher(new RuleEngine(log: _log));
         Commands = new CommandQueue(log: _log);
         if (pluginProcess is not null) Plugins = new PluginManager(this, pluginProcess);
-        History.Changed += OnHistoryChanged;
+        History.DispatchChanged = OnHistoryChanged;
+        History.LogListenerError = ex => _log.Warn($"history listener failed ({ex.GetType().Name})");
+        History.RowsDeleted += OnRowsDeleted;
         _http = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
         {
             Timeout = Timeout.InfiniteTimeSpan,  // the stream is long-lived; requests set their own deadlines
@@ -103,7 +110,6 @@ public sealed class Engine : IDisposable
     public RulesFile Rules { get; private set; } = new();
     public CommandQueue Commands { get; }
     public IReadOnlyList<string> MigrationNotes { get; private set; } = [];
-    public long HistoryChanges => Interlocked.Read(ref _historyChanges);
     public IReadOnlyList<RecentItem> Recent => History.Recent(limit: 8);
     public IReadOnlyList<UnreadCount> Unread => History.UnreadByTopicAndPriority();
     public int UnreadCount => History.Unread;
@@ -150,52 +156,58 @@ public sealed class Engine : IDisposable
         {
             if (_lifetime is not null) return _validConfig;
             _context = SynchronizationContext.Current;
-            _configBytes = ReadConfigBytes(_store.ConfigPath);
-            _rulesBytes = ReadConfigBytes(_store.RulesPath);
-            var loaded = _store.LoadConfig();
+            var loaded = ReadSettings(_store.ConfigPath, _store.DecodeConfig, out _configBytes);
+            if (loaded is not null && _configBytes is null)
+            {
+                try { _store.ArchiveDeliveryState(); }
+                catch (Exception ex) when (IsStorageError(ex))
+                {
+                    _log.Warn($"delivery state could not be set aside ({ex.GetType().Name})");
+                    loaded = null;
+                }
+            }
+            var loadedRules = ReadSettings(_store.RulesPath, _store.DecodeRules, out _rulesBytes);
             if (loaded is not null) Config = loaded;
             _validConfig = loaded is not null;
             if (loaded is not null && _store.PlainSecretFound) ProtectSecrets(loaded);
             MigrationNotes = [];
             _pluginsStopping = false;
             Plugins?.Reload(force: true);
-            if (_store.LoadRules() is { } rules)
+            if (loadedRules is { } rules)
             {
                 SetRules(rules, notify: false);
                 if (_validConfig && Config.SchemaVersion < 2) MigrateConfig();
             }
 
-            var persisted = _validConfig ? _store.ReadHistory(Config) : null;
-            History.Load(persisted?.Items ?? [], persisted?.Deleted ?? []);
-            _savedHistoryVersion = History.Version;
-            _cursors.Clear();
-            // Also without a history file: the first bookmark is written before the first message.
-            if (_validConfig)
-                foreach (var (key, cursor) in _store.LoadState())
-                    if (cursor?.Ids is not null)
-                    {
-                        cursor.TopicIds ??= [.. (persisted?.Items ?? []).Where(i => i.Message.ServerId == key && i.Ntfy.Time == cursor.Time
-                            && cursor.Ids.Contains(i.Id)).Select(i => new StreamCursor.CursorId(i.Ntfy.Topic, i.Id))];
-                        _cursors[key] = cursor;
-                    }
-            _durableCursors = _cursors.ToDictionary(p => p.Key, p => p.Value.Copy());
-            _cursorDirty = false;
+            RestoreDeliveryState(_validConfig ? Config : null);
             _lastReconnect = null;
             _lifetime = new CancellationTokenSource();
+            _intakeClosed = false;
+            _receiving = _validConfig;
             var generation = _lifetime;
             _maintenance = new Timer(_ => OnContext(generation, Maintain), null, _reloadInterval, _reloadInterval);
-            _saveTimer = new Timer(_ => OnContext(generation, () => SavePending()), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            _saveTimer = new Timer(state =>
+            {
+                lock (_gate)
+                    if (_lifetime == generation)
+                    {
+                        _saveScheduled = false;
+                        _ = SaveScheduledAsync(generation, QueueSave());
+                    }
+            }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             _missedTimer = new Timer(_ => OnContext(generation, FlushMissed), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             _reconnectTimer = new Timer(_ => OnContext(generation, ReconnectTrailing), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            PruneBookmarks();
             PurgeHistory();
-            ApplyStreams();
+            ResumeDispatch();
+            ApplyStreams(liveWindow: true);
             return loaded is not null;
         }
     }
 
     private void MigrateConfig()
     {
-        var migrated = Migration.ToV2(Config, Rules, Plugins?.Cards.Select(card => card.Id).ToHashSet(StringComparer.Ordinal));
+        var migrated = Migration.ToV2(Config, Rules); // Keep legacy plugin rules until the user has a working card.
         try
         {
             if (!SameBytes(_configBytes, ReadConfigBytes(_store.ConfigPath)) || !SameBytes(_rulesBytes, ReadConfigBytes(_store.RulesPath)))
@@ -226,13 +238,28 @@ public sealed class Engine : IDisposable
     {
         try
         {
-            if (!SameBytes(_configBytes, ReadConfigBytes(_store.ConfigPath))) return;
-            _store.SaveConfig(config);
-            _configBytes = ReadConfigBytes(_store.ConfigPath);
+            SaveUnchanged(config);
         }
         catch (Exception e) when (IsStorageError(e))
         {
             _log.Warn($"config.json holds a readable password and could not be saved again: {e.GetType().Name}");
+        }
+    }
+
+    /// <summary>Writes only over the file this config came from.</summary>
+    private void SaveUnchanged(AppConfig config) =>
+        _configBytes = _store.SaveConfigRevision(config, preserveInvalid: false, () =>
+        {
+            if (!SameBytes(_configBytes, ConfigStore.ReadSettingsBytes(_store.ConfigPath))) throw new SettingsRevisionChanged();
+        });
+
+    /// <summary>What plugin recovery and clean-up changed in the running config. Throws when the file is invalid or was edited meanwhile.</summary>
+    internal void SavePluginSettings()
+    {
+        lock (_gate)
+        {
+            if (!_validConfig) throw new IOException("config.json is not valid");
+            SaveUnchanged(Config);
         }
     }
 
@@ -251,75 +278,86 @@ public sealed class Engine : IDisposable
 
     private bool ReloadFiles(bool force)
     {
-        var ok = true;
-        var rulesBytes = ReadConfigBytes(_store.RulesPath);
-        if (rulesBytes is not null && (force || !SameBytes(rulesBytes, _rulesBytes)))
+        var rulesOk = ReloadSettings(_store.RulesPath, _store.DecodeRules, force, ref _rulesBytes, rules => SetRules(rules));
+        var configOk = ReloadSettings(_store.ConfigPath, _store.DecodeConfig, force, ref _configBytes, config =>
         {
-            _rulesBytes = rulesBytes;
-            if (_store.LoadRules() is { } rules) SetRules(rules);
-            else ok = false;
-        }
-
-        var configBytes = ReadConfigBytes(_store.ConfigPath);
-        if (configBytes is not null && (force || !SameBytes(configBytes, _configBytes)))
-        {
-            _configBytes = configBytes;
-            if (_store.LoadConfig() is { } config)
-            {
-                if (!_validConfig && !Config.Topics.Any() && _store.ReadHistory(config) is { } persisted)
-                    History.Load(persisted.Items, persisted.Deleted);
-                _validConfig = true;
-                ApplyConfig(config);
-                if (_store.PlainSecretFound) ProtectSecrets(config);
-            }
-            else ok = false;
-        }
-        return ok;
+            ApplyLoadedConfig(config);
+            if (_store.PlainSecretFound) ProtectSecrets(config);
+        }, reloadMissing: false);
+        return rulesOk && configOk;
     }
 
-    /// <summary>Saves config and applies its subscriptions after checking the disk file can be read.</summary>
-    public void UpdateConfig(AppConfig config, bool repairInvalid = false)
+    public void UpdateConfig(AppConfig config, bool repairInvalid = false) =>
+        WriteConfig(_ => config, repairInvalid, replace: true);
+
+    public void UpdateConfig(Action<AppConfig> change, bool repairInvalid = false) =>
+        WriteConfig(current => { var draft = current.Clone(); change(draft); return draft; }, repairInvalid, replace: false);
+
+    private void WriteConfig(Func<AppConfig, AppConfig> edit, bool repairInvalid, bool replace)
     {
         lock (_gate)
         {
-            var invalid = _store.LoadConfig() is null;
-            if (invalid && !repairInvalid) throw new IOException("config.json contains an invalid external edit");
-            _store.SaveConfig(config, preserveInvalid: invalid);
-            if (!_validConfig && !Config.Topics.Any() && _store.ReadHistory(config) is { } persisted)
-            {
-                History.Load(persisted.Items, persisted.Deleted);
-                _savedHistoryVersion = History.Version;
-            }
-            _validConfig = true;
-            _configBytes = ReadConfigBytes(_store.ConfigPath);
-            ApplyConfig(config);
+            _configBytes = WriteSettings(_store.ConfigPath, _configBytes,
+                bytes => bytes is null && !_validConfig && _lifetime is not null ? null : _store.DecodeConfig(bytes),
+                Config, edit, Save, repairInvalid, replace, out var config, missingUsesCurrent: _validConfig);
+            ApplyLoadedConfig(config);
+
+            byte[] Save(AppConfig updated, bool invalid, Action? beforeCommit) =>
+                _store.SaveConfigRevision(updated, invalid, () =>
+                {
+                    beforeCommit?.Invoke();
+                    if (invalid && !_validConfig) _store.ArchiveDeliveryState();
+                });
         }
     }
 
-    public void UpdateRules(RulesFile rules, bool repairInvalid = false)
+    private void ApplyLoadedConfig(AppConfig config)
+    {
+        var repaired = !_validConfig;
+        if (repaired)
+        {
+            RestoreDeliveryState(config);
+            _receiving = _lifetime is not null && !_intakeClosed;
+        }
+        _validConfig = true;
+        ApplyConfig(config, resumeDispatch: repaired);
+    }
+
+    public void UpdateRules(RulesFile rules, bool repairInvalid = false) =>
+        WriteRules(_ => rules, repairInvalid, replace: true);
+
+    public void EditRules(Action<RulesFile> change, bool repairInvalid = false) =>
+        WriteRules(current => { var draft = current.Clone(); change(draft); return draft; }, repairInvalid, replace: false);
+
+    private void WriteRules(Func<RulesFile, RulesFile> edit, bool repairInvalid, bool replace)
     {
         lock (_gate)
         {
-            var invalid = _store.LoadRules() is null;
-            if (invalid && !repairInvalid) throw new IOException("rules.json contains an invalid external edit");
-            _store.SaveRules(rules, preserveInvalid: invalid);
-            _rulesBytes = ReadConfigBytes(_store.RulesPath);
+            _rulesBytes = WriteSettings(_store.RulesPath, _rulesBytes, _store.DecodeRules, Rules, edit, _store.SaveRulesRevision,
+                repairInvalid, replace, out var rules);
             SetRules(rules);
         }
     }
 
     private void SetRules(RulesFile rules, bool notify = true)
     {
+        InvalidateChangedRules(Dispatcher.Rules.Rules, rules.Rules);
         Rules = rules;
         Dispatcher.Rules.Rules = rules.Rules;
         if (notify) RulesChanged?.Invoke();
     }
 
-    private void ApplyConfig(AppConfig config)
+    private void ApplyConfig(AppConfig config, bool resumeDispatch = false)
     {
         var removed = Config.Topics.Where(t => config.Topic(t.Id) is null).Select(t => t.Id).ToArray();
+        var previous = Config;
         Config = config;
+        InvalidateChangedTopics(previous, config);
+        PruneBookmarks();
+        if (removed.Length > 0) PruneDeliveryState(removed.ToHashSet());
         var pluginsChanged = !_pluginsStopping && Plugins?.Reload() == true;
+        if (pluginsChanged)
+            foreach (var pending in _pendingDispatches.Values.Where(p => !p.SkipPlugins).ToArray()) SkipPluginWork(pending);
         var rules = Rules.Clone();
         var changed = false;
         foreach (var id in removed)
@@ -346,21 +384,53 @@ public sealed class Engine : IDisposable
         if (_lifetime is not null)
         {
             PurgeHistory();
+            if (resumeDispatch) ResumeDispatch();
             ApplyStreams();
         }
         ConfigChanged?.Invoke();
         if (pluginsChanged) RulesChanged?.Invoke();
     }
 
+    private void PruneBookmarks()
+    {
+        var changed = false;
+        foreach (var (server, cursor) in _cursors.ToArray())
+        {
+            var names = Config.Topics.Where(t => t.ServerId == server).Select(t => t.Topic).ToHashSet(StringComparer.Ordinal);
+            if (names.Count == 0)
+            {
+                _cursors.Remove(server);
+                _baselines.Remove(server);
+                _unbookmarked.Remove(server);
+                changed = true;
+            }
+            else
+            {
+                if (_unbookmarked.TryGetValue(server, out var ids))
+                    foreach (var id in ids.Keys.Where(i => !names.Contains(i.Topic)).ToArray()) ids.Remove(id);
+                changed |= Prune(cursor, names);
+            }
+        }
+        if (changed)
+        {
+            _cursorVersion++;
+            ScheduleSave();
+        }
+
+        static bool Prune(StreamCursor cursor, HashSet<string> names)
+        {
+            if (cursor.TopicIds is not { } ids || ids.RemoveAll(i => !names.Contains(i.Topic)) == 0) return false;
+            cursor.Ids = ids.Select(i => i.Id).Concat(cursor.LegacyIds ?? []).Distinct(StringComparer.Ordinal).ToList();
+            return true;
+        }
+    }
+
     public void Mute(Guid topicId, DateTimeOffset? until)
     {
-        lock (_gate)
+        UpdateConfig(config =>
         {
-            var config = Config.Clone();
-            if (config.Topic(topicId) is not { } topic) return;
-            topic.MutedUntil = until;
-            UpdateConfig(config);
-        }
+            if (config.Topic(topicId) is { } topic) topic.MutedUntil = until;
+        });
     }
 
     public void MarkAllRead() => History.MarkRead(new());
@@ -369,8 +439,15 @@ public sealed class Engine : IDisposable
     public void MarkRead(RecentItem message) => History.SetRead([message], true);
     public void MarkUnread(RecentItem message) => History.SetRead([message], false);
     public void MarkUnread(IEnumerable<RecentItem> messages) => History.SetRead(messages, false);
-    public bool Delete(RecentItem message) => History.Delete(message);
-    public void ClearHistory(Guid? topicId = null) => History.Clear(topicId);
+    public bool Delete(RecentItem message)
+    {
+        lock (_gate) return History.Delete(message);
+    }
+
+    public void ClearHistory(Guid? topicId = null)
+    {
+        lock (_gate) History.Clear(topicId);
+    }
 
     public void Restore(RecentItem message)
     {
@@ -405,7 +482,7 @@ public sealed class Engine : IDisposable
             {
                 onResult?.Invoke(result);
                 if (!result.Succeeded && settings.NotifyOnFailure)
-                    onFailure?.Invoke(result.TimedOut ? $"timed out after {settings.TimeoutSec} s" : $"exit code {result.ExitCode}");
+                    onFailure?.Invoke(result.Refusal ?? (result.TimedOut ? $"timed out after {settings.TimeoutSec} s" : $"exit code {result.ExitCode}"));
             }, onDiscarded));
         }
     }
@@ -414,6 +491,7 @@ public sealed class Engine : IDisposable
     {
         lock (_gate)
         {
+            if (!_receiving) return;
             var elapsed = _clock() - _lastReconnect;
             if (elapsed is { } since && since < TimeSpan.FromSeconds(1))
             {
@@ -447,15 +525,24 @@ public sealed class Engine : IDisposable
 
     public void Stop()
     {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        StopWithinAsync(limit.Token, dispose: false).GetAwaiter().GetResult();
+    }
+
+    private Task StopCore(bool sessionEnding)
+    {
         lock (_gate)
         {
-            if (_lifetime is null) return;
+            // Session ending can arrive while a normal quit is already saving.
+            if (_lifetime is null) return sessionEnding ? QueueSave(final: true) : Task.CompletedTask;
             var lifetime = _lifetime;
+            StopReceiving();
             _lifetime = null;
             Commands.DiscardWaiting();
+            foreach (var (id, command) in _claimedCommands) _pendingCommands[id] = command;
+            if (_claimedCommands.Count != 0) JournalChanged();
+            _claimedCommands.Clear();
             lifetime.Cancel();
-            Plugins?.Stop();
-            _dispatches.Clear();
             lifetime.Dispose();
             _maintenance?.Dispose();
             _missedTimer?.Dispose();
@@ -463,19 +550,58 @@ public sealed class Engine : IDisposable
             _reconnectTimer?.Dispose();
             _maintenance = _missedTimer = _saveTimer = _reconnectTimer = null;
             _reconnectDue = null;
-            foreach (var (stream, _) in _streams.Values.ToArray()) stream.Stop();
-            _streams.Clear();
+            foreach (var pending in _pendingDispatches.Values)
+            {
+                pending.PluginCall?.Dispose();
+                pending.PluginCall = null;
+                pending.TextFetch?.Dispose();
+                pending.TextFetch = null;
+                pending.Work?.Dispose();
+                pending.Work = null;
+                pending.Done.TrySetCanceled();
+            }
             Dispatcher.FlushCatchUp(Config, _clock());
-            SavePending();
+            _saveScheduled = false;
+            return QueueSave(final: true);
+        }
+    }
+
+    private async Task StopWithinAsync(CancellationToken deadline, bool dispose, bool sessionEnding = false)
+    {
+        _intakeClosed = true;
+        _writer.StopAt(deadline, replace: sessionEnding);
+        var stopping = Task.Run(async () =>
+        {
+            var saving = StopCore(sessionEnding);
+            try
+            {
+                if (dispose)
+                {
+                    Plugins?.Dispose();
+                    _http.Dispose();
+                }
+                else Plugins?.Stop();
+            }
+            finally { await saving.ConfigureAwait(false); }
+        });
+        try { await stopping.WaitAsync(deadline).ConfigureAwait(false); }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (IsStorageError(ex))
+        {
+            _log.Warn($"history or state not saved ({ex.GetType().Name}); keeping the last disk bookmark");
         }
     }
 
     public void Dispose()
     {
-        Stop();
-        Plugins?.Dispose();
-        _http.Dispose();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        DisposeAsync(limit.Token).GetAwaiter().GetResult();
     }
+
+    public Task DisposeAsync(CancellationToken deadline) => DisposeAsync(deadline, sessionEnding: false);
+
+    public Task DisposeAsync(CancellationToken deadline, bool sessionEnding) =>
+        StopWithinAsync(deadline, dispose: true, sessionEnding: sessionEnding);
 
     // Publishing: the sender tag and default title come from Config.Publish.
 
@@ -656,8 +782,9 @@ public sealed class Engine : IDisposable
         return (s, t.Topic, new PublishOptions(config.Publish.DeviceTag, title ?? config.Publish.Title, tags, capped));
     }
 
-    private void ApplyStreams()
+    private void ApplyStreams(bool liveWindow = false)
     {
+        if (!_receiving) return;
         var wanted = new Dictionary<Guid, (ServerConfig Server, List<string> Topics)>();
         foreach (var t in Config.Topics)
         {
@@ -682,19 +809,27 @@ public sealed class Engine : IDisposable
             var stream = new NtfyStream(_http, baseUri, w.Server.Auth.HeaderValue, w.Topics, new StreamCursor(), _log, _timing)
             {
                 Clock = _clock,
-                DurableCursor = () =>
+                LiveWindow = liveWindow,
+                Bookmark = () =>
                 {
-                    lock (_gate) return _durableCursors.GetValueOrDefault(id) ?? new StreamCursor();
+                    lock (_gate)
+                    {
+                        var durable = _writer.Durable;
+                        var cursor = durable.Cursors.GetValueOrDefault(id)?.Copy() ?? new StreamCursor();
+                        var seen = _unbookmarked.TryGetValue(id, out var ids)
+                            ? ids.Where(p => p.Value > durable.CursorVersion).Select(p => p.Key).ToHashSet() : null;
+                        return (cursor, seen);
+                    }
                 },
                 FirstOpened = time =>
                 {
                     lock (_gate)
                     {
-                        if (_lifetime is null || !_cursors.TryAdd(id, new StreamCursor { Time = time })) return;
-                        _durableCursors[id] = _cursors[id].Copy();
-                        // On disk before the first message, so that a crash can still ask for it again.
-                        try { _store.SaveState(_durableCursors); }
-                        catch (Exception e) when (IsStorageError(e)) { _cursorDirty = true; ScheduleSave(); }
+                        if (!_receiving || _lifetime is not { } generation || !_cursors.TryAdd(id, new StreamCursor { Time = time }))
+                            return Task.CompletedTask;
+                        _baselines[id] = new StreamCursor { Time = time };
+                        _cursorVersion++;
+                        return SaveScheduledAsync(generation, QueueSave());
                     }
                 },
             };
@@ -703,7 +838,7 @@ public sealed class Engine : IDisposable
                 lock (_gate)
                     if (_streams.GetValueOrDefault(id).Stream == stream) StatusChanged?.Invoke(id, status);
             };
-            stream.MessageReceived += (m, isCatchUp) => OnMessage(id, stream, m, isCatchUp);
+            stream.ClassifiedMessage += (m, isCatchUp) => OnMessage(id, stream, m, isCatchUp);
             _streams[id] = (stream, signature);
             stream.Start();
         }
@@ -713,33 +848,33 @@ public sealed class Engine : IDisposable
     {
         lock (_gate)
         {
-            if (_lifetime is null || _streams.GetValueOrDefault(serverId).Stream != stream) return;
+            if (_intakeClosed || !_receiving || _lifetime is null || _streams.GetValueOrDefault(serverId).Stream != stream) return;
             var topic = Config.Topics.FirstOrDefault(t => t.ServerId == serverId && t.Topic == message.Topic && t.Enabled);
             if (topic is null) return;
+            if (!_unbookmarked.TryGetValue(serverId, out var seen)) _unbookmarked[serverId] = seen = [];
+            var durableVersion = _writer.Durable.CursorVersion;
+            var identity = new StreamCursor.CursorId(message.Topic, message.Id);
+            if (seen.TryGetValue(identity, out var version) && version > durableVersion) return;
+            seen[identity] = ++_cursorVersion;
             var now = _clock();
-            var handling = Clip.Decide(message, isCatchUp, _echo.IsOwnEcho(serverId, message, Config.Publish.DeviceTag), topic.ProcessMissed, now);
+            var handling = _echo.IsOwnEcho(serverId, message, Config.Publish.DeviceTag) ? Handling.OwnEcho
+                : isCatchUp && !topic.ProcessMissed ? Handling.Missed : Handling.Live;
+            var overflow = handling != Handling.OwnEcho && DispatchQueueFull(topic.Id);
+            if (overflow) handling = Handling.Missed;
             var incoming = new IncomingMessage(serverId, topic, message, Clip.Classify(message, now), handling, isCatchUp, now);
-            var item = new RecentItem(incoming);
+            var item = new RecentItem(incoming) { ArrivalOrder = ++_arrivalOrder, ServerAddress = ServerAddress(serverId) };
             var inserted = History.Insert(item);
             if (!_cursors.TryGetValue(serverId, out var cursor)) _cursors[serverId] = cursor = new();
             cursor.Advance(message);
-            _cursorDirty = true;
             ScheduleSave();
-            if (!inserted) return;
+            if (!inserted || _pendingDispatches.ContainsKey(item.Key)) return;
+            Plugins?.CaptureArrival(item, Config);
             PurgeTopicRows(topic, now);
 
-            var fetchText = handling == Handling.Live && topic.CopyToClipboard && incoming.Kind == ClipKind.TextAttachment;
-            if (Plugins?.HasActive == true || _dispatches.ContainsKey(topic.Id))
-            {
-                var work = DispatchOrdered(item, fetchText, _dispatches.GetValueOrDefault(topic.Id), _lifetime);
-                if (!work.IsCompleted)
-                {
-                    _dispatches[topic.Id] = work;
-                    _ = RemoveDispatch(item.TopicId, work, _lifetime);
-                }
-            }
-            else if (fetchText) _ = DispatchTextAsync(item, _lifetime);
-            else Dispatch(item);
+            if (overflow) return;
+            var fetchText = handling == Handling.Live && CanFetchText(topic)
+                && incoming.Kind == ClipKind.TextAttachment;
+            EnqueueDispatch(item, fetchText, skipPlugins: false);
         }
     }
 
@@ -749,77 +884,36 @@ public sealed class Engine : IDisposable
     private void PurgeTopicRows(TopicConfig topic, DateTimeOffset now) =>
         History.PurgeRows(topic.Id, Math.Clamp(topic.Retention.Count, 1, Retention.MaxCount), RetentionCutoff(topic, now));
 
-    private async Task DispatchTextAsync(RecentItem item, CancellationTokenSource generation)
+    private void Deliver(RecentItem item, IReadOnlyList<Effect> effects)
     {
-        try
+        if (effects.Any(e => e is Effect.Copy { Text.Length: > 0 }))
         {
-            var fetched = await DownloadTextAsync(item.Message, generation.Token).ConfigureAwait(false);
-            OnContext(generation, () =>
+            if (item.ArrivalOrder < _latestCopy) effects = [.. effects.Where(e => e is not Effect.Copy)];
+            else
             {
-                if (Config.Topic(item.TopicId) is not { Enabled: true } || History.IsDeleted(item.Key)) return;
-                if (fetched is { Status: DownloadStatus.Saved, Text: { } text })
-                {
-                    item.Text = text;
-                    History.Touch();
-                }
-                Dispatch(item);
-            });
-        }
-        catch (OperationCanceledException) { }
-    }
-
-    private async Task DispatchOrdered(RecentItem item, bool fetchText, Task? prior, CancellationTokenSource generation)
-    {
-        var token = generation.Token;
-        try
-        {
-            if (prior is not null) await prior;
-            token.ThrowIfCancellationRequested();
-            if (fetchText)
-            {
-                var fetched = await DownloadTextAsync(item.Message, token);
-                if (fetched is { Status: DownloadStatus.Saved, Text: { } text })
-                {
-                    item.Text = text;
-                    History.Touch();
-                }
+                _latestCopy = item.ArrivalOrder;
+                effects = [.. effects.Select(e => e is Effect.Copy copy ? copy with { ArrivalOrder = item.ArrivalOrder } : e)];
             }
-            if (History.IsDeleted(item.Key)) return;
-            var effects = await Dispatcher.HandleAsync(item, () => Config, _clock, token);
-            OnContext(generation, () => Deliver(effects));
         }
-        catch (Exception ex)
-        {
-            if (!token.IsCancellationRequested) _log.Warn($"message dispatch failed ({ex.GetType().Name})");
-        }
+        ScheduleCatchUp();
+        if (effects.Count > 0) EmitEffects(effects);
     }
 
-    private async Task RemoveDispatch(Guid topic, Task work, CancellationTokenSource generation)
-    {
-        await work;
-        OnContext(generation, () =>
-        {
-            if (_dispatches.GetValueOrDefault(topic) == work) _dispatches.Remove(topic);
-        });
-    }
-
-    private void Dispatch(RecentItem item)
-    {
-        Deliver(Dispatcher.Handle(item, Config, _clock()));
-    }
-
-    private void Deliver(IReadOnlyList<Effect> effects)
+    private void ScheduleCatchUp()
     {
         if (Dispatcher.HasPendingCatchUp)
             _missedTimer?.Change(_missedDebounce, Timeout.InfiniteTimeSpan);
-        if (effects.Count > 0) _onEffects?.Invoke(effects);
     }
 
     public void ReloadPlugins()
     {
         lock (_gate)
         {
-            if (!_pluginsStopping) Plugins?.Reload(force: true);
+            if (!_pluginsStopping)
+            {
+                foreach (var pending in _pendingDispatches.Values.Where(p => !p.SkipPlugins).ToArray()) SkipPluginWork(pending);
+                Plugins?.Reload(force: true);
+            }
             RulesChanged?.Invoke();
         }
     }
@@ -829,13 +923,27 @@ public sealed class Engine : IDisposable
         lock (_gate)
         {
             _pluginsStopping = true;
+            foreach (var pending in _pendingDispatches.Values.Where(p => !p.SkipPlugins).ToArray()) SkipPluginWork(pending);
+            foreach (var call in _buttonCalls.Keys) call.Cancel();
             Plugins?.Stop();
         }
     }
 
     internal bool PluginCallsAllowed => _lifetime is not null && !_pluginsStopping;
     internal DateTimeOffset PluginNow => _clock();
-    internal void EmitPluginEffect(Effect effect) => _onEffects?.Invoke([effect]);
+    internal void EmitPluginEffect(Effect effect)
+    {
+        if (_pluginDispatch.Value is { } pending)
+        {
+            if (!pending.SkipPlugins && !pending.Dropped) pending.BridgeEffects.Add(effect);
+        }
+        else EmitEffects([effect]);
+    }
+    /// <summary>A plugin's own send went out: its action did something, also without an effect here.</summary>
+    internal void CountPluginSend()
+    {
+        if (_pluginDispatch.Value is { } pending) Interlocked.Increment(ref pending.Sends);
+    }
     internal void LogPluginActivity(string id) => _log.Info($"Plugin {id} logged an event");
 
     internal void PluginStatusChanged()
@@ -847,6 +955,7 @@ public sealed class Engine : IDisposable
     {
         var completion = new TaskCompletionSource<PluginBridgeResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var generation = _lifetime;
+        var pending = _pluginDispatch.Value;
         void Perform()
         {
             lock (_gate)
@@ -856,12 +965,15 @@ public sealed class Engine : IDisposable
                     completion.TrySetResult(PluginBridgeResult.Deny);
                     return;
                 }
+                var previous = _pluginDispatch.Value;
+                _pluginDispatch.Value = pending;
                 try { completion.TrySetResult(action()); }
                 catch (Exception ex)
                 {
                     _log.Warn($"plugin bridge failed ({ex.GetType().Name})");
                     completion.TrySetResult(PluginBridgeResult.Deny);
                 }
+                finally { _pluginDispatch.Value = previous; }
             }
         }
         if (_context is { } context && context != SynchronizationContext.Current) context.Post(_ => Perform(), null);
@@ -869,25 +981,71 @@ public sealed class Engine : IDisposable
         return completion.Task.WaitAsync(token);
     }
 
-    public async ValueTask<PopupContent?> PluginPopupAction(PopupContent content, string button)
+    public async ValueTask<PopupContent?> PluginPopupAction(PopupContent content, string button) =>
+        (await PerformPluginButton(content, button).ConfigureAwait(false)).Content;
+
+    public async ValueTask<PluginButtonResult> PerformPluginButton(PopupContent content, string button)
     {
-        if (Plugins is not { } plugins || _lifetime is not { } lifetime || content.TopicId is not { } topicId
-            || content.MessageId is not { } messageId || History.Find(topicId, messageId) is not { } item
-            || Config.Topic(topicId) is not { Enabled: true } topic) return null;
-        try { return await plugins.PopupAction(content, button, new(item, topic, Config), lifetime.Token); }
-        catch (OperationCanceledException) { return null; }
+        PluginManager plugins;
+        CancellationTokenSource call;
+        ProviderContext input;
+        long revision;
+        lock (_gate)
+        {
+            if (Plugins is not { } manager || _pluginsStopping || _lifetime is not { } lifetime || !CanUsePopup(content)
+                || content.TopicId is not { } topicId || content.MessageId is not { } messageId
+                || History.Find(topicId, messageId) is not { } item || Config.Topic(topicId) is not { } topic)
+                return PluginButtonResult.Failed;
+            plugins = manager;
+            revision = _popupRevisions.GetValueOrDefault(topicId);
+            call = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            _buttonCalls.Add(call, item.Key);
+            input = new(item, topic, Config);
+        }
+        try
+        {
+            var result = await plugins.RunPopupAction(content, button, input, call.Token).ConfigureAwait(false);
+            lock (_gate)
+            {
+                if (!result.Succeeded || call.IsCancellationRequested || !CanUsePopup(content)) return PluginButtonResult.Failed;
+                var replacement = result.Content;
+                return replacement is null ? result
+                    : result with { Content = replacement with { TriggerRevision = revision, TriggerItem = input.Message } };
+            }
+        }
+        catch (OperationCanceledException) { return PluginButtonResult.Failed; }
+        finally
+        {
+            lock (_gate) _buttonCalls.Remove(call);
+            call.Dispose();
+        }
     }
 
     private void FlushMissed()
     {
         var effects = Dispatcher.FlushCatchUp(Config, _clock());
-        if (effects.Count > 0) _onEffects?.Invoke(effects);
+        if (effects.Count > 0) EmitEffects(effects);
     }
 
-    private void OnHistoryChanged()
+    private void JournalChanged()
     {
-        Interlocked.Increment(ref _historyChanges);
+        History.TouchJournal();
+        ScheduleSave();
+    }
+
+    private void OnHistoryChanged(Action notify)
+    {
         lock (_gate) ScheduleSave();
+        if (_context is { } context && context != SynchronizationContext.Current) context.Post(_ => notify(), null);
+        else notify();
+    }
+
+    private void EmitEffects(IReadOnlyList<Effect> effects)
+    {
+        if (_onEffects is not { } listeners) return;
+        foreach (Action<IReadOnlyList<Effect>> listener in listeners.GetInvocationList())
+            try { listener(effects); }
+            catch (Exception ex) { _log.Warn($"effect subscriber failed ({ex.GetType().Name})"); }
     }
 
     private void ScheduleSave()
@@ -902,39 +1060,57 @@ public sealed class Engine : IDisposable
 
     private bool _saveScheduled;
 
-    public void FlushHistory()
+    public void FlushHistory() => FlushHistoryAsync(CancellationToken.None).GetAwaiter().GetResult();
+
+    public Task FlushHistoryAsync(CancellationToken stop)
     {
-        lock (_gate)
-        {
-            if (_validConfig) SavePending(strict: true);
-        }
+        lock (_gate) return QueueSave().WaitAsync(stop);
     }
 
-    private void SavePending(bool strict = false)
+    private Task QueueSave(bool final = false)
     {
-        _saveScheduled = false;
-        try
+        if (!_validConfig) return Task.CompletedTask;
+        var durable = _writer.Durable;
+        foreach (var ids in _unbookmarked.Values)
+            foreach (var key in ids.Where(p => p.Value <= durable.CursorVersion).Select(p => p.Key).ToArray()) ids.Remove(key);
+        foreach (var id in _baselines.Keys.Where(durable.Cursors.ContainsKey).ToArray()) _baselines.Remove(id);
+
+        var version = History.Version;
+        StoredHistory? data = null;
+        if (version != durable.HistoryVersion)
         {
-            if (_savedHistoryVersion != History.Version)
+            var snapshot = History.Snapshot();
+            version = snapshot.Version;
+            data = snapshot.Data with
             {
-                var snapshot = History.Snapshot();
-                _store.SaveHistory(snapshot.Data);
-                _savedHistoryVersion = snapshot.Version;
-            }
-            if (!_cursorDirty) return;
-            _store.SaveState(_cursors);
-            _durableCursors = _cursors.ToDictionary(p => p.Key, p => p.Value.Copy());
-            _cursorDirty = false;
+                PendingDispatches = _pendingDispatches.Count == 0 ? null : [.. _pendingDispatches.Values.Where(p => !p.Dropped).Select(p =>
+                    new StoredDispatch(StoredRecent.From(p.Item), p.FetchText, p.SkipPlugins, p.DefaultsOnly, p.PlanKey,
+                        p.PluginMayHaveSent, p.SuppressedPublishSteps?.ToArray()))],
+                PendingCommands = _pendingCommands.Count == 0 ? null : [.. _pendingCommands.Values],
+                PendingAttachments = _pendingAttachments.Count == 0 ? null : [.. _pendingAttachments.Select(p =>
+                    new StoredAttachment(p.Key, StoredRecent.From(p.Value.Message), p.Value.CopyAfterSec, p.Value.NotifyWhenSaved, p.Value.Silent))],
+                ClipboardOrder = _clipboardOrder,
+            };
         }
-        catch (Exception e) when (!strict && IsStorageError(e))
+        if (data is null && _cursorVersion == durable.CursorVersion) return Task.CompletedTask;
+        return _writer.Queue(new(version, data, _cursorVersion, _cursors.ToDictionary(p => p.Key, p => p.Value.Copy()), new(_baselines)), final);
+    }
+
+    private async Task SaveScheduledAsync(CancellationTokenSource generation, Task save)
+    {
+        try { await save.ConfigureAwait(false); }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (IsStorageError(ex))
         {
-            _log.Warn($"history or state not saved ({e.GetType().Name}); keeping the last disk bookmark");
-            ScheduleSave();
+            _log.Warn($"history or state not saved ({ex.GetType().Name}); keeping the last disk bookmark");
+            lock (_gate)
+                if (_lifetime == generation) ScheduleSave();
         }
     }
 
     private void Maintain()
     {
+        if (_intakeClosed) return;
         ReloadFiles(force: false);
         if (_clock() - _lastPurge >= TimeSpan.FromDays(1)) PurgeHistory();
     }

@@ -175,10 +175,10 @@ public sealed class PluginGrant : ExtensibleConfig
 
     internal static PluginGrant FromJson(JsonElement o)
     {
-        var permissions = o.Get<List<string>>("permissions", []);
+        var permissions = o.ReadStrings("permissions", []);
         return new PluginGrant
         {
-            Permissions = permissions, Consented = o.Get<List<string>>("consented", [.. permissions]),
+            Permissions = permissions, Consented = o.ReadStrings("consented", [.. permissions]),
             Source = o.Get("source", ""), Extra = o.Unknown("permissions", "consented", "source"),
         };
     }
@@ -195,10 +195,12 @@ public sealed class PluginSettings : ExtensibleConfig
 
     internal static PluginSettings FromJson(JsonElement o) => new()
     {
-        DisabledIds = o.Get<List<string>>("disabledIds", []),
-        Grants = o.Field("grants").ObjectMap(PluginGrant.FromJson),
-        LocalFolders = o.Get<List<string>>("localFolders", []), Marketplaces = o.Get<List<string>>("marketplaces", [OfficialMarketplace]),
-        InstalledFrom = o.Get<Dictionary<string, string>>("installedFrom", []),
+        DisabledIds = o.ReadStrings("disabledIds", []),
+        Grants = o.ReadMap("grants", value => value.ValueKind == JsonValueKind.Object
+            ? PluginGrant.FromJson(value) : throw new JsonException("A plugin grant must be an object")),
+        LocalFolders = o.ReadStrings("localFolders", []), Marketplaces = o.ReadStrings("marketplaces", [OfficialMarketplace]),
+        InstalledFrom = o.ReadMap("installedFrom", value => value.ValueKind == JsonValueKind.String
+            ? value.GetString()! : throw new JsonException("A plugin source must be a string")),
         Extra = o.Unknown("disabledIds", "grants", "localFolders", "marketplaces", "installedFrom"),
     };
 }

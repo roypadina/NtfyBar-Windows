@@ -25,7 +25,7 @@ public sealed class PreparedPlugin
 
 public static class Marketplace
 {
-    private sealed record Index([property: JsonRequired] MarketplaceEntry[] Plugins);
+    private sealed record Index([property: JsonRequired] JsonElement[] Plugins);
     private const string RawBase = "https://raw.githubusercontent.com/";
     private static readonly JsonSerializerOptions Options = new(Json.Compact)
     {
@@ -52,24 +52,29 @@ public static class Marketplace
     public static async Task<IReadOnlyList<MarketplaceEntry>> Fetch(string address, CancellationToken token = default)
     {
         using var client = Client();
-        return await Fetch(client, address, token);
+        return await Fetch(client, address, token).ConfigureAwait(false);
     }
 
     internal static async Task<IReadOnlyList<MarketplaceEntry>> Fetch(HttpClient client, string address, CancellationToken token)
     {
         if (!Address(address, out var uri)) throw new IOException("marketplaces must use https");
-        var bytes = await Download(client, uri, 1024 * 1024, token);
+        var bytes = await Download(client, uri, 1024 * 1024, token).ConfigureAwait(false);
         try
         {
             var entries = JsonSerializer.Deserialize<Index>(bytes, Options)?.Plugins ?? throw new JsonException();
             var valid = new List<MarketplaceEntry>();
-            foreach (var entry in entries.OfType<MarketplaceEntry>())
+            foreach (var row in entries)
             {
-                try { Validate(entry); }
-                catch (IOException) { continue; }
-                valid.Add(entry);
+                try
+                {
+                    var entry = row.Deserialize<MarketplaceEntry>(Options) ?? throw new JsonException();
+                    Validate(entry);
+                    valid.Add(entry);
+                }
+                catch (Exception ex) when (ex is IOException or JsonException) { }
             }
-            return valid;
+            return valid.GroupBy(entry => entry.Id, StringComparer.Ordinal)
+                .Where(group => group.Count() == 1).Select(group => group.Single()).ToArray();
         }
         catch (JsonException ex) { throw new IOException("not a marketplace index", ex); }
     }
@@ -77,7 +82,10 @@ public static class Marketplace
     internal static void Validate(MarketplaceEntry entry)
     {
         if (!PluginManifest.ValidId(entry.Id)) throw new IOException("invalid marketplace entry: id");
-        if (entry.Source.Type != "github") throw new IOException("invalid marketplace entry: source.type must be github");
+        if (!PluginManifest.TryVersion(entry.Version, out _) || string.IsNullOrWhiteSpace(entry.Name) || entry.Name.Length > 60
+            || string.IsNullOrWhiteSpace(entry.Description) || entry.Description.Length > 120)
+            throw new IOException("invalid marketplace entry: name, description or version");
+        if (entry.Source?.Type != "github") throw new IOException("invalid marketplace entry: source.type must be github");
         if (!PluginManifest.Matches(entry.Source.Repo, @"\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z")
             || entry.Source.Repo.Split('/').Any(s => s is "." or ".."))
             throw new IOException("invalid marketplace entry: source.repo");
@@ -99,16 +107,18 @@ public static class Marketplace
         string version, CancellationToken token)
     {
         Validate(entry);
-        if (!Address(source, out _) || entry.Id.StartsWith("com.ntfybar.", StringComparison.Ordinal) && source != PluginSettings.OfficialMarketplace)
+        if (!Address(source, out _) || PluginManifest.ReservedId(entry.Id) && source != PluginSettings.OfficialMarketplace)
             throw new IOException("com.ntfybar.* plugins come only from the official marketplace");
 
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(60));
         var files = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         var total = 0;
         foreach (var (file, expected) in entry.Files.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
             var path = entry.Source.Path.Length == 0 ? "" : entry.Source.Path.TrimEnd('/') + "/";
             var uri = new Uri($"{RawBase}{entry.Source.Repo}/{entry.Source.Ref}/{path}{file}");
-            var data = await Download(client, uri, PluginManifest.MaxFileBytes, token);
+            var data = await Download(client, uri, PluginManifest.MaxFileBytes, deadline.Token).ConfigureAwait(false);
             total += data.Length;
             if (total > PluginManifest.MaxPackageBytes) throw new IOException("package larger than 10 MB");
             if (!Convert.ToHexString(SHA256.HashData(data)).Equals(expected, StringComparison.OrdinalIgnoreCase))
@@ -124,6 +134,8 @@ public static class Marketplace
         }
 
         var errors = manifest.Errors(entry.Id, files.ToDictionary(p => p.Key, p => p.Value.Length), version);
+        if (manifest.Version != entry.Version || manifest.Name != entry.Name || manifest.Description != entry.Description)
+            errors.Add("manifest name, description or version differs from the marketplace entry");
         if (!manifest.Permissions.ToHashSet().SetEquals(entry.Permissions)) errors.Add("manifest permissions differ from the marketplace entry");
         if (!manifest.Files.ToHashSet().SetEquals(files.Keys)) errors.Add("manifest files differ from the marketplace entry");
         if (manifest.Reserved && source != PluginSettings.OfficialMarketplace)
@@ -159,125 +171,32 @@ public sealed partial class PluginManager
     public string? InstallConflict(string id, string source)
     {
         if (!PluginManifest.ValidId(id)) return "invalid marketplace entry: id";
-        foreach (var package in Packages.Where(p => p.Id == id && p.Manifest is not null))
+        var settings = _engine.Config.Plugins;
+        if (settings.InstalledFrom.TryGetValue(id, out var origin) && origin != source)
+            return "Installed from a different marketplace";
+        foreach (var package in Packages)
         {
-            if (package.Source == Bundled) return "Conflicts with a bundled plugin";
-            if (package.Source.StartsWith("local:", StringComparison.Ordinal)) return "Conflicts with a plugin in a local folder";
-            if (_engine.Config.Plugins.InstalledFrom.GetValueOrDefault(id) != source) return "Installed from a different marketplace";
+            if (package.Id == id)
+            {
+                if (package.Source == Bundled) return "Conflicts with a bundled plugin";
+                if (!package.IsInstalled && package.InitialState != PluginState.Invalid) return "Conflicts with a plugin in a local folder";
+                if (package.IsInstalled && origin != source) return "Installed from a different marketplace";
+            }
+            if (package.Manifest is not null && PluginManifest.NestedIds(id, package.Id)
+                && (package.IsInstalled || package.InitialState != PluginState.Invalid))
+                return "Conflicts with an installed plugin id";
         }
-        if (id.StartsWith("com.ntfybar.", StringComparison.Ordinal) && source != PluginSettings.OfficialMarketplace)
+        if (PluginManifest.ReservedId(id) && source != PluginSettings.OfficialMarketplace)
             return "com.ntfybar.* plugins come only from the official marketplace";
-        if (!_engine.Config.Plugins.Marketplaces.Contains(source)) return "Marketplace was removed";
+        if (!settings.Marketplaces.Contains(source)) return "Marketplace was removed";
         return null;
     }
 
     public async Task<PreparedPlugin> PrepareInstall(MarketplaceEntry entry, string source, CancellationToken token = default)
     {
         if (InstallConflict(entry.Id, source) is { } conflict) throw new IOException(conflict);
+        RequireNewer(entry.Id, entry.Version);
         using var client = Marketplace.Client();
-        return await Marketplace.Prepare(client, entry, source, Version, token);
-    }
-
-    public void Install(PreparedPlugin prepared)
-    {
-        var manifest = prepared.Manifest;
-        if (InstallConflict(manifest.Id, prepared.Marketplace) is { } conflict) throw new IOException(conflict);
-        PluginFiles.RequireDirectory(InstalledDirectory);
-        Directory.CreateDirectory(InstalledDirectory);
-        var destination = Path.Combine(InstalledDirectory, manifest.Id);
-        var staging = Path.Combine(InstalledDirectory, ".tmp-" + Guid.NewGuid().ToString("N"));
-        var backup = Path.Combine(InstalledDirectory, ".backup-" + manifest.Id);
-        var moved = false;
-        var installed = false;
-        try
-        {
-            Directory.CreateDirectory(staging);
-            // Use the verified manifest bytes even if a caller has modified its public display model.
-            var verified = PluginManifest.Read(prepared.Files["plugin.json"]);
-            if (verified.Id != manifest.Id || !verified.Permissions.SequenceEqual(manifest.Permissions))
-                throw new IOException("The plugin changed. Review its permissions again.");
-            foreach (var (name, bytes) in prepared.Files)
-                File.WriteAllBytes(Path.Combine(staging, name), bytes);
-            if (Directory.Exists(destination))
-            {
-                PluginFiles.RequireDirectory(destination);
-                Directory.Move(destination, backup);
-                moved = true;
-            }
-            Directory.Move(staging, destination);
-            installed = true;
-            Change(settings =>
-            {
-                settings.InstalledFrom[verified.Id] = prepared.Marketplace;
-                Grant(settings, verified, Installed);
-            });
-        }
-        catch
-        {
-            if (installed) Directory.Delete(destination, recursive: true);
-            if (moved) Directory.Move(backup, destination);
-            throw;
-        }
-        finally
-        {
-            if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
-        }
-        if (moved) RemoveBackup(backup);
-        // An update with identical grants can leave the settings snapshot unchanged.
-        _engine.ReloadPlugins();
-    }
-
-    private void RecoverInstalls()
-    {
-        try
-        {
-            PluginFiles.RequireDirectory(InstalledDirectory);
-            if (!Directory.Exists(InstalledDirectory)) return;
-            foreach (var backup in Directory.EnumerateDirectories(InstalledDirectory, ".backup-*"))
-            {
-                var id = Path.GetFileName(backup)[".backup-".Length..];
-                if (!PluginManifest.ValidId(id)) continue;
-                PluginFiles.RequireDirectory(backup);
-                var destination = Path.Combine(InstalledDirectory, id);
-                if (!Directory.Exists(destination)) Directory.Move(backup, destination);
-                else RemoveBackup(backup);
-            }
-        }
-        catch (Exception ex) when (PluginFiles.StorageError(ex)) { }
-    }
-
-    private static void RemoveBackup(string path)
-    {
-        try { Directory.Delete(path, recursive: true); }
-        catch (Exception ex) when (PluginFiles.StorageError(ex)) { }
-    }
-
-    public void Uninstall(PluginPackage package)
-    {
-        if (package.Source != Installed || !Packages.Contains(package) || !PluginManifest.ValidId(package.Id)
-            || Path.GetFileName(package.Folder) != package.Id)
-            throw new IOException("The installed plugin changed. Reload Plugins and try again.");
-        var folder = package.Folder;
-        PluginFiles.RequireDirectory(folder);
-        var staging = Path.Combine(InstalledDirectory, ".tmp-" + Guid.NewGuid().ToString("N"));
-        Directory.Move(folder, staging);
-        try
-        {
-            Change(settings =>
-            {
-                settings.Grants.Remove(package.Id);
-                settings.InstalledFrom.Remove(package.Id);
-                settings.DisabledIds.RemoveAll(id => id == package.Id);
-            });
-        }
-        catch
-        {
-            Directory.Move(staging, folder);
-            throw;
-        }
-        _engine.ReloadPlugins();
-        Directory.Delete(staging, recursive: true);
-        PluginFiles.RequireDirectory(DataDirectory);
-        if (Directory.Exists(DataDirectory)) File.Delete(Path.Combine(DataDirectory, package.Id + ".json"));
+        return await Marketplace.Prepare(client, entry, source, Version, token).ConfigureAwait(false);
     }
 }

@@ -216,6 +216,78 @@ public sealed class RulesSettingsTests
         Assert.Equal(stored, File.ReadAllText(app.Store.RulesPath));
     });
 
+    [Fact]
+    public void TryKeepsTheTopicPlanWhenThePublishTargetIsOff() => Run(() =>
+    {
+        using var app = new AppFixture(configure: c => c.Topics[1].Enabled = false);
+        var engine = app.Model.Engine;
+        var source = app.Config.Topics[0];
+        var target = app.Config.Topics[1];
+        engine.UpdateRules(new RulesFile { Rules =
+        [
+            new Rule("Forward example")
+            {
+                SkipTopicDefaults = true, Conditions = [new("builtin.priority")],
+                Actions = [new("builtin.publish", new()
+                {
+                    ["topicId"] = JsonSerializer.SerializeToElement(target.Id),
+                    ["message"] = JsonSerializer.SerializeToElement("Made-up message"),
+                })],
+            },
+        ] });
+        engine.History.Load([SettingsRules.Example(source, "Example", "Sample", 3)]);
+        using var view = Open(app);
+        var group = Group(view.Content, "Try it");
+        Click(group, "Try it");
+        Assert.Contains("The rule matches.", Words(group));
+        Assert.Contains("The topic's plan would run.", Words(group));
+        Assert.Contains("Publish message · The publish topic or its server is unavailable.", Words(group));
+        Assert.Empty(app.Sent);
+    });
+
+    [Fact]
+    public void SavingARuleScopeCombinesTheDraftAndADeletedTopic()
+    {
+        Run(() =>
+        {
+            using var app = new AppFixture(configure: c => c.Topics.Add(new TopicConfig
+            {
+                ServerId = c.Servers[0].Id, Topic = "archive", Label = "Archive",
+            }));
+            var (removed, kept, added) = (app.Config.Topics[0], app.Config.Topics[1], app.Config.Topics[2]);
+            app.Model.Engine.UpdateRules(new RulesFile { Rules = [new Rule("Scope") { TopicIds = [removed.Id, kept.Id] }] });
+            using var view = Open(app);
+            Toggle(Group(view.Content, "Topics"), "Archive");
+            var outside = app.Config.Clone();
+            outside.Topics.RemoveAll(t => t.Id == removed.Id);
+            app.Store.SaveConfig(outside);
+            Click(view.Content, "Save");
+            Assert.Equal(new[] { kept.Id, added.Id }, Assert.Single(app.Store.LoadRules()!.Rules).TopicIds);
+        });
+    }
+
+    [Fact]
+    public void SavingANewProviderDropsParametersAddedToTheOldOne()
+    {
+        Run(() =>
+        {
+            using var app = new AppFixture();
+            app.Model.Engine.UpdateRules(new RulesFile { Rules = [new Rule("Ownership") { Actions = [new("builtin.copy")] }] });
+            using var view = Open(app);
+            Select(Group(view.Content, "Actions"), "Step", "Play sound");
+            Find<TextBox>(Group(view.Content, "Actions"), "Sound name").Text = "SystemHand";
+            var outside = app.Store.LoadRules()!;
+            outside.Rules[0].Actions[0].Params["what"] = JsonSerializer.SerializeToElement("title");
+            app.Store.SaveRules(outside);
+
+            Click(view.Content, "Save");
+            var action = Assert.Single(Assert.Single(app.Store.LoadRules()!.Rules).Actions);
+            Assert.Equal("builtin.playSound", action.ProviderId);
+            Assert.Equal("SystemHand", action.Params.String("name"));
+            Assert.Single(action.Params);
+        });
+    }
+
     private static void SelectStep(DependencyObject group, int index, string name)
     {
         var combo = Parts<ComboBox>(group).Where(c => System.Windows.Automation.AutomationProperties.GetName(c) == "Step").ElementAt(index);

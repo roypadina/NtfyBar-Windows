@@ -64,15 +64,19 @@ internal sealed partial class SettingsWindow
             {
                 var manifest = package.Manifest;
                 var title = manifest?.Name ?? package.Id;
-                var source = package.Source switch { "bundled" => "Bundled", "installed" => "Marketplace", _ => "Local folder" };
+                var source = package.IsInstalled ? "Marketplace" : package.Source == "bundled" ? "Bundled" : "Local folder";
                 var rows = new List<UIElement?>
                 {
                     new PDLine(manifest is null ? source : $"{manifest.Version} · {source}", control: H(6,
                         package.Verified ? null : new PDPill("Unverified", PDGlyph.Shield, PDRole.Turn),
-                        package.Source == "installed" && manifest is not null ? new PDButton("Uninstall", () =>
+                        package.IsInstalled ? new PDButton("Uninstall", () =>
                         {
                             if (Ask(this, $"Uninstall {title}?", "Its saved data and permissions are removed. You can install it again from Available.",
-                                    "Uninstall", danger: true)) Apply(() => manager.Uninstall(package));
+                                    "Uninstall", danger: true)) Apply(() =>
+                            {
+                                manager.Uninstall(package);
+                                PluginAppContainer.TryRemovePackage(package.Id, package.Source);
+                            });
                         }, "Remove this plugin", small: true) : null)),
                 };
                 if (manifest is not null)
@@ -111,8 +115,11 @@ internal sealed partial class SettingsWindow
             foreach (var (source, entry) in edit.Available)
             {
                 var conflict = manager.InstallConflict(entry.Id, source);
-                var installed = manager.Package(entry.Id)?.Manifest;
-                var label = installed is null ? "Install…" : PluginManifest.CompareVersions(entry.Version, installed.Version) > 0 ? "Update…" : "Installed";
+                var installedPackage = manager.Packages.FirstOrDefault(p => p.IsInstalled && p.Id == entry.Id);
+                var installed = installedPackage?.Manifest;
+                if (installedPackage is not null && (installed is null || !PluginManifest.TryVersion(installed.Version, out _)))
+                    conflict ??= "The installed version could not be read. Uninstall the plugin first.";
+                var label = installed is null || conflict is not null ? "Install…" : PluginManifest.CompareVersions(entry.Version, installed.Version) > 0 ? "Update…" : "Installed";
                 var verified = source == PluginSettings.OfficialMarketplace;
                 yield return new PDGroup(entry.Name, entry.Description, null,
                     new PDLine(entry.Version, control: H(6, verified ? null : new PDPill("Unverified", PDGlyph.Shield, PDRole.Turn),
@@ -182,7 +189,7 @@ internal sealed partial class SettingsWindow
                 var failures = new List<string>();
                 foreach (var source in Engine.Config.Plugins.Marketplaces.OfType<string>().ToArray())
                 {
-                    try { found.AddRange((await Marketplace.Fetch(source)).Select(entry => (source, entry))); }
+                    try { found.AddRange((await Task.Run(() => Marketplace.Fetch(source))).Select(entry => (source, entry))); }
                     catch (Exception ex) when (NetworkError(ex))
                     {
                         var host = Marketplace.Address(source, out var uri) ? uri.Host : "marketplace";
@@ -204,7 +211,7 @@ internal sealed partial class SettingsWindow
             Refresh();
             try
             {
-                var prepared = await manager.PrepareInstall(entry, source);
+                var prepared = await Task.Run(() => manager.PrepareInstall(entry, source));
                 edit.Status = "";
                 if (!IsVisible || !Consent(prepared.Manifest, source == PluginSettings.OfficialMarketplace)) return;
                 manager.Install(prepared);

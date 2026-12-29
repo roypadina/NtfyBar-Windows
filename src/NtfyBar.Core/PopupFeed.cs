@@ -1,6 +1,7 @@
 namespace NtfyBar.Core;
 
 public enum PopupMode { Empty, Single, Thread, Block }
+public enum PopupVisibility { All, OverFullScreen, Hidden }
 
 /// <summary>The messages in one panel, in arrival order. The caller supplies visibility and pointer changes.</summary>
 public sealed class PopupFeed(TimeProvider? clock = null)
@@ -15,24 +16,26 @@ public sealed class PopupFeed(TimeProvider? clock = null)
         public AlertStyle Style { get; }
         internal TimeSpan? Remaining { get; set; }
         internal bool StartsOpen { get; set; }
+        internal bool Held { get; set; }
     }
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly List<Entry> _items = [];
     private long _sample;
     private bool _counting;
-    private TimeSpan? _threadRemaining;
+    private PopupVisibility _visibility;
     private Entry? _clickedOpen;
 
-    public IEnumerable<Entry> Items => _items.AsReadOnly();
-    public IEnumerable<Entry> Rows => _items.Where(e => e.Style != AlertStyle.Thread).Reverse();
+    public IEnumerable<Entry> Items => _items.Where(IsVisible);
+    public IEnumerable<Entry> Rows => Items.Where(e => e.Style != AlertStyle.Thread).Reverse();
+    public bool HasEntries => _items.Count > 0;
     public IEnumerable<Entry> VisibleRows => Rows.Take(MaxRows);
     public IEnumerable<Entry> HiddenRows => Rows.Skip(MaxRows);
-    public int Count => _items.Count;
-    public PopupMode Mode => _items.Count switch
+    public int Count => Items.Count();
+    public PopupMode Mode => Count switch
     {
         0 => PopupMode.Empty,
-        _ when _items.All(e => e.Style == AlertStyle.Thread) => PopupMode.Thread,
+        _ when Items.All(e => e.Style == AlertStyle.Thread) => PopupMode.Thread,
         1 => PopupMode.Single,
         _ => PopupMode.Block,
     };
@@ -48,6 +51,7 @@ public sealed class PopupFeed(TimeProvider? clock = null)
         if (Find(content.Key) is { } existing)
         {
             existing.Content = content;
+            existing.Held = false;
             Restart(existing);
             return existing;
         }
@@ -58,7 +62,7 @@ public sealed class PopupFeed(TimeProvider? clock = null)
         _items.Add(entry);
         if (style != AlertStyle.Thread)
         {
-            var rows = Rows.ToArray();
+            var rows = _items.Where(e => e.Style != AlertStyle.Thread).Reverse().ToArray();
             if (rows.Length > 1)
             {
                 foreach (var row in rows)
@@ -102,7 +106,6 @@ public sealed class PopupFeed(TimeProvider? clock = null)
     {
         _items.Clear();
         _clickedOpen = null;
-        _threadRemaining = null;
         Triaged = false;
         _counting = false;
     }
@@ -113,10 +116,28 @@ public sealed class PopupFeed(TimeProvider? clock = null)
         _counting = visible && !pointerOver;
     }
 
+    public bool SetVisibility(PopupVisibility visibility)
+    {
+        if (_visibility == visibility) return false;
+        Sample();
+        _counting = false;
+        _visibility = visibility;
+        return true;
+    }
+
+    private bool IsVisible(Entry entry) => _visibility == PopupVisibility.All
+        || _visibility == PopupVisibility.OverFullScreen && entry.Content.Level == PopupLevel.OverFullScreen;
+
+    public void Hold(Entry entry, bool held)
+    {
+        Sample();
+        entry.Held = held;
+    }
+
     public bool Expire()
     {
         Sample();
-        var expired = _items.Where(e => (e.Style == AlertStyle.Thread ? _threadRemaining : e.Remaining) <= TimeSpan.Zero).ToArray();
+        var expired = Items.Where(e => !e.Held && e.Remaining <= TimeSpan.Zero).ToArray();
         if (expired.Length == 0) return false;
         Drop(expired);
         return true;
@@ -124,7 +145,7 @@ public sealed class PopupFeed(TimeProvider? clock = null)
 
     /// <summary>Newest topic first, newest message first inside each topic.</summary>
     public IEnumerable<IGrouping<(Guid? TopicId, string? Label), Entry>> Threads() =>
-        _items.AsEnumerable().Reverse().Where(e => e.Style == AlertStyle.Thread)
+        Items.Reverse().Where(e => e.Style == AlertStyle.Thread)
             .GroupBy(e => (e.Content.TopicId, e.Content.TopicId is null ? e.Content.Header : null));
 
     private void Drop(Entry[] entries)
@@ -134,21 +155,25 @@ public sealed class PopupFeed(TimeProvider? clock = null)
             _items.Remove(entry);
             if (_clickedOpen == entry) _clickedOpen = null;
         }
-        var rows = Rows.Take(2).ToArray();
+        var rows = _items.Where(e => e.Style != AlertStyle.Thread).Take(2).ToArray();
         if (rows.Length == 1) rows[0].StartsOpen = true;
-        if (entries.Any(e => e.Style == AlertStyle.Thread)) RestartThread();
+        foreach (var level in entries.Where(e => e.Style == AlertStyle.Thread).Select(e => e.Content.Level).Distinct())
+            RestartThread(level);
     }
 
     private void Restart(Entry entry)
     {
-        if (entry.Style == AlertStyle.Thread) RestartThread();
+        if (entry.Style == AlertStyle.Thread) RestartThread(entry.Content.Level);
         else entry.Remaining = Duration(entry.Content.TimeoutSec);
     }
 
-    private void RestartThread()
+    private void RestartThread(PopupLevel level)
     {
-        var times = _items.Where(e => e.Style == AlertStyle.Thread).Select(e => e.Content.TimeoutSec).ToArray();
-        _threadRemaining = times.Length == 0 || times.Any(t => t <= 0) ? null : Duration(times.Max());
+        var entries = _items.Where(e => e.Style == AlertStyle.Thread && (_visibility == PopupVisibility.All
+            || (level == PopupLevel.OverFullScreen) == (e.Content.Level == PopupLevel.OverFullScreen))).ToArray();
+        if (entries.Length == 0) return;
+        var remaining = Duration(entries.Any(e => e.Content.TimeoutSec <= 0) ? 0 : entries.Max(e => e.Content.TimeoutSec));
+        foreach (var entry in entries) entry.Remaining = remaining;
     }
 
     private static TimeSpan? Duration(int seconds) => seconds <= 0 ? null : TimeSpan.FromSeconds(seconds);
@@ -159,8 +184,7 @@ public sealed class PopupFeed(TimeProvider? clock = null)
         if (_counting)
         {
             var elapsed = _clock.GetElapsedTime(_sample, now);
-            _threadRemaining -= elapsed;
-            foreach (var entry in _items) entry.Remaining -= elapsed;
+            foreach (var entry in Items.Where(e => !e.Held)) entry.Remaining -= elapsed;
         }
         _sample = now;
     }

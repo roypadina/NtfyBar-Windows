@@ -75,8 +75,10 @@ public sealed class NtfyStream(
     /// <summary>Advanced before each <see cref="MessageReceived"/>; persist it to resume after a restart.</summary>
     public StreamCursor Cursor { get; } = cursor;
 
-    internal Func<StreamCursor>? DurableCursor { get; set; }
-    internal Action<long>? FirstOpened { get; set; }
+    internal Func<(StreamCursor Cursor, IReadOnlySet<StreamCursor.CursorId>? Seen)>? Bookmark { get; set; }
+    internal bool LiveWindow { get; set; } = true;
+    internal event Action<NtfyMessage, bool>? ClassifiedMessage;
+    internal Func<long, Task>? FirstOpened { get; set; }
     internal Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.UtcNow;
 
     public event Action<StreamStatus>? StatusChanged;
@@ -169,7 +171,7 @@ public sealed class NtfyStream(
         watchdog.CancelAfter(_timing.KeepaliveTimeout);
         try
         {
-            var bookmark = DurableCursor?.Invoke() ?? Cursor;
+            var (bookmark, seen) = Bookmark?.Invoke() ?? (Cursor, null);
             var uri = BuildUri(baseUri, _topics, bookmark.Time);
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             if (authHeader is not null) request.Headers.TryAddWithoutValidation("Authorization", authHeader);
@@ -184,6 +186,7 @@ public sealed class NtfyStream(
             }
             await using var body = await response.Content.ReadAsStreamAsync(watchdog.Token);
             long? openTime = null;
+            var liveWindow = LiveWindow;
             await foreach (var line in ReadLinesAsync(body, MaxLineBytes, watchdog.Token))
             {
                 ct.ThrowIfCancellationRequested();
@@ -204,16 +207,25 @@ public sealed class NtfyStream(
                     case "open":
                         openTime = m.Time;
                         // The first connection ever starts here, not with everything the server still holds.
-                        if (bookmark.Time <= 0) FirstOpened?.Invoke(m.Time);
+                        LiveWindow = true;
+                        if (bookmark.Time <= 0 && FirstOpened is { } firstOpened) await firstOpened(m.Time);
                         _attempt = 0;
                         _recoveringTerminal = false;
                         lock (_retries) _retries.Clear();
                         _log.Info($"stream connected ({_topics.Count} topics)");
                         SetStatus(new StreamStatus(StreamState.Connected));
                         break;
-                    case "message" when _topics.Contains(m.Topic) && !bookmark.HasSeen(m):
-                        if (DurableCursor is null) Cursor.Advance(m);
-                        Raise(m, openTime is { } open && m.Time < open);
+                    case "message" when _topics.Contains(m.Topic) && !bookmark.HasSeen(m)
+                        && seen?.Contains(new(m.Topic, m.Id)) != true:
+                        if (Bookmark is null) Cursor.Advance(m);
+                        var replayed = openTime is { } open && m.Time < open;
+                        var missed = openTime is { } opened && (m.Time < opened - (liveWindow ? (long)Clip.FreshWindow.TotalSeconds : 0)
+                            || bookmark.Time > 0 && m.Time <= bookmark.Time);
+                        Guard(() =>
+                        {
+                            MessageReceived?.Invoke(m, replayed);
+                            ClassifiedMessage?.Invoke(m, missed);
+                        });
                         break;
                     // keepalive only feeds the watchdog; poll_request, message_delete, message_clear: ignored.
                 }
@@ -235,8 +247,6 @@ public sealed class NtfyStream(
         }
         return (null, 0);
     }
-
-    private void Raise(NtfyMessage m, bool isCatchUp) => Guard(() => MessageReceived?.Invoke(m, isCatchUp));
 
     private void SetStatus(StreamStatus s)
     {

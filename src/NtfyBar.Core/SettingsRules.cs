@@ -71,14 +71,16 @@ public static class SettingsRules
     {
         var context = new ProviderContext(message, topic, config);
         var conditions = rule.Conditions.Select(Condition).ToArray();
-        var reason = !rule.Enabled ? "This rule is off."
+        var reason = rule.InvalidScope ? "This rule has an invalid topic scope."
+            : !rule.Enabled ? "This rule is off."
             : rule.TopicIds.Count > 0 && !rule.TopicIds.Contains(topic.Id) ? "This rule does not apply to this topic."
             : conditions.Length == 0 ? "No conditions — this rule never runs. To change what a topic always does, edit its plan in Topics."
-            : rule.Actions.Select(step => available.Descriptors.GetValueOrDefault(step.ProviderId)?.UnavailableReason).FirstOrDefault(r => r is not null);
+            : rule.Actions.Any(step => step.ProviderId == "builtin.runShortcut")
+                ? Builtins.Descriptors["builtin.runShortcut"].UnavailableReason : null;
         var matched = reason is null && (rule.MatchMode == MatchMode.All ? conditions.All(c => c.Matched) : conditions.Any(c => c.Matched));
         if (!matched) return new(conditions, [], false, false, reason);
 
-        var skip = rule.SkipTopicDefaults;
+        var skip = rule.SkipTopicDefaults && rule.Actions.Count == 0;
         var actions = rule.Actions.Select(Action).ToArray();
         return new(conditions, actions, true, skip, null);
 
@@ -97,7 +99,11 @@ public static class SettingsRules
             try
             {
                 var result = Builtins.Run(step.ProviderId, context, step.Params);
-                skip |= result.SuppressDefaults;
+                if (result.Effects.OfType<Effect.Publish>().Any(publish =>
+                    config.Topic(publish.Request.TopicId) is not { Enabled: true } target
+                    || config.Server(target.ServerId)?.BaseUri is null))
+                    return new(name, [], "The publish topic or its server is unavailable.");
+                skip |= result.SuppressDefaults || rule.SkipTopicDefaults && result.Effects.Count > 0;
                 return new(name, result.Effects, null);
             }
             catch (ProviderException ex) { return new(name, [], ex.Message); }

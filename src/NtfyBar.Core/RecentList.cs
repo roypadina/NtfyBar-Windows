@@ -13,10 +13,18 @@ public sealed record HistoryFilter(Guid? TopicId = null, bool UnreadOnly = false
 
 public sealed record UnreadCount(Guid TopicId, int Priority, int Count);
 internal sealed record DeletedRecent(Guid TopicId, string Id, long Time);
-internal sealed record StoredHistory(List<StoredRecent> Items, List<DeletedRecent> Deleted);
+internal sealed record StoredHistory(List<StoredRecent> Items, List<DeletedRecent> Deleted,
+    List<StoredCommand>? PendingCommands = null,
+    List<StoredAttachment>? PendingAttachments = null, long ClipboardOrder = 0, List<StoredDispatch>? PendingDispatches = null);
+
+internal sealed record StoredDispatch(StoredRecent Message, bool FetchText, bool SkipPlugins, bool DefaultsOnly = false,
+    string? PlanKey = null, bool PluginMayHaveSent = false, Guid[]? SuppressedPublishSteps = null);
+internal sealed record StoredCommand(Guid Id, CommandSettings Settings, StoredRecent Message, string Label, CommandOutput? Output,
+    bool Waiting = false, string? RuleKey = null);
+internal sealed record StoredAttachment(Guid Id, StoredRecent Message, double? CopyAfterSec, bool NotifyWhenSaved, bool Silent);
 
 /// <summary>Topic-indexed history. The parameterized constructor retains the old panel's capacity.</summary>
-public sealed class RecentList(int capacity = 20, bool perTopic = false)
+public sealed partial class RecentList(int capacity = 20, bool perTopic = false)
 {
     private readonly object _gate = new();
     private readonly Dictionary<HistoryKey, RecentItem> _index = [];
@@ -39,6 +47,9 @@ public sealed class RecentList(int capacity = 20, bool perTopic = false)
 
     public IReadOnlyList<RecentItem> Items => Recent();
     public event Action? Changed;
+    internal Action<Action>? DispatchChanged { get; set; }
+    internal Action<Exception>? LogListenerError { get; set; }
+    internal event Action<IReadOnlyList<HistoryKey>>? RowsDeleted;
 
     // Advanced under the history lock so Engine can detect a change even before Changed is delivered.
     internal long Version { get { lock (_gate) return _version; } }
@@ -61,7 +72,7 @@ public sealed class RecentList(int capacity = 20, bool perTopic = false)
             InsertLocked(item);
             _version++;
         }
-        Changed?.Invoke();
+        NotifyChanged();
         return true;
     }
 
@@ -106,7 +117,7 @@ public sealed class RecentList(int capacity = 20, bool perTopic = false)
             }
             _version++;
         }
-        Changed?.Invoke();
+        NotifyChanged();
     }
 
     internal (long Version, StoredHistory Data) Snapshot()
@@ -204,7 +215,7 @@ public sealed class RecentList(int capacity = 20, bool perTopic = false)
             if (!changed) return;
             _version++;
         }
-        Changed?.Invoke();
+        NotifyChanged();
     }
 
     public IReadOnlyList<RecentItem> MarkRead(HistoryFilter filter, (long Start, long End)? times = null, RecentItem? olderThan = null)
@@ -218,7 +229,7 @@ public sealed class RecentList(int capacity = 20, bool perTopic = false)
             foreach (var item in changed) item.Read = true;
             _version++;
         }
-        Changed?.Invoke();
+        NotifyChanged();
         return changed;
     }
 
@@ -231,7 +242,8 @@ public sealed class RecentList(int capacity = 20, bool perTopic = false)
             RemoveLocked(current);
             _version++;
         }
-        Changed?.Invoke();
+        RowsDeleted?.Invoke([item.Key]);
+        NotifyChanged();
         return true;
     }
 
@@ -243,14 +255,15 @@ public sealed class RecentList(int capacity = 20, bool perTopic = false)
             InsertLocked(item);
             _version++;
         }
-        Changed?.Invoke();
+        NotifyChanged();
     }
 
     public void Clear(Guid? topicId = null)
     {
+        RecentItem[] rows;
         lock (_gate)
         {
-            var rows = (topicId is { } id ? TopicNewest(id) : _index.Values).ToArray();
+            rows = (topicId is { } id ? TopicNewest(id) : _index.Values).ToArray();
             if (rows.Length == 0) return;
             foreach (var item in rows)
             {
@@ -259,7 +272,8 @@ public sealed class RecentList(int capacity = 20, bool perTopic = false)
             }
             _version++;
         }
-        Changed?.Invoke();
+        RowsDeleted?.Invoke(rows.Select(row => row.Key).ToArray());
+        NotifyChanged();
     }
 
     public void RemoveTopic(Guid topicId)
@@ -273,7 +287,7 @@ public sealed class RecentList(int capacity = 20, bool perTopic = false)
             if (rows.Length == 0 && markers.Length == 0) return;
             _version++;
         }
-        Changed?.Invoke();
+        NotifyChanged();
     }
 
     internal void RebindTopic(TopicConfig topic)
@@ -293,7 +307,7 @@ public sealed class RecentList(int capacity = 20, bool perTopic = false)
             if (expired.Length == 0) return;
             _version++;
         }
-        Changed?.Invoke();
+        NotifyChanged();
     }
 
     internal void PurgeRows(Guid topicId, int keep, long cutoff)
@@ -308,12 +322,32 @@ public sealed class RecentList(int capacity = 20, bool perTopic = false)
             if (rows.Count == count) return;
             _version++;
         }
-        Changed?.Invoke();
+        NotifyChanged();
     }
 
     public void Touch()
     {
+        TouchJournal();
+        NotifyChanged();
+    }
+
+    internal void TouchJournal()
+    {
         lock (_gate) _version++;
-        Changed?.Invoke();
+    }
+
+    private void NotifyChanged()
+    {
+        var listeners = Changed;
+        if (DispatchChanged is { } dispatch) dispatch(Notify);
+        else Notify();
+
+        void Notify()
+        {
+            if (listeners is null) return;
+            foreach (Action listener in listeners.GetInvocationList())
+                try { listener(); }
+                catch (Exception ex) when (LogListenerError is { } log) { log(ex); }
+        }
     }
 }

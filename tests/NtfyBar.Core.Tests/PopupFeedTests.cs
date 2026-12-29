@@ -206,6 +206,49 @@ public class PopupFeedTests
         Assert.Equal(PopupPosition.TopCenter, PopupStyle.FromJson(explicitCenter.RootElement).Position);
     }
 
+    [Fact]
+    public void FullScreenAndLockOnlySpendTimeOnEligibleVisibleMessages()
+    {
+        var clock = new Clock();
+        var feed = new PopupFeed(clock);
+        feed.Add(Note("ordinary", timeout: 3), AlertStyle.Hairline);
+        feed.Add(Note("allowed", timeout: 3) with { Level = PopupLevel.OverFullScreen }, AlertStyle.Hairline);
+        feed.SetVisibility(PopupVisibility.OverFullScreen);
+        Assert.Equal("allowed", Assert.Single(feed.Items).Content.Key);
+        feed.SetActivity(true, false);
+        clock.Pass(2);
+        feed.SetVisibility(PopupVisibility.Hidden);
+        clock.Pass(60);
+        Assert.False(feed.Expire());
+        Assert.Empty(feed.Items);
+        feed.SetVisibility(PopupVisibility.OverFullScreen);
+        feed.SetActivity(true, false);
+        clock.Pass(1);
+        Assert.True(feed.Expire());
+        Assert.Empty(feed.Items);
+        feed.SetVisibility(PopupVisibility.All);
+        Assert.Equal("ordinary", Assert.Single(feed.Items).Content.Key);
+    }
+
+    [Fact]
+    public void AFailedButtonHoldsOnlyItsOwnPopupPastTheTimeout()
+    {
+        var clock = new Clock();
+        var feed = new PopupFeed(clock);
+        var held = feed.Add(Note("held", timeout: 2), AlertStyle.Hairline);
+        feed.Add(Note("ordinary", timeout: 2), AlertStyle.Hairline);
+        feed.SetActivity(true, false);
+        clock.Pass(1);
+        feed.Hold(held, true);
+        clock.Pass(5);
+        Assert.True(feed.Expire());
+        Assert.Same(held, Assert.Single(feed.Items));
+        feed.Hold(held, false);
+        clock.Pass(1);
+        Assert.True(feed.Expire());
+        Assert.Empty(feed.Items);
+    }
+
     private static PopupContent Note(string key, int priority = 3, int timeout = 0) =>
         new() { Key = key, Header = "Builds", Icon = "bell.fill", Title = key, Priority = priority, TimeoutSec = timeout };
 

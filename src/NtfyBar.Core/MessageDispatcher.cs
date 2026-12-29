@@ -6,14 +6,29 @@ public abstract record Effect
 {
     public sealed record Notify(RecentItem Message, string Label) : Effect;
     public sealed record Popup(PopupRequest Request) : Effect;
-    public sealed record PluginPopup(PopupContent Content) : Effect;
+    public sealed record PluginPopup(PopupContent Content) : Effect
+    {
+        public PopupRequest? Fallback { get; init; }
+    }
     public sealed record SummaryPopup(Guid TopicId, string Label, int Count) : Effect;
     public sealed record SummaryNotification(Guid TopicId, string Label, int Count) : Effect;
     public sealed record FloodNotification(Guid TopicId, string Label) : Effect;
-    public sealed record Copy(string Text) : Effect;
-    public sealed record Attachment(RecentItem Message, double? CopyAfterSec) : Effect;
+    public sealed record Copy(string Text) : Effect
+    {
+        public long ArrivalOrder { get; init; }
+    }
+    public sealed record Attachment(RecentItem Message, double? CopyAfterSec) : Effect
+    {
+        public Guid? DeliveryId { get; init; }
+        public bool NotifyWhenSaved { get; init; }
+        public bool Silent { get; init; }
+    }
     public sealed record PlaySound(string Name) : Effect;
-    public sealed record RunCommand(CommandSettings Settings, RecentItem Message, string Label, CommandOutput? Output = null) : Effect;
+    public sealed record RunCommand(CommandSettings Settings, RecentItem Message, string Label, CommandOutput? Output = null) : Effect
+    {
+        public Guid? DeliveryId { get; init; }
+        internal string? RuleKey { get; init; }
+    }
     public sealed record OpenUrl(Uri Url) : Effect;
     public sealed record Publish(PublishRequest Request, string RateKey = "rules") : Effect;
 
@@ -67,64 +82,94 @@ public sealed class MessageDispatcher(RuleEngine? rules = null, FloodGuard? floo
 
     public bool HasPendingCatchUp { get { lock (_state) return _catchUpCounts.Count != 0; } }
 
-    public IReadOnlyList<Effect> Handle(RecentItem message, AppConfig config, DateTimeOffset now)
+    public IReadOnlyList<Effect> Handle(RecentItem message, AppConfig config, DateTimeOffset now) =>
+        Complete(message, config, now, receivedAt: now);
+
+    internal IReadOnlyList<Effect> Complete(RecentItem message, AppConfig config, DateTimeOffset now,
+        List<Effect>? planned = null, bool defaultsOnly = false, DateTimeOffset? receivedAt = null,
+        IReadOnlySet<Guid>? suppressedPublishSteps = null)
     {
-        if (Begin(message, config) is not { } topic) return [];
-        var outcome = Rules.Evaluate(message, topic, config);
-        var effects = outcome.SkipTopicDefaults ? [] : Plan(message, topic, config).ToList();
-        effects.AddRange(outcome.Effects);
-        return Finish(topic, config, now, effects);
+        if (message.Sent || config.Topic(message.TopicId) is not { Enabled: true } topic) return [];
+        if (IsMissed(message, topic))
+        {
+            CountMissed(topic.Id);
+            return [];
+        }
+        if (planned is null)
+        {
+            var outcome = defaultsOnly ? new RuleOutcome([], false) : Rules.Evaluate(message, topic, config, suppressedPublishSteps);
+            planned = outcome.SkipTopicDefaults ? [] : Plan(message, topic, config).ToList();
+            planned.AddRange(outcome.Effects);
+        }
+        return Finish(topic, config, now, receivedAt ?? message.ReceivedAt, planned);
     }
 
-    internal async ValueTask<IReadOnlyList<Effect>> HandleAsync(RecentItem message, Func<AppConfig> current,
-        Func<DateTimeOffset> clock, CancellationToken token)
+    internal static bool IsMissed(RecentItem message, TopicConfig topic) =>
+        !topic.ProcessMissed && (message.IsCatchUp || message.Message.Handling == Handling.Missed);
+
+    internal async ValueTask<List<Effect>> SelectAsync(RecentItem message, TopicConfig topic, AppConfig config,
+        IReadOnlyList<Rule> rules, CancellationToken token, Func<ProviderDescriptor, bool> cardAvailable, Func<int>? bridgeSendCount = null,
+        Action<List<Effect>>? drainBridgeEffects = null)
     {
-        var config = current();
-        if (Begin(message, config) is not { } topic) return [];
-        var outcome = await Rules.EvaluateAsync(message, topic, config, token);
+        var outcome = await Rules.EvaluateAsync(message, topic, config, token, rules, bridgeSendCount, drainBridgeEffects).ConfigureAwait(false);
+        var effects = outcome.SkipTopicDefaults ? [] : Plan(message, topic, config).ToList();
+        if (!outcome.SkipTopicDefaults)
+            await ReplaceCard(effects, message, topic, config, token, preview: false, cardAvailable).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
-        config = current();
-        if (config.Topic(topic.Id) is not { Enabled: true } latest) return [];
-        var effects = outcome.SkipTopicDefaults ? [] : Plan(message, latest, config).ToList();
-        if (!outcome.SkipTopicDefaults && await PlanCard(message, latest, config, token) is { } card)
-            effects.Insert(latest.Band(message.Priority).ShowsNotification ? 1 : 0, card);
-        token.ThrowIfCancellationRequested();
-        config = current();
-        if (config.Topic(topic.Id) is not { Enabled: true } finalTopic) return [];
+        drainBridgeEffects?.Invoke(effects);
         effects.AddRange(outcome.Effects);
-        return Finish(finalTopic, config, clock(), effects);
+        return effects;
+    }
+
+    public async ValueTask<IReadOnlyList<Effect>> PlanPreviewAsync(RecentItem message, TopicConfig topic, AppConfig config,
+        CancellationToken token = default, Func<ProviderDescriptor, bool>? cardAvailable = null)
+    {
+        var effects = Plan(message, topic, config).ToList();
+        await ReplaceCard(effects, message, topic, config, token, preview: true, cardAvailable).ConfigureAwait(false);
+        return effects;
+    }
+
+    private async ValueTask ReplaceCard(List<Effect> effects, RecentItem message, TopicConfig topic, AppConfig config,
+        CancellationToken token, bool preview, Func<ProviderDescriptor, bool>? cardAvailable)
+    {
+        var slot = effects.FindIndex(effect => effect is Effect.Popup);
+        if (slot < 0) return;
+        var (rendered, popup) = await RenderCard(message, topic, config, token, preview, cardAvailable).ConfigureAwait(false);
+        if (!rendered) return;
+        if (popup is not null) effects[slot] = popup with { Fallback = ((Effect.Popup)effects[slot]).Request };
+        else effects.RemoveAt(slot);
     }
 
     public async ValueTask<Effect.PluginPopup?> PlanCard(RecentItem message, TopicConfig topic, AppConfig config,
-        CancellationToken token = default, bool preview = false)
+        CancellationToken token = default, bool preview = false) =>
+        (await RenderCard(message, topic, config, token, preview, null).ConfigureAwait(false)).Popup;
+
+    private async ValueTask<(bool Rendered, Effect.PluginPopup? Popup)> RenderCard(RecentItem message, TopicConfig topic,
+        AppConfig config, CancellationToken token, bool preview, Func<ProviderDescriptor, bool>? cardAvailable)
     {
         if (!topic.Band(message.Priority).ShowsPopup || topic.Popup.Card is not { } card
-            || Rules.Registry.Descriptors.GetValueOrDefault(card.ProviderId) is not { IsPluginCard: true, Available: true })
-            return null;
+            || Rules.Registry.Descriptors.GetValueOrDefault(card.ProviderId) is not { IsPluginCard: true, Available: true } descriptor
+            || cardAvailable?.Invoke(descriptor) == false)
+            return (false, null);
         try
         {
-            var output = await Rules.Registry.RunAsync(card.ProviderId, new(message, topic, config, preview), card.Params, token);
-            return output.Effects.OfType<Effect.PluginPopup>().FirstOrDefault();
+            var output = await Rules.Registry.RunAsync(card.ProviderId, new ProviderContext(message, topic, config, preview) { DeclaredParametersOnly = true }, card.Params, token)
+                .ConfigureAwait(false);
+            return (true, output.Effects.OfType<Effect.PluginPopup>().FirstOrDefault());
         }
-        catch (ProviderException) { return null; }
+        catch (ProviderException) { return (false, null); }
     }
 
-    private TopicConfig? Begin(RecentItem message, AppConfig config)
+    internal void CountMissed(Guid topicId)
     {
-        if (message.Sent || config.Topic(message.TopicId) is not { Enabled: true } topic) return null;
-        if (message.Message.Handling != Handling.Missed || topic.ProcessMissed) return topic;
-        lock (_state) _catchUpCounts[topic.Id] = _catchUpCounts.GetValueOrDefault(topic.Id) + 1;
-        return null;
+        lock (_state) _catchUpCounts[topicId] = _catchUpCounts.GetValueOrDefault(topicId) + 1;
     }
 
-    private IReadOnlyList<Effect> Finish(TopicConfig topic, AppConfig config, DateTimeOffset now, List<Effect> effects)
+    private IReadOnlyList<Effect> Finish(TopicConfig topic, AppConfig config, DateTimeOffset now, DateTimeOffset receivedAt, List<Effect> effects)
     {
         lock (_state)
         {
-            if (topic.IsMuted(now)) effects.RemoveAll(e => e.IsMutable);
-            if (config.IsPaused(now)) effects.RemoveAll(e => e.Interrupts);
-
-            if (effects.Any(IsAlert) && _flood.Record(topic.Id, now) is { } collapsed)
+            if (effects.Any(IsAlert) && _flood.Record(topic.Id, receivedAt) is { } collapsed)
             {
                 var hadPopup = effects.Any(e => e is Effect.Popup or Effect.PluginPopup);
                 var hadNotify = effects.Any(e => e is Effect.Notify);
@@ -132,6 +177,9 @@ public sealed class MessageDispatcher(RuleEngine? rules = null, FloodGuard? floo
                 if (collapsed == 1 && hadNotify) effects.Add(new Effect.FloodNotification(topic.Id, topic.DisplayLabel));
                 if (hadPopup) effects.Add(new Effect.SummaryPopup(topic.Id, topic.DisplayLabel, collapsed));
             }
+
+            if (topic.IsMuted(now)) effects.RemoveAll(e => e.IsMutable);
+            if (config.IsPaused(now)) effects.RemoveAll(e => e.Interrupts);
             return effects;
         }
     }
@@ -160,20 +208,20 @@ public sealed class MessageDispatcher(RuleEngine? rules = null, FloodGuard? floo
 
     private static bool ActsOnMessages(TopicConfig topic) =>
         topic.NotifiesSomewhere || topic.PopsUpSomewhere || topic.CopyToClipboard || topic.DownloadAttachments
-        || !string.IsNullOrWhiteSpace(topic.Command?.Command) || TopicConfig.Priorities.Any(p => !string.IsNullOrEmpty(topic.Band(p).Sound));
+        || !string.IsNullOrWhiteSpace(topic.Command?.Command);
 
     public IReadOnlyList<Effect> Plan(RecentItem message, TopicConfig topic, AppConfig config)
     {
         var effects = new List<Effect>();
         var band = topic.Band(message.Priority);
         if (band.ShowsNotification) effects.Add(new Effect.Notify(message, topic.DisplayLabel));
-        if (band.ShowsPopup && topic.Popup.Card is null)
+        if (band.ShowsPopup)
             effects.Add(new Effect.Popup(new PopupRequest(message, topic.DisplayLabel, topic.Popup.Settings(band.TimeoutSec))));
         if (!string.IsNullOrEmpty(band.Sound)) effects.Add(new Effect.PlaySound(band.Sound));
         if (topic.CopyToClipboard && (message.Message.Kind != ClipKind.TextAttachment || message.Text is not null))
             effects.Add(new Effect.Copy(message.Body));
         if (topic.DownloadAttachments && message.Ntfy.Attachment is { } attachment && attachment.Size is not > AttachmentDownloader.MaxBytes
-            && message.Message.Kind != ClipKind.ExpiredAttachment && (message.Message.Kind != ClipKind.TextAttachment || message.Text is null))
+            && message.Message.Kind is not (ClipKind.Text or ClipKind.ExpiredAttachment) && (message.Message.Kind != ClipKind.TextAttachment || message.Text is null))
             effects.Add(new Effect.Attachment(message, topic.CopyAttachment ? (topic.CopyToClipboard ? 1 : 0) : null));
         if (topic.Command is { } command && !string.IsNullOrWhiteSpace(command.Command))
             effects.Add(new Effect.RunCommand(command, message, topic.DisplayLabel));

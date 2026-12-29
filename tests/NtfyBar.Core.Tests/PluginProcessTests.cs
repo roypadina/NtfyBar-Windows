@@ -21,7 +21,7 @@ public sealed class PluginProcessTests
     [InlineData("var a = []; while (true) a.push('X'.repeat(100000));")]
     public async Task LimitsStopTheWorkerAndTheNextPluginRuns(string body)
     {
-        using var supervisor = new PluginSupervisor(() => new PluginTestProcess());
+        using var supervisor = new PluginSupervisor((_, _, _) => new PluginTestProcess());
         var start = Stopwatch.GetTimestamp();
         var strikes = 0;
         await Assert.ThrowsAsync<ProviderException>(() => supervisor.Run(Request($"function test() {{ {body} }}"), () => true,
@@ -34,7 +34,7 @@ public sealed class PluginProcessTests
     [Fact]
     public async Task InteropAndStringCompilationAreAbsentAndOldPromiseJobsCannotUseTheNextTrigger()
     {
-        using var supervisor = new PluginSupervisor(() => new PluginTestProcess());
+        using var supervisor = new PluginSupervisor((_, _, _) => new PluginTestProcess());
         var calls = 0;
         var request = Request("""
             var resolve;
@@ -62,7 +62,7 @@ public sealed class PluginProcessTests
     [Fact]
     public async Task FloodOfBridgeCallsIsCappedAndUndefinedStorageValueIsDenied()
     {
-        using var supervisor = new PluginSupervisor(() => new PluginTestProcess());
+        using var supervisor = new PluginSupervisor((_, _, _) => new PluginTestProcess());
         var count = 0;
         var request = Request("""
             function test() {
@@ -100,7 +100,7 @@ public sealed class PluginProcessTests
             if (raw is not null) Encoding.UTF8.GetBytes(raw, bytes.AsSpan(4));
             return bytes;
         });
-        using var supervisor = new PluginSupervisor(() => !forged.Disposed ? forged : new PluginTestProcess());
+        using var supervisor = new PluginSupervisor((_, _, _) => !forged.Disposed ? forged : new PluginTestProcess());
         var strikes = 0;
         var request = Request("function test() { return true; }");
         await Assert.ThrowsAsync<ProviderException>(() => supervisor.Run(request, () => true,
@@ -117,7 +117,7 @@ public sealed class PluginProcessTests
     public async Task DeadOrSilentChildIsReplacedWithoutBlockingTheCaller(string firstChild)
     {
         var starts = 0;
-        using var supervisor = new PluginSupervisor(() => new PluginTestProcess(++starts == 1 ? firstChild : PluginHost.Argument));
+        using var supervisor = new PluginSupervisor((_, _, _) => new PluginTestProcess(++starts == 1 ? firstChild : PluginHost.Argument));
         var request = Request("function test() { return true; }");
         var first = Run(supervisor, request).AsTask();
         var next = Run(supervisor, request).AsTask();
@@ -130,7 +130,7 @@ public sealed class PluginProcessTests
     [Fact]
     public async Task WrongReturnsJavaScriptErrorsAndOversizedPopupsLeaveTheWorkerUsable()
     {
-        using var supervisor = new PluginSupervisor(() => new PluginTestProcess());
+        using var supervisor = new PluginSupervisor((_, _, _) => new PluginTestProcess());
         var request = Request("""
             function test() { return "yes"; }
             function boom() { throw new Error("made up"); }
@@ -140,6 +140,84 @@ public sealed class PluginProcessTests
         foreach (var hook in new[] { "test", "boom", "huge", "missing" })
             await Assert.ThrowsAsync<ProviderException>(() => Run(supervisor, request with { Hook = hook, Mode = hook == "huge" ? "action" : "condition" }).AsTask());
         Assert.True((await Run(supervisor, request with { Hook = "good" })).GetBoolean());
+    }
+
+    [Fact]
+    public async Task FourDifferentPackagesCanRunWhileTheFifthWaits()
+    {
+        using var supervisor = new PluginSupervisor((_, _, _) => new PluginTestProcess());
+        var entered = new SemaphoreSlim(0);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var request = Request("function test() { return ntfy.copy('demo'); }", grants: ["clipboard.write"]);
+
+        async Task<PluginBridgeResult> Pause(string method, JsonElement args, CancellationToken token)
+        {
+            entered.Release();
+            await release.Task.WaitAsync(token);
+            return PluginBridgeResult.Allow(true);
+        }
+
+        var runs = Enumerable.Range(1, 5).Select(i => Run(supervisor, request with { Id = "com.example.demo" + i }, Pause).AsTask()).ToArray();
+        try
+        {
+            for (var i = 0; i < 4; i++) Assert.True(await entered.WaitAsync(TimeSpan.FromSeconds(4)));
+            Assert.False(await entered.WaitAsync(TimeSpan.FromMilliseconds(100)));
+        }
+        finally { release.TrySetResult(); }
+        Assert.All(await Task.WhenAll(runs), result => Assert.True(result.GetBoolean()));
+    }
+
+    [Fact]
+    public async Task ASlowBridgeDoesNotSpendTheScriptTimeAndPreviewReportsNothing()
+    {
+        using var supervisor = new PluginSupervisor((_, _, _) => new PluginTestProcess());
+        var request = Request("function test() { return ntfy.copy('demo'); }", grants: ["clipboard.write"]);
+        double elapsed = 0;
+        var reports = 0;
+        var live = await supervisor.Run(request, () => true, async (_, _, ct) =>
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(3200), ct);
+            return PluginBridgeResult.Allow(true);
+        }, (_, seconds, _) => { elapsed = seconds; reports++; }, CancellationToken.None);
+        Assert.True(live.GetBoolean());
+        Assert.InRange(elapsed, 0, 2.5);
+        await supervisor.Run(request with { Preview = true }, () => true, (_, _, _) => Task.FromResult(PluginBridgeResult.Allow(true)),
+            (_, _, _) => reports++, CancellationToken.None);
+        Assert.Equal(1, reports);
+    }
+
+    [Fact]
+    public async Task AnIdleWorkerResetsGlobalsAfterTenMinutes()
+    {
+        var time = new IdleTimerProvider();
+        using var supervisor = new PluginSupervisor((_, _, _) => new PluginTestProcess(), time);
+        var request = Request("var count = 0; function test() { return ++count === 1; }");
+        Assert.True((await Run(supervisor, request)).GetBoolean());
+        Assert.False((await Run(supervisor, request)).GetBoolean());
+        Assert.Equal(TimeSpan.FromMinutes(10), time.Delay);
+        time.Fire();
+        Assert.True((await Run(supervisor, request)).GetBoolean());
+    }
+
+    private sealed class IdleTimerProvider : TimeProvider
+    {
+        private Action? _onIdle;
+        internal TimeSpan Delay { get; private set; }
+        internal void Fire() => _onIdle!();
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Delay = dueTime;
+            _onIdle = () => callback(state);
+            return new InactiveTimer();
+        }
+
+        private sealed class InactiveTimer : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => false;
+            public void Dispose() { }
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
     }
 
     private static Task<PluginBridgeResult> Deny(string method, JsonElement args, CancellationToken token) =>

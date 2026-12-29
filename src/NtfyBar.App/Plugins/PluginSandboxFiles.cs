@@ -14,19 +14,22 @@ internal static class PluginSandboxFiles
     private const InheritanceFlags Descendants = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
     private const uint ShareAll = 7, OpenExisting = 3, BackupSemantics = 0x02000000;
     private static readonly object Gate = new();
+    private static readonly Guid Downloads = new("374DE290-123F-4565-9164-39C4925E467B");
 
     internal static void Prepare(string executable, string settingsDirectory, string downloadDirectory)
     {
         lock (Gate)
         {
             var program = new DirectoryInfo(Path.GetDirectoryName(Path.GetFullPath(executable))!);
+            // Compare final paths so redirects and DOS short names cannot hide a shared folder.
+            var programPath = FinalPath(program.FullName);
+            var profile = FinalPath(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+            RequireSeparateProgramFolder(programPath, profile, KnownDownloads(),
+                UserFolder(Environment.SpecialFolder.DesktopDirectory), UserFolder(Environment.SpecialFolder.MyDocuments));
             // An ACL change must never follow a redirected program path into user data.
             // Its parents may be redirected: a user folder on another drive is ordinary.
             if (program.Attributes.HasFlag(FileAttributes.ReparsePoint))
                 throw new IOException("The plugin sandbox needs a program folder without redirects.");
-            // Compare final paths so junctions and DOS short names cannot put app data under the grant.
-            var programPath = FinalPath(program.FullName);
-            var profile = FinalPath(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
             var settings = FinalPath(settingsDirectory);
             var config = FinalPath(Path.Combine(settingsDirectory, "config.json"));
             var downloads = FinalPath(downloadDirectory);
@@ -54,6 +57,31 @@ internal static class PluginSandboxFiles
             acl.AddAccessRule(new FileSystemAccessRule(Packages, Run, Descendants, PropagationFlags.None, AccessControlType.Allow));
             program.SetAccessControl(acl);
         }
+    }
+
+    internal static void RequireSeparateProgramFolder(string programPath, params string?[] userFolders)
+    {
+        if (userFolders.Any(path => path is not null && string.Equals(
+                Path.TrimEndingDirectorySeparator(programPath), Path.TrimEndingDirectorySeparator(path), StringComparison.OrdinalIgnoreCase)))
+            throw new IOException("The plugin sandbox needs its own program folder. Install NtfyBar with its setup.");
+    }
+
+    private static string? UserFolder(Environment.SpecialFolder folder)
+    {
+        var path = Environment.GetFolderPath(folder, Environment.SpecialFolderOption.DoNotVerify);
+        return path.Length == 0 ? null : FinalPath(path);
+    }
+
+    private static string KnownDownloads()
+    {
+        const uint dontVerify = 0x4000;
+        var result = SHGetKnownFolderPath(Downloads, dontVerify, IntPtr.Zero, out var path);
+        try
+        {
+            Marshal.ThrowExceptionForHR(result);
+            return FinalPath(Marshal.PtrToStringUni(path)!);
+        }
+        finally { Marshal.FreeCoTaskMem(path); }
     }
 
     private static string FinalPath(string path)
@@ -120,4 +148,7 @@ internal static class PluginSandboxFiles
 
     [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, StringBuilder path, uint capacity, uint flags);
+
+    [DllImport("shell32.dll", ExactSpelling = true)]
+    private static extern int SHGetKnownFolderPath(in Guid folder, uint flags, IntPtr token, out IntPtr path);
 }

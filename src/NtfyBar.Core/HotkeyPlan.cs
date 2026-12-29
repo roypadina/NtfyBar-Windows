@@ -52,11 +52,11 @@ public sealed class HotkeyPlan
     public string? GlobalSend { get; }
     public string? GlobalSendProblem { get; }
 
-    public HotkeyPlan(AppConfig config)
+    public HotkeyPlan(AppConfig config, bool includeDisabled = false)
     {
         var bindings = new List<Binding>();
         var problems = new Dictionary<HotkeySlot, string>();
-        foreach (var topic in config.Topics.Where(t => t.Enabled))
+        foreach (var topic in config.Topics.Where(t => t.Enabled || includeDisabled))
             foreach (var action in Enum.GetValues<HotkeyAction>())
             {
                 if (topic.Hotkey(action) is not { } text) continue;
@@ -75,7 +75,11 @@ public sealed class HotkeyPlan
             if (!Hotkey.TryParse(global, out var hotkey))
                 GlobalSendProblem = $"“{global}” isn't a shortcut NtfyBar can use.";
             else if (bindings.Find(b => b.Hotkey == hotkey) is { } duplicate)
+            {
                 GlobalSendProblem = $"{hotkey.Text} is already used for {duplicate.Slot.Action.Title()} in {config.Topic(duplicate.Slot.TopicId)?.DisplayLabel}.";
+                problems[duplicate.Slot] = $"{hotkey.Text} is already used for the Send Clipboard shortcut in General.";
+                bindings.Remove(duplicate);
+            }
             else
                 GlobalSend = hotkey.Text;
         }

@@ -8,9 +8,10 @@ internal static class PluginFiles
         if (new DirectoryInfo(path).LinkTarget is not null) throw new IOException("Plugin folders cannot use links or junctions.");
     }
 
-    internal static long Size(string folder, string name, int nameLimit = 100)
+    internal static long Size(string folder, string name, int nameLimit = 100, bool engineFile = false)
     {
-        if (!PluginManifest.SafePathComponent(name, nameLimit)) throw new IOException("Unsafe plugin file name");
+        var component = engineFile && name.StartsWith('.') ? name[1..] : name;
+        if (!PluginManifest.SafePathComponent(component, nameLimit)) throw new IOException("Unsafe plugin file name");
         RequireDirectory(folder);
         var file = new FileInfo(Path.Combine(folder, name));
         if (!file.Exists || file.LinkTarget is not null
@@ -19,9 +20,9 @@ internal static class PluginFiles
         return file.Length;
     }
 
-    internal static byte[] Read(string folder, string name, int max, int nameLimit = 100)
+    internal static byte[] Read(string folder, string name, int max, int nameLimit = 100, bool engineFile = false)
     {
-        if (Size(folder, name, nameLimit) > max) throw new IOException("Plugin file is too large.");
+        if (Size(folder, name, nameLimit, engineFile) > max) throw new IOException("Plugin file is too large.");
         using var stream = new FileStream(Path.Combine(folder, name), FileMode.Open, FileAccess.Read, FileShare.Read);
         return Read(stream, max);
     }

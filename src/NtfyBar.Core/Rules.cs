@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace NtfyBar.Core;
@@ -11,9 +13,16 @@ public sealed class RuleStep(string providerId = "", Dictionary<string, JsonElem
     public string ProviderId { get; set; } = providerId;
     public Dictionary<string, JsonElement> Params { get; set; } = parameters ?? [];
 
-    internal static RuleStep FromJson(JsonElement o) => new(o.Get("providerId", ""), o.Get<Dictionary<string, JsonElement>>("params", []))
+    internal static RuleStep FromJson(JsonElement o) => new(o.Get("providerId", ""), ReadParams(o.Field("params")))
     {
         Id = o.Get("id", Guid.NewGuid()), Extra = o.Unknown("id", "providerId", "params"),
+    };
+
+    private static Dictionary<string, JsonElement> ReadParams(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.Undefined => [],
+        JsonValueKind.Object => element.Deserialize<Dictionary<string, JsonElement>>(Json.Options)!,
+        _ => throw new JsonException("Rule step params must be an object"),
     };
 }
 
@@ -23,20 +32,38 @@ public sealed class Rule(string name = "Untitled rule") : ExtensibleConfig
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = name;
-    public bool Enabled { get; set; } = true;
-    public List<Guid> TopicIds { get; set; } = [];
+    private bool _enabled = true;
+    private JsonElement? _invalidScope;
+
+    public bool Enabled { get => _enabled && _invalidScope is null; set => _enabled = value; }
+    [JsonIgnore] public bool InvalidScope => _invalidScope is not null;
+    [JsonIgnore] public List<Guid> TopicIds { get; set; } = [];
+    [JsonPropertyName("topicIds")] public object StoredTopicIds => _invalidScope is { } raw ? raw : TopicIds;
+
+    public void ReplaceInvalidScope()
+    {
+        if (!InvalidScope) return;
+        _invalidScope = null;
+        _enabled = false;
+    }
     public MatchMode MatchMode { get; set; }
     public List<RuleStep> Conditions { get; set; } = [];
     public List<RuleStep> Actions { get; set; } = [];
     public bool SkipTopicDefaults { get; set; }
 
-    internal static Rule FromJson(JsonElement o) => new(o.Get("name", "Untitled rule"))
+    public static Rule FromJson(JsonElement o)
     {
-        Id = o.Get("id", Guid.NewGuid()), Enabled = o.Get("enabled", true), TopicIds = o.Get<List<Guid>>("topicIds", []),
-        MatchMode = o.GetEnum("matchMode", MatchMode.All), Conditions = o.GetList("conditions", RuleStep.FromJson, []),
-        Actions = o.GetList("actions", RuleStep.FromJson, []), SkipTopicDefaults = o.Get("skipTopicDefaults", false),
-        Extra = o.Unknown("id", "name", "enabled", "topicIds", "matchMode", "conditions", "actions", "skipTopicDefaults"),
-    };
+        var topicIds = o.Get<List<Guid>?>("topicIds", null);
+        var rawScope = o.Field("topicIds");
+        return new Rule(o.Get("name", "Untitled rule"))
+        {
+            Id = o.Get("id", Guid.NewGuid()), Enabled = o.Get("enabled", true), TopicIds = topicIds ?? [],
+            _invalidScope = topicIds is null && rawScope.ValueKind != JsonValueKind.Undefined ? rawScope.Clone() : null,
+            MatchMode = o.GetEnum("matchMode", MatchMode.All), Conditions = o.ReadObjectList("conditions", RuleStep.FromJson, []),
+            Actions = o.ReadObjectList("actions", RuleStep.FromJson, []), SkipTopicDefaults = o.Get("skipTopicDefaults", false),
+            Extra = o.Unknown("id", "name", "enabled", "topicIds", "matchMode", "conditions", "actions", "skipTopicDefaults"),
+        };
+    }
 }
 
 public sealed class RulesFile : ExtensibleConfig
@@ -48,7 +75,7 @@ public sealed class RulesFile : ExtensibleConfig
 
     public static RulesFile FromJson(JsonElement o) => new()
     {
-        SchemaVersion = o.Get("schemaVersion", 1), Rules = o.GetList("rules", Rule.FromJson, []),
+        SchemaVersion = o.Get("schemaVersion", 1), Rules = o.ReadObjectList("rules", Rule.FromJson, []),
         Extra = o.Unknown("schemaVersion", "rules"),
     };
 
@@ -82,6 +109,7 @@ public sealed record ProviderDescriptor(string Id, ProviderKind Kind, string Nam
 public sealed record ProviderContext(RecentItem Message, TopicConfig Topic, AppConfig Config, bool Preview = false)
 {
     public string Label => Topic.DisplayLabel;
+    internal bool DeclaredParametersOnly { get; init; }
 }
 
 public sealed record ActionOutput(IReadOnlyList<Effect> Effects, bool SuppressDefaults = false)
@@ -137,13 +165,32 @@ public sealed class ProviderRegistry
 
     internal ValueTask<bool> EvaluateAsync(string id, ProviderContext context, IReadOnlyDictionary<string, JsonElement> parameters,
         CancellationToken token) => _pluginConditions.TryGetValue(id, out var condition)
-            ? IsAvailable(id) ? condition(context, parameters, token) : throw new ProviderException("Plugin unavailable")
+            ? IsAvailable(id) ? condition(context, context.DeclaredParametersOnly ? ScriptParams(id, parameters) : parameters, token) : throw new ProviderException("Plugin unavailable")
             : ValueTask.FromResult(Evaluate(id, context, parameters));
 
     internal ValueTask<ActionOutput> RunAsync(string id, ProviderContext context, IReadOnlyDictionary<string, JsonElement> parameters,
         CancellationToken token) => _pluginActions.TryGetValue(id, out var action)
-            ? IsAvailable(id) ? action(context, parameters, token) : throw new ProviderException("Plugin unavailable")
+            ? IsAvailable(id) ? action(context, context.DeclaredParametersOnly ? ScriptParams(id, parameters) : parameters, token) : throw new ProviderException("Plugin unavailable")
             : ValueTask.FromResult(Run(id, context, parameters));
+
+    private IReadOnlyDictionary<string, JsonElement> ScriptParams(string id, IReadOnlyDictionary<string, JsonElement> parameters)
+    {
+        var filtered = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var spec in _descriptors.GetValueOrDefault(id)?.Params ?? [])
+        {
+            if (!parameters.TryGetValue(spec.Key, out var value)) continue;
+            var valid = spec.Kind switch
+            {
+                ParamKind.Number => value.ValueKind == JsonValueKind.Number,
+                ParamKind.Bool => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
+                ParamKind.Topic => value.ValueKind == JsonValueKind.String && value.TryGetGuid(out _),
+                ParamKind.Choice => value.ValueKind == JsonValueKind.String && spec.Choices?.Contains(value.GetString()!) == true,
+                _ => value.ValueKind == JsonValueKind.String,
+            };
+            if (valid) filtered[spec.Key] = value;
+        }
+        return filtered;
+    }
 
     private bool IsAvailable(string id) => _descriptors.TryGetValue(id, out var descriptor) && descriptor.Available;
 
@@ -187,23 +234,29 @@ public sealed class RuleEngine(IEnumerable<Rule>? rules = null, ProviderRegistry
         .FirstOrDefault(reason => reason is not null);
 
     public RuleOutcome Evaluate(RecentItem message, TopicConfig topic, AppConfig config) =>
-        EvaluateCore(message, topic, config, plugins: false, CancellationToken.None).GetAwaiter().GetResult();
+        Evaluate(message, topic, config, null);
 
-    internal ValueTask<RuleOutcome> EvaluateAsync(RecentItem message, TopicConfig topic, AppConfig config, CancellationToken token) =>
-        EvaluateCore(message, topic, config, plugins: true, token);
+    internal RuleOutcome Evaluate(RecentItem message, TopicConfig topic, AppConfig config, IReadOnlySet<Guid>? suppressedPublishSteps) =>
+        EvaluateCore(message, topic, config, plugins: false, CancellationToken.None, Rules, null, null, suppressedPublishSteps)
+            .GetAwaiter().GetResult();
+
+    internal ValueTask<RuleOutcome> EvaluateAsync(RecentItem message, TopicConfig topic, AppConfig config, CancellationToken token,
+        IReadOnlyList<Rule> rules, Func<int>? bridgeSendCount, Action<List<Effect>>? drainBridgeEffects) =>
+        EvaluateCore(message, topic, config, plugins: true, token, rules, bridgeSendCount, drainBridgeEffects);
 
     private async ValueTask<RuleOutcome> EvaluateCore(RecentItem message, TopicConfig topic, AppConfig config, bool plugins,
-        CancellationToken token)
+        CancellationToken token, IReadOnlyList<Rule> rules, Func<int>? bridgeSendCount, Action<List<Effect>>? drainBridgeEffects,
+        IReadOnlySet<Guid>? suppressedPublishSteps = null)
     {
-        var context = new ProviderContext(message, topic, config);
+        var context = new ProviderContext(message, topic, config) { DeclaredParametersOnly = true };
         var skip = false;
         var effects = new List<Effect>();
 
-        foreach (var rule in Rules)
+        foreach (var rule in rules)
         {
             token.ThrowIfCancellationRequested();
             if (!rule.Enabled || rule.TopicIds.Count > 0 && !rule.TopicIds.Contains(topic.Id) || rule.Conditions.Count == 0
-                || UnavailableReason(rule) is not null) continue;
+                || rule.Actions.Any(step => step.ProviderId == "builtin.runShortcut")) continue;
             var all = rule.MatchMode == MatchMode.All;
             var matched = all;
             foreach (var step in rule.Conditions)
@@ -211,7 +264,7 @@ public sealed class RuleEngine(IEnumerable<Rule>? rules = null, ProviderRegistry
                 bool condition;
                 try
                 {
-                    condition = plugins ? await Registry.EvaluateAsync(step.ProviderId, context, step.Params, token)
+                    condition = plugins ? await Registry.EvaluateAsync(step.ProviderId, context, step.Params, token).ConfigureAwait(false)
                         : Registry.Evaluate(step.ProviderId, context, step.Params);
                 }
                 catch (Exception ex) when (!token.IsCancellationRequested)
@@ -219,33 +272,67 @@ public sealed class RuleEngine(IEnumerable<Rule>? rules = null, ProviderRegistry
                     log?.Warn($"Rule condition skipped ({ex.GetType().Name})");
                     condition = false;
                 }
+                finally { drainBridgeEffects?.Invoke(effects); }
                 if (condition == all) continue;
                 matched = !all;
                 break;
             }
             if (!matched) continue;
-            skip |= rule.SkipTopicDefaults;
+            // "Instead" without actions silences the topic. With actions, at least one has to work.
+            skip |= rule.SkipTopicDefaults && rule.Actions.Count == 0;
             foreach (var step in rule.Actions)
             {
                 token.ThrowIfCancellationRequested();
+                if (step.ProviderId == "builtin.publish" && suppressedPublishSteps?.Contains(step.Id) == true) continue;
+                var before = effects.Count;
+                var sends = bridgeSendCount?.Invoke() ?? 0;
+                ActionOutput? result = null;
                 try
                 {
-                    var result = plugins ? await Registry.RunAsync(step.ProviderId, context, step.Params, token)
+                    result = plugins ? await Registry.RunAsync(step.ProviderId, context, step.Params, token).ConfigureAwait(false)
                         : Registry.Run(step.ProviderId, context, step.Params);
-                    effects.AddRange(result.Effects);
-                    skip |= result.SuppressDefaults;
                 }
                 catch (Exception ex) when (!token.IsCancellationRequested)
                 { log?.Warn($"Rule action skipped ({ex.GetType().Name})"); }
+                finally { drainBridgeEffects?.Invoke(effects); }
+
+                if (result is null) continue;
+                foreach (var effect in result.Effects)
+                    effects.Add(effect is Effect.RunCommand command ? command with { RuleKey = PlanKey(rule) } : effect);
+                var worked = effects.Count > before || (bridgeSendCount?.Invoke() ?? 0) > sends;
+                skip |= result.SuppressDefaults || rule.SkipTopicDefaults && worked;
             }
         }
         return new(effects, skip);
     }
 
+    internal static string PlanKey(Rule rule)
+    {
+        var plan = JsonSerializer.SerializeToNode(rule, Json.Compact)!.AsObject();
+        plan.Remove("name");
+        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(plan, Json.Compact)));
+    }
 }
 
 public static class RuleParams
 {
+    public static void ArchiveUnknown(ExtensibleConfig owner, string providerId, IReadOnlyDictionary<string, JsonElement> values,
+        IReadOnlyList<ParamSpec>? declared)
+    {
+        var unknown = values.Where(pair => declared?.Any(spec => spec.Key == pair.Key) != true).ToArray();
+        if (unknown.Length == 0) return;
+        const string key = "paramsByProvider";
+        owner.Extra ??= [];
+        var archive = owner.Extra.GetValueOrDefault(key).ValueKind == JsonValueKind.Object
+            ? owner.Extra[key].EnumerateObject().ToDictionary(pair => pair.Name, pair => pair.Value) : [];
+        var old = archive.GetValueOrDefault(providerId);
+        var kept = old.ValueKind == JsonValueKind.Object
+            ? old.EnumerateObject().ToDictionary(pair => pair.Name, pair => pair.Value) : [];
+        foreach (var (name, value) in unknown) kept[name] = value;
+        archive[providerId] = JsonSerializer.SerializeToElement(kept);
+        owner.Extra[key] = JsonSerializer.SerializeToElement(archive);
+    }
+
     public static string? String(this IReadOnlyDictionary<string, JsonElement> p, string key)
     {
         var value = p.GetValueOrDefault(key);

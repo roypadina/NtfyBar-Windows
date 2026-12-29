@@ -29,8 +29,8 @@ public static class PluginPermissions
 
 public sealed record PluginManifest
 {
-    public sealed record AuthorInfo(string Name, string? Url);
-    public sealed record PopupInfo(string Engine);
+    public sealed record AuthorInfo([property: JsonRequired] string Name, string? Url = null);
+    public sealed record PopupInfo([property: JsonRequired] string Engine);
     public sealed record Provider(
         [property: JsonRequired] string Id, [property: JsonRequired] string Kind,
         [property: JsonRequired] string Name, [property: JsonRequired] string Description,
@@ -71,7 +71,11 @@ public sealed record PluginManifest
         && name[0] != '.' && name[^1] != '.' && Matches(name, @"\A[A-Za-z0-9_.-]+\z")
         && !Regex.IsMatch(name.Split('.')[0], @"\A(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    internal bool Reserved => Id.StartsWith("com.ntfybar.", StringComparison.Ordinal)
+    internal static bool ReservedId(string id) => id == "com.ntfybar" || id.StartsWith("com.ntfybar.", StringComparison.Ordinal);
+    internal static bool NestedIds(string first, string second) =>
+        first.StartsWith(second + ".", StringComparison.Ordinal) || second.StartsWith(first + ".", StringComparison.Ordinal);
+
+    internal bool Reserved => ReservedId(Id)
         || Name.Contains("ntfybar", StringComparison.OrdinalIgnoreCase)
         || Author?.Name.Contains("ntfybar", StringComparison.OrdinalIgnoreCase) == true;
 
@@ -81,10 +85,15 @@ public sealed record PluginManifest
         if (!ValidId(Id)) errors.Add("id must be reverse-DNS, lowercase (e.g. com.example.my-plugin)");
         if (folder is not null && folder != Id) errors.Add("folder name must equal the id");
         if (!RequiredText(Name, 60)) errors.Add("name is required (≤60 characters)");
-        if (!RequiredText(Version, 30)) errors.Add("version is required");
+        if (!TryVersion(Version, out _)) errors.Add("version must contain 2–4 nonnegative integer components");
         if (!RequiredText(Description, 120)) errors.Add("description is required (≤120 characters)");
         if (ApiVersion != 1) errors.Add("apiVersion must be 1");
-        if (MinAppVersion is { } min && CompareVersions(min, appVersion) > 0) errors.Add($"needs NtfyBar {min} or later");
+        if (MinAppVersion is { } min)
+        {
+            if (!TryVersion(min, out _)) errors.Add("minAppVersion is invalid");
+            else if (CompareVersions(min, appVersion) > 0) errors.Add($"needs NtfyBar {min} or later");
+        }
+        if (Author is { } author && !RequiredText(author.Name, 120)) errors.Add("author.name is required");
         if (!Entry.EndsWith(".js", StringComparison.Ordinal) || !Files.Contains(Entry))
             errors.Add("entry must be a .js file listed in files");
         if (!Files.Contains("plugin.json")) errors.Add("files must list plugin.json");
@@ -119,9 +128,12 @@ public sealed record PluginManifest
         if (!RequiredText(p.Name, 60)) return "name is required";
         if (!RequiredText(p.Description, 120)) return "description is required (≤120 characters)";
         if (!Identifier(p.Function)) return "function must be a JavaScript identifier";
+        var keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var param in p.Parameters ?? [])
         {
             if (param is null || !Identifier(param.Key) || param.Label is null) return "param key must be an identifier";
+            if (!keys.Add(param.Key)) return $"duplicate param {param.Key}";
+            if (!Enum.IsDefined(param.Kind)) return $"param {param.Key}: unknown kind";
             if (param.Kind == ParamKind.Choice && (param.Choices is not { Count: >= 2 and <= 20 } choices
                 || choices.Distinct().Count() != choices.Count || choices.Any(c => !Matches(c, @"\A[A-Za-z0-9_-]{1,40}\z"))))
                 return $"param {param.Key}: choice needs 2–20 unique choices made of letters, digits, _ or -";
@@ -129,17 +141,21 @@ public sealed record PluginManifest
         return null;
     }
 
+    public static bool TryVersion(string? text, out System.Version version)
+    {
+        version = null!;
+        if (text is not { Length: <= 30 } ||
+            !Matches(text, @"\A(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){1,3}\z") ||
+            !System.Version.TryParse(text, out var parsed)) return false;
+        version = new(parsed.Major, parsed.Minor, Math.Max(0, parsed.Build), Math.Max(0, parsed.Revision));
+        return true;
+    }
+
     public static int CompareVersions(string a, string b)
     {
-        var left = a.Split('.', StringSplitOptions.RemoveEmptyEntries);
-        var right = b.Split('.', StringSplitOptions.RemoveEmptyEntries);
-        for (var i = 0; i < Math.Max(left.Length, right.Length); i++)
-        {
-            _ = int.TryParse(left.ElementAtOrDefault(i), out var x);
-            _ = int.TryParse(right.ElementAtOrDefault(i), out var y);
-            if (x != y) return x.CompareTo(y);
-        }
-        return 0;
+        if (!TryVersion(a, out var left) || !TryVersion(b, out var right))
+            throw new IOException("Invalid plugin version.");
+        return left.CompareTo(right);
     }
 
     private static bool RequiredText(string? text, int cap) => text is not null && text.Length <= cap && !string.IsNullOrWhiteSpace(text);

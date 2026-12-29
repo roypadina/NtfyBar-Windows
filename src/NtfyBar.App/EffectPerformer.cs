@@ -11,7 +11,7 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
 
     public void Perform(IReadOnlyList<Effect> effects, bool preview = false)
     {
-        if (model.IsEnding) return;
+        if (!model.CanPerformEffects) return;
         var ownSound = effects.OfType<Effect.PlaySound>().Any(e => Sounds.Exists(e.Name));
         var downloads = effects.OfType<Effect.Attachment>().Select(e => e.Message.Key).ToHashSet();
         var savedNotices = effects.OfType<Effect.Notify>().Where(e => e.Message.Message.Kind is ClipKind.Image or ClipKind.File)
@@ -28,9 +28,14 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
                     var content = PopupContent.ForMessage(request);
                     Show(preview ? Preview(content) : content, count: !preview);
                     break;
-                case Effect.PluginPopup(var pluginContent):
-                    if (model.Engine.Plugins?.CanShow(pluginContent) == true)
+                case Effect.PluginPopup(var pluginContent) plugin:
+                    if (model.Engine.Plugins?.CanShow(pluginContent) == true && (preview || model.Engine.CanUsePopup(pluginContent)))
                         Show(preview ? Preview(pluginContent) : pluginContent, count: !preview);
+                    else if (plugin.Fallback is { } fallback)
+                    {
+                        var ordinary = PopupContent.ForMessage(fallback);
+                        Show(preview ? Preview(ordinary) : ordinary, count: !preview);
+                    }
                     break;
                 case Effect.PlaySound(var name):
                     model.PlaySound(name);
@@ -44,21 +49,28 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
                 case Effect.FloodNotification(_, var label) when !preview:
                     Post(NotificationText.Flood(label), history: true);
                     break;
-                case Effect.Copy(var value) when !preview:
-                    model.CopyText(value);
+                case Effect.Copy copy when !preview:
+                    model.CopyAutomatically(copy.ArrivalOrder, () => model.CopyText(copy.Text));
                     break;
-                case Effect.Attachment(var item, var after) when !preview:
-                    model.TrackDownload(Attachment(item, after, savedNotices.Contains(item.Key), ownSound));
+                case Effect.Attachment attachment when !preview:
+                    var delivery = attachment.DeliveryId is not null ? attachment : attachment with
+                    {
+                        NotifyWhenSaved = savedNotices.Contains(attachment.Message.Key),
+                        Silent = ownSound,
+                    };
+                    model.TrackDownload(model.Engine.PerformDeliveryAttachmentAsync(delivery,
+                        () => Attachment(delivery.Message, delivery.CopyAfterSec, delivery.NotifyWhenSaved, delivery.Silent)));
                     break;
-                case Effect.RunCommand(var settings, var message, var label, var output) when !preview:
-                    model.Engine.RunCommand(settings, message,
-                        reason => Post(new($"Command failed · {label}", reason)),
-                        output is null ? null : result =>
+                case Effect.RunCommand command when !preview:
+                    model.Engine.RunDeliveryCommand(command,
+                        reason => Post(new($"Command failed · {command.Label}", reason)),
+                        result =>
                         {
-                            if (model.IsEnding) return;
-                            var outcome = output.Result(result, message, label);
-                            if (outcome.Copy is { } text) model.CopyText(text);
-                            if (outcome.Notification is { } note && !model.AlertsMuted(message.TopicId)) Post(note);
+                            if (!model.CanPerformEffects || command.Output is null) return;
+                            var outcome = command.Output.Result(result, command.Message, command.Label);
+                            if (outcome.Copy is { } text)
+                                model.CopyAutomatically(command.Message.ArrivalOrder, () => model.CopyText(text));
+                            if (outcome.Notification is { } note && !model.AlertsMuted(command.Message.TopicId)) Post(note);
                         });
                     break;
                 case Effect.OpenUrl(var url) when !preview:
@@ -73,13 +85,14 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
 
     private static PopupContent Preview(PopupContent content) => content with
     {
-        TopicId = null, MessageId = null, Plugin = null,
-        Buttons = content.Buttons.Select(b => b with { Action = new PopupButtonAction.Dismiss(), Clears = true }).ToArray(),
+        TopicId = null, MessageId = null, Plugin = null, IsPreview = true,
+        Buttons = content.Buttons.Select(b => b.Action is PopupButtonAction.Open
+            ? b : b with { Action = new PopupButtonAction.Dismiss(), Clears = true }).ToArray(),
     };
 
     public void Show(PopupContent content, bool count = false)
     {
-        if (model.IsEnding) return;
+        if (!model.CanPerformEffects) return;
         var config = model.Engine.Config;
         popups.Show(content, config.AlertStyleFor(content.Urgency), config.GroupRows);
         if (count) model.Kit.Delivered();
@@ -87,7 +100,7 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
 
     private void Post(NotificationText text, bool silent = false, bool history = false)
     {
-        if (!model.IsEnding)
+        if (model.CanPerformEffects)
             model.PostToast(text.Title, Body(text), silent: silent, activation: history ? AppModel.HistoryAction : null);
     }
 
@@ -96,7 +109,7 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
 
     private bool Deliver(string title, string? body, IEnumerable<ToastButtonSpec>? buttons, string? tag = null, bool silent = false)
     {
-        if (model.IsEnding || !model.PostToast(title, body, buttons, tag, silent)) return false;
+        if (!model.CanPerformEffects || !model.PostToast(title, body, buttons, tag, silent)) return false;
         if (model.NotificationsAllowed != false) model.Kit.Delivered();
         return true;
     }
@@ -128,13 +141,13 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
         {
             if (await model.FetchTextAsync(item, quiet: !notify) is { } text && after is { } gap
                 && await model.WaitUntil(started.AddSeconds(gap)))
-                model.CopyText(text);
+                model.CopyAutomatically(item.ArrivalOrder, () => model.CopyText(text));
             return;
         }
-        if (await model.FetchFileAsync(item, quiet: !notify) is not { } path || model.IsEnding) return;
+        if (await model.FetchFileAsync(item, quiet: !notify) is not { } path || !model.CanPerformEffects) return;
         var copied = after is { } delay && await model.WaitUntil(started.AddSeconds(delay))
-            && model.CopyFile(path, item.Message.Kind == ClipKind.Image);
-        if (!notify || model.AlertsMuted(item.TopicId) || model.IsEnding) return;
+            && model.CopyAutomatically(item.ArrivalOrder, () => model.CopyFile(path, item.Message.Kind == ClipKind.Image));
+        if (!notify || model.AlertsMuted(item.TopicId) || !model.CanPerformEffects) return;
         var count = _burst.Add(DateTimeOffset.UtcNow);
         if (count == 1) _burstNumber++;
         var tag = $"files-{_burstNumber}";

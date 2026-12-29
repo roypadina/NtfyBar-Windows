@@ -100,12 +100,13 @@ public class HistoryPortTests(ITestOutputHelper output)
         var read = CoreCases.Item(other, "read", handling: Handling.OwnEcho);
         foreach (var row in new[] { deleted, attachment, read }) history.Insert(row);
         history.Delete(deleted);
+        var raw = attachment.Raw;
         store.SaveHistory(history.Snapshot().Data);
         Assert.DoesNotContain("invented long text", File.ReadAllText(store.RecentPath));
         var (items, markers) = store.ReadHistory(config)!.Value;
         var reopened = new RecentList(Retention.MaxCount, perTopic: true);
         reopened.Load(items, markers);
-        Assert.Equal((attachment.Raw, attachment.Body, attachment.Priority), (reopened.Find(topic.Id, "text")!.Raw, reopened.Find(topic.Id, "text")!.Body, reopened.Find(topic.Id, "text")!.Priority));
+        Assert.Equal((raw, attachment.Body, attachment.Priority), (reopened.Find(topic.Id, "text")!.Raw, reopened.Find(topic.Id, "text")!.Body, reopened.Find(topic.Id, "text")!.Priority));
         Assert.True(reopened.Find(other.Id, "read")!.Read);
         Assert.False(reopened.Insert(deleted));
         reopened.Restore(deleted);

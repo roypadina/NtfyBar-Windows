@@ -27,12 +27,17 @@ public sealed class StreamCursor
 
     // Old state.json had bare ids. New bookmarks distinguish the wire topic at the same second.
     public List<CursorId>? TopicIds { get; set; }
+    public List<string>? LegacyIds { get; set; }
     public sealed record CursorId(string Topic, string Id);
 
-    public bool HasSeen(NtfyMessage m) => m.Time == Time && (TopicIds is null
-        ? Ids.Contains(m.Id) : TopicIds.Contains(new(m.Topic, m.Id)));
+    public bool HasSeen(NtfyMessage m) => m.Time == Time && (TopicIds?.Contains(new(m.Topic, m.Id)) == true
+        || (TopicIds is null ? Ids : LegacyIds)?.Contains(m.Id) == true);
 
-    internal StreamCursor Copy() => new() { Time = Time, Ids = [.. Ids], TopicIds = TopicIds is null ? null : [.. TopicIds] };
+    internal StreamCursor Copy() => new()
+    {
+        Time = Time, Ids = [.. Ids], TopicIds = TopicIds is null ? null : [.. TopicIds],
+        LegacyIds = LegacyIds is null ? null : [.. LegacyIds],
+    };
 
     public void Advance(NtfyMessage m)
     {
@@ -41,12 +46,18 @@ public sealed class StreamCursor
             Time = m.Time;
             Ids = [m.Id];
             TopicIds = [new(m.Topic, m.Id)];
+            LegacyIds = null;
         }
         else if (m.Time == Time)
         {
+            if (TopicIds is null)
+            {
+                if (Ids.Count > 0) LegacyIds = [.. Ids];
+                TopicIds = [];
+            }
             if (!Ids.Contains(m.Id)) Ids.Add(m.Id);
             var identity = new CursorId(m.Topic, m.Id);
-            if (TopicIds is not null && !TopicIds.Contains(identity)) TopicIds.Add(identity);
+            if (!TopicIds.Contains(identity)) TopicIds.Add(identity);
         }
     }
 }
@@ -54,14 +65,17 @@ public sealed class StreamCursor
 /// <summary>
 /// <c>config.json</c> + <c>state.json</c> in one directory (default <c>%APPDATA%\NtfyBar</c>).
 /// Writes are atomic (temp file + rename). <c>auth.pass</c> and <c>auth.token</c> are stored as
-/// <c>dpapi:&lt;base64&gt;</c> when a protector is given; plain values found on disk are accepted
-/// and get protected on the next save.
+/// <c>dpapi:2:&lt;base64&gt;</c> when a protector is given, together with the server address they belong to:
+/// an address changed in the file gets no sign-in. Plain values and the older <c>dpapi:&lt;base64&gt;</c> are
+/// accepted and rewritten on the next save.
 /// </summary>
 public sealed class ConfigStore(string? directory = null, ISecretProtector? protector = null, ILog? log = null)
 {
     public const string SecretPrefix = "dpapi:";
+    private const string BoundPrefix = SecretPrefix + "2:";
 
     private readonly ILog _log = log ?? NullLog.Instance;
+    private bool _unreadableRecent, _unreadableState;
 
     public string Directory { get; } = directory ?? DefaultDirectory;
     public string ConfigPath => Path.Combine(Directory, "config.json");
@@ -77,38 +91,53 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
     /// Missing file → defaults. Unreadable or invalid JSON → null: the caller keeps its last good
     /// config, and the file is left untouched for the user to fix.
     /// </summary>
-    public AppConfig? LoadConfig()
+    public AppConfig? LoadConfig() => ReadSettings(ConfigPath, DecodeConfig);
+
+    internal AppConfig? DecodeConfig(byte[]? bytes)
     {
-        if (!File.Exists(ConfigPath)) return new AppConfig();
+        PlainSecretFound = false;
+        if (bytes is null) return new AppConfig();
         AppConfig config;
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(ConfigPath));
+            using var doc = ParseSettings(bytes);
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
             {
                 _log.Error("config.json is not a JSON object; keeping the last good config");
                 return null;
             }
-            config = AppConfig.FromJson(doc.RootElement);
+            var root = doc.RootElement;
+            if (root.Field("servers").ValueKind != JsonValueKind.Array || root.Field("topics").ValueKind != JsonValueKind.Array)
+                throw new JsonException("servers and topics must be arrays");
+            if (root.Field("servers").EnumerateArray().Concat(root.Field("topics").EnumerateArray())
+                .Any(entry => entry.Get("id", Guid.Empty) == Guid.Empty))
+                throw new JsonException("Each server and topic needs an id");
+            config = AppConfig.FromJson(root);
+            if (config.Servers.Any(server => server.BaseUri is null))
+                throw new JsonException("A server entry needs a valid HTTP or HTTPS address");
+            if (config.Topics.Any(topic => topic.ServerId == Guid.Empty || !TopicConfig.IsValidTopicName(topic.Topic)))
+                throw new JsonException("A topic entry needs a valid server id and topic name");
         }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
         {
             _log.Error($"config.json unreadable ({e.GetType().Name}); keeping the last good config");
             return null;
         }
-        PlainSecretFound = protector is not null && config.Servers.Any(s => new[] { s.Auth.Pass, s.Auth.Token }.Any(v => v is { Length: > 0 } && !v.StartsWith(SecretPrefix, StringComparison.Ordinal)));
         foreach (var s in config.Servers)
         {
-            s.Auth.Pass = Reveal(s.Auth.Pass);
-            s.Auth.Token = Reveal(s.Auth.Token);
+            s.Auth.Pass = Reveal(s.Auth.Pass, s.Url);
+            s.Auth.Token = Reveal(s.Auth.Token, s.Url);
         }
         return config;
     }
 
-    /// <summary>The last <see cref="LoadConfig"/> met a password or token somebody wrote into the file by hand: save it again soon.</summary>
+    /// <summary>The last <see cref="LoadConfig"/> met a password or token that is not yet encrypted with its address: save it again soon.</summary>
     public bool PlainSecretFound { get; private set; }
 
-    public void SaveConfig(AppConfig config, bool preserveInvalid = false)
+    public void SaveConfig(AppConfig config, bool preserveInvalid = false) =>
+        SaveConfigRevision(config, preserveInvalid, beforeCommit: null);
+
+    internal byte[] SaveConfigRevision(AppConfig config, bool preserveInvalid, Action? beforeCommit)
     {
         var node = JsonSerializer.SerializeToNode(config, Json.ConfigOptions)!;
         foreach (var server in node["servers"]!.AsArray())
@@ -116,40 +145,123 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
             if (server?["auth"] is not JsonObject auth) continue;
             foreach (var key in new[] { "pass", "token" })
                 if (auth[key]?.GetValue<string>() is { Length: > 0 } value)
-                    auth[key] = Hide(value);
+                    auth[key] = Hide(value, server["url"]?.GetValue<string>());
         }
-        WriteAtomic(ConfigPath, node.ToJsonString(Json.ConfigOptions), preserveInvalid);
+        var bytes = Encoding.UTF8.GetBytes(node.ToJsonString(Json.ConfigOptions));
+        WriteAtomic(ConfigPath, bytes, preserveInvalid, beforeCommit);
+        return bytes;
     }
 
-    /// <summary>Server id → cursor. Missing or broken file → empty (it is only a cache).</summary>
+    /// <summary>Server id → cursor. Damaged entries are skipped.</summary>
     public Dictionary<Guid, StreamCursor> LoadState()
     {
         try
         {
-            if (File.Exists(StatePath))
-                return JsonSerializer.Deserialize<Dictionary<Guid, StreamCursor>>(File.ReadAllText(StatePath), Json.Options) ?? [];
+            using var doc = JsonDocument.Parse(File.ReadAllText(StatePath));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) throw new JsonException();
+            Dictionary<Guid, StreamCursor> state = [];
+            foreach (var entry in doc.RootElement.EnumerateObject())
+            {
+                var value = entry.Value;
+                var time = value.Get<long?>("time", null);
+                if (!Guid.TryParse(entry.Name, out var id) || id == Guid.Empty || !ValidTime(time)
+                    || value.Field("ids").ValueKind != JsonValueKind.Array
+                    || value.Field("topicIds").ValueKind is not (JsonValueKind.Array or JsonValueKind.Null or JsonValueKind.Undefined))
+                    continue;
+                var ids = ReadEntries<string>(value.Field("ids"), UsableId);
+                var qualified = value.Field("topicIds").ValueKind == JsonValueKind.Array
+                    ? ReadEntries<StreamCursor.CursorId>(value.Field("topicIds"), i => TopicConfig.IsValidTopicName(i.Topic) && UsableId(i.Id)) : null;
+                var legacy = value.Field("legacyIds").ValueKind == JsonValueKind.Array
+                    ? ReadEntries<string>(value.Field("legacyIds"), UsableId)
+                    : qualified is null ? [] : ids.Except(qualified.Select(i => i.Id), StringComparer.Ordinal).ToList();
+                state[id] = new() { Time = time!.Value, Ids = ids, TopicIds = qualified, LegacyIds = legacy.Count == 0 ? null : legacy };
+            }
+            return state;
         }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
         {
             _log.Warn($"state.json unreadable ({e.GetType().Name}); starting without a since cursor");
+            _unreadableState = !TryArchive(StatePath);
         }
         return [];
     }
 
-    public void SaveState(IReadOnlyDictionary<Guid, StreamCursor> state) =>
-        WriteAtomic(StatePath, JsonSerializer.Serialize(state, Json.Options));
+    public void SaveState(IReadOnlyDictionary<Guid, StreamCursor> state) => SaveState(state, null);
 
-    public RulesFile? LoadRules()
+    internal void SaveState(IReadOnlyDictionary<Guid, StreamCursor> state, Action? beforeCommit)
     {
-        if (!File.Exists(RulesPath)) return new();
+        if (_unreadableState) Archive(StatePath);
+        _unreadableState = false;
+        WriteAtomic(StatePath, JsonSerializer.SerializeToUtf8Bytes(state, Json.Options), beforeCommit: beforeCommit);
+    }
+
+    internal void ArchiveDeliveryState()
+    {
+        if (Size(RecentPath) == 0 && Size(StatePath) == 0) return;
+        Archive(RecentPath);
+        Archive(StatePath);
+
+        static long Size(string path)
+        {
+            try { return new FileInfo(path).Length; }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return 0; }
+        }
+    }
+
+    private bool TryArchive(string path)
+    {
+        try { Archive(path); return true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log.Warn($"{Path.GetFileName(path)} could not be set aside ({ex.GetType().Name})");
+            return false;
+        }
+    }
+
+    private void Archive(string path)
+    {
+        var backup = $"{path}.{DateTimeOffset.UtcNow:yyyyMMdd-HHmmssfff}-{Guid.NewGuid():N}.bak";
+        try { File.Move(path, backup); }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return; }
+        _log.Warn($"{Path.GetFileName(path)} was set aside as {Path.GetFileName(backup)}");
+    }
+
+    public RulesFile? LoadRules() => ReadSettings(RulesPath, DecodeRules);
+
+    internal RulesFile? DecodeRules(byte[]? bytes)
+    {
+        if (bytes is null) return new();
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(RulesPath));
+            using var doc = ParseSettings(bytes);
             return doc.RootElement.ValueKind == JsonValueKind.Object ? RulesFile.FromJson(doc.RootElement) : null;
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
             _log.Warn($"rules.json unreadable ({ex.GetType().Name}); keeping the last good rules");
+            return null;
+        }
+    }
+
+    private static JsonDocument ParseSettings(byte[] bytes)
+    {
+        using var reader = new StreamReader(new MemoryStream(bytes), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return JsonDocument.Parse(reader.ReadToEnd());
+    }
+
+    internal static byte[]? ReadSettingsBytes(string path)
+    {
+        try { return File.ReadAllBytes(path); }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return null; }
+    }
+
+    private T? ReadSettings<T>(string path, Func<byte[]?, T?> decode) where T : class
+    {
+        try { return decode(ReadSettingsBytes(path)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log.Warn($"{Path.GetFileName(path)} unreadable ({ex.GetType().Name}); keeping the last good settings");
             return null;
         }
     }
@@ -163,52 +275,115 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
     }
 
     public void SaveRules(RulesFile rules, bool preserveInvalid = false) =>
-        WriteAtomic(RulesPath, JsonSerializer.Serialize(rules, Json.ConfigOptions), preserveInvalid);
+        SaveRulesRevision(rules, preserveInvalid, beforeCommit: null);
+
+    internal byte[] SaveRulesRevision(RulesFile rules, bool preserveInvalid, Action? beforeCommit)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(rules, Json.ConfigOptions);
+        WriteAtomic(RulesPath, bytes, preserveInvalid, beforeCommit);
+        return bytes;
+    }
 
     /// <summary>Newest first, with current topic labels. Accepts the original recent.dat array.</summary>
     public List<RecentItem> LoadRecent(AppConfig config) => ReadHistory(config)?.Items ?? [];
 
-    internal (List<RecentItem> Items, List<DeletedRecent> Deleted)? ReadHistory(AppConfig config)
+    internal readonly record struct LoadedHistory(List<RecentItem> Items, List<DeletedRecent> Deleted,
+        List<StoredCommand> PendingCommands, List<StoredAttachment> PendingAttachments,
+        List<StoredDispatch> PendingDispatches, long ClipboardOrder)
+    {
+        public void Deconstruct(out List<RecentItem> items, out List<DeletedRecent> deleted) => (items, deleted) = (Items, Deleted);
+    }
+
+    internal LoadedHistory? ReadHistory(AppConfig config)
     {
         try
         {
             var bytes = File.ReadAllBytes(RecentPath);
             using var doc = JsonDocument.Parse(protector is null ? bytes : protector.Unprotect(bytes));
-            var stored = doc.RootElement.ValueKind == JsonValueKind.Array
-                ? new StoredHistory(doc.RootElement.Deserialize<List<StoredRecent>>(Json.Compact) ?? [], [])
-                : doc.RootElement.Deserialize<StoredHistory>(Json.Compact);
-            if (stored?.Items is null || stored.Deleted is null) return null;
-            return ([.. stored.Items.Where(r => r is not null).Select(r => r.ToItem(config)).OfType<RecentItem>()],
-                [.. stored.Deleted.Where(d => d is not null && config.Topic(d.TopicId) is not null)]);
+            var root = doc.RootElement;
+            var legacy = root.ValueKind == JsonValueKind.Array;
+            var items = legacy ? root : root.Field("items");
+            var deleted = root.Field("deleted");
+            if (items.ValueKind != JsonValueKind.Array || !legacy && deleted.ValueKind != JsonValueKind.Array)
+                throw new JsonException();
+            return new([.. ReadEntries<StoredRecent>(items, ValidRow).Select(r => r.ToItem(config)).OfType<RecentItem>()],
+                ReadEntries<DeletedRecent>(deleted, d => UsableId(d.Id) && ValidTime(d.Time) && config.Topic(d.TopicId) is not null),
+                ReadEntries<StoredCommand>(root.Field("pendingCommands"), c => c.Id != Guid.Empty
+                    && !string.IsNullOrWhiteSpace(c.Settings?.Command) && ValidRow(c.Message)),
+                ReadEntries<StoredAttachment>(root.Field("pendingAttachments"), a => a.Id != Guid.Empty && ValidRow(a.Message)),
+                ReadEntries<StoredDispatch>(root.Field("pendingDispatches"), p => ValidRow(p.Message)), root.Get("clipboardOrder", 0L));
         }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return null; }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or CryptographicException or NotSupportedException)
         {
-            if (e is not FileNotFoundException and not DirectoryNotFoundException)
-                _log.Warn($"recent.dat unreadable ({e.GetType().Name}); starting without earlier messages");
+            _log.Warn($"recent.dat unreadable ({e.GetType().Name}); starting without earlier messages");
+            _unreadableRecent = !TryArchive(RecentPath);
             return null;
         }
     }
 
+    private static List<T> ReadEntries<T>(JsonElement array, Func<T, bool> valid) where T : class
+    {
+        var result = new List<T>();
+        if (array.ValueKind != JsonValueKind.Array) return result;
+        foreach (var element in array.EnumerateArray())
+        {
+            try
+            {
+                if (element.Deserialize<T>(Json.Compact) is { } entry && valid(entry)) result.Add(entry);
+            }
+            catch (JsonException) { }
+        }
+        return result;
+    }
+
+    private static bool UsableId(string? id) => !string.IsNullOrWhiteSpace(id);
+    private static bool ValidTime(long? time) => time is >= -62135596800 and <= 253402300799;
+    private static bool ValidRow(StoredRecent? row) => row is { TopicId: var topic, ServerId: var server, Message: { } message }
+        && topic != Guid.Empty && server != Guid.Empty && UsableId(message.Id) && message.Event == "message"
+        && TopicConfig.IsValidTopicName(message.Topic) && ValidTime(message.Time)
+        && Enum.IsDefined(row.Kind) && Enum.IsDefined(row.Handling)
+        && message.Tags is not null && message.Actions is not null && message.Actions.All(a => a?.Action is not null && a.Label is not null);
+
     public void SaveRecent(IEnumerable<RecentItem> items) =>
         WriteProtectedHistory(JsonSerializer.SerializeToUtf8Bytes(items.Select(StoredRecent.From).ToList(), Json.Compact));
 
-    internal void SaveHistory(StoredHistory history) =>
-        WriteProtectedHistory(JsonSerializer.SerializeToUtf8Bytes(history, Json.Compact));
+    internal void SaveHistory(StoredHistory history, Action? beforeCommit = null) =>
+        WriteProtectedHistory(JsonSerializer.SerializeToUtf8Bytes(history, Json.Compact), beforeCommit);
 
-    private void WriteProtectedHistory(byte[] bytes) =>
-        WriteAtomic(RecentPath, protector is null ? bytes : protector.Protect(bytes));
+    private void WriteProtectedHistory(byte[] bytes, Action? beforeCommit = null)
+    {
+        if (_unreadableRecent) Archive(RecentPath);
+        _unreadableRecent = false;
+        WriteAtomic(RecentPath, protector is null ? bytes : protector.Protect(bytes), beforeCommit: beforeCommit);
+    }
 
-    private string Hide(string plain) =>
+    private string Hide(string plain, string? url) =>
         protector is null || plain.StartsWith(SecretPrefix, StringComparison.Ordinal)
             ? plain
-            : SecretPrefix + Convert.ToBase64String(protector.Protect(Encoding.UTF8.GetBytes(plain)));
+            : BoundPrefix + Convert.ToBase64String(protector.Protect(Encoding.UTF8.GetBytes(Origin(url) + "\n" + plain)));
 
-    private string? Reveal(string? stored)
+    private string? Reveal(string? stored, string url)
     {
-        if (protector is null || stored is null || !stored.StartsWith(SecretPrefix, StringComparison.Ordinal)) return stored;
+        if (protector is null || string.IsNullOrEmpty(stored)) return stored;
+        if (!stored.StartsWith(SecretPrefix, StringComparison.Ordinal))
+        {
+            PlainSecretFound = true;
+            return stored;
+        }
         try
         {
-            return Encoding.UTF8.GetString(protector.Unprotect(Convert.FromBase64String(stored[SecretPrefix.Length..])));
+            var bound = stored.StartsWith(BoundPrefix, StringComparison.Ordinal);
+            var plain = Encoding.UTF8.GetString(protector.Unprotect(Convert.FromBase64String(stored[(bound ? BoundPrefix : SecretPrefix).Length..])));
+            if (!bound)
+            {
+                PlainSecretFound = true;
+                return plain;
+            }
+            var end = plain.IndexOf('\n');
+            if (end >= 0 && plain[..end] == Origin(url)) return plain[(end + 1)..];
+            _log.Error("a server address changed outside Settings; enter its sign-in again in Settings");
+            return "";
         }
         catch (Exception e) when (e is FormatException or CryptographicException)
         {
@@ -217,10 +392,10 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
         }
     }
 
-    private void WriteAtomic(string path, string text, bool preserveInvalid = false) =>
-        WriteAtomic(path, new UTF8Encoding(false).GetBytes(text), preserveInvalid);
+    private static string Origin(string? url) =>
+        ServerConfig.ValidatedUri(url) is { } uri ? $"{uri.Scheme}://{uri.IdnHost}:{uri.Port}" : "";
 
-    private void WriteAtomic(string path, byte[] bytes, bool preserveInvalid = false)
+    private void WriteAtomic(string path, byte[] bytes, bool preserveInvalid = false, Action? beforeCommit = null)
     {
         System.IO.Directory.CreateDirectory(Directory);
         var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -231,6 +406,7 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
                 file.Write(bytes);
                 file.Flush(flushToDisk: true);
             }
+            beforeCommit?.Invoke();
             if (preserveInvalid && File.Exists(path)) File.Replace(tmp, path, path + ".invalid");
             else File.Move(tmp, path, overwrite: true);
         }

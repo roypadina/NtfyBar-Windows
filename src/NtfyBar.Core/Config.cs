@@ -51,24 +51,42 @@ public sealed class AppConfig : ExtensibleConfig
     public ServerConfig? Server(Guid id) => Servers.FirstOrDefault(s => s.Id == id);
     public TopicConfig? Topic(Guid id) => Topics.FirstOrDefault(t => t.Id == id);
 
+    internal TopicConfig? EnabledTarget(Guid id) => Topic(id) is { Enabled: true } topic && TopicConfig.IsValidTopicName(topic.Topic)
+        && Server(topic.ServerId) is { BaseUri: not null } server && server.Extra?.GetValueOrDefault("enabled").ValueKind != JsonValueKind.False
+        ? topic : null;
+
     /// <summary>Deep copy for editing (Settings form): change the copy, then pass it to <see cref="Engine.UpdateConfig"/>.</summary>
     public AppConfig Clone() => FromJson(JsonSerializer.SerializeToElement(this, Json.ConfigOptions));
 
     public static AppConfig FromJson(JsonElement o)
     {
-        var d = new AppConfig();
         var dir = o.Get("downloadDir", "");
+        var servers = o.ReadObjectList("servers", s =>
+        {
+            s.CheckId("id");
+            return ServerConfig.FromJson(s);
+        }, []);
+        var topics = o.ReadObjectList("topics", t =>
+        {
+            t.CheckId("id");
+            t.CheckId("serverId");
+            if (t.Field("id").ValueKind == JsonValueKind.Undefined && t.Field("topic").ValueKind == JsonValueKind.Undefined
+                && t.Field("label").ValueKind == JsonValueKind.Undefined) throw new JsonException("A topic entry needs an id, name or label");
+            return TopicConfig.FromJson(t);
+        }, []);
+        if (servers.Select(s => s.Id).Distinct().Count() != servers.Count || topics.Select(t => t.Id).Distinct().Count() != topics.Count)
+            throw new JsonException("Server and topic ids must be unique");
         return new AppConfig
         {
-            Servers = o.GetList("servers", ServerConfig.FromJson, d.Servers),
-            Topics = o.GetList("topics", TopicConfig.FromJson, []),
+            Servers = servers,
+            Topics = topics,
             Publish = PublishSettings.FromJson(o.Field("publish")),
             DownloadDir = string.IsNullOrWhiteSpace(dir) ? DefaultDownloadDir : dir,
             LaunchAtLogin = o.Get("launchAtLogin", true),
             DidRegisterLoginItem = o.Get("didRegisterLoginItem", false),
             QuietHours = QuietHours.FromJson(o.Field("quietHours")),
             Plugins = PluginSettings.FromJson(o.Field("plugins")),
-            AlertStyles = o.Get<Dictionary<string, JsonElement>>("alertStyles", []),
+            AlertStyles = o.ReadMap("alertStyles", v => v.Clone()),
             GroupRows = o.GetEnum("groupRows", GroupRows.ClickToExpand),
             BellOpens = o.GetEnum("bellOpens", BellOpens.Panel),
             SchemaVersion = o.Get("schemaVersion", 1),
@@ -104,7 +122,7 @@ public sealed class ServerConfig : ExtensibleConfig
     public static ServerConfig FromJson(JsonElement o) => new()
     {
         Id = o.Get("id", Guid.NewGuid()),
-        Url = o.Get("url", "https://ntfy.sh"),
+        Url = o.Get("url", ""),
         Auth = ServerAuth.FromJson(o.Field("auth")),
         Extra = o.Unknown("id", "url", "auth"),
     };
@@ -131,7 +149,7 @@ public sealed class ServerAuth : ExtensibleConfig
     [JsonIgnore]
     public string? HeaderValue => Type switch
     {
-        AuthTypes.Basic => "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes($"{User}:{Pass}")),
+        AuthTypes.Basic => string.IsNullOrEmpty(Pass) ? null : "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes($"{User}:{Pass}")),
         AuthTypes.Token => string.IsNullOrEmpty(Token) ? null : "Bearer " + Token,
         _ => null,
     };
@@ -252,6 +270,9 @@ public sealed partial class TopicConfig : ExtensibleConfig
     {
         var popup = o.Field("popup");
         var alerts = o.Field("alerts");
+        if (alerts.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Object)
+            || alerts.ObjectFields().Any(p => p.Name is "1" or "2" or "3" or "4" or "5" && p.Value.ValueKind != JsonValueKind.Object))
+            throw new JsonException("The priority alert bands must be objects");
         var bands = alerts.ValueKind == JsonValueKind.Undefined
             ? AlertBand.Expand(o.Get("notify", true), PopupSettings.FromJson(popup), o.Get<string?>("soundOverride", null))
             : alerts.ObjectMap(AlertBand.FromJson);

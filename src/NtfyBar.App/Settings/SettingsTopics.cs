@@ -8,6 +8,7 @@ namespace NtfyBar.App;
 /// <summary>A topic being edited. The draft belongs to the model, so closing Settings keeps it.</summary>
 internal sealed class TopicEdit(TopicConfig draft, bool isNew = false)
 {
+    public System.Text.Json.Nodes.JsonObject Original { get; } = SettingsMerge.Snapshot(draft);
     public TopicConfig Draft { get; } = draft;
     public SettingsTopicPlan Plan { get; } = new(draft);
     public bool IsNew { get; } = isNew;
@@ -21,8 +22,9 @@ internal sealed partial class SettingsWindow
     private UIElement Topics()
     {
         var edits = _model.Edits;
+        edits.PruneRemoved("Topics");
         var pending = edits.Topics.Values.FirstOrDefault(e => e.IsNew);
-        if (edits.Topic is not { } chosen || (Engine.Config.Topic(chosen) is null && pending?.Draft.Id != chosen))
+        if (edits.Topic is not { } chosen || (edits.TopicRemoved(chosen) && edits.Topics.GetValueOrDefault(chosen)?.Dirty != true))
             edits.Topic = pending?.Draft.Id ?? Engine.Config.Topics.FirstOrDefault()?.Id;
 
         var list = new PDList("Topics", id => { edits.Topic = Guid.Parse(id); _pages.Refresh(fromTop: true); },
@@ -31,6 +33,8 @@ internal sealed partial class SettingsWindow
             TopicPlanSummary(t), t.Enabled && !t.IsMuted(DateTimeOffset.Now) ? PDGlyph.Bell : PDGlyph.BellOff, !t.Enabled, Said: true))
             .Concat(pending is null ? [] : [new PDListItem($"{pending.Draft.Id}", pending.Draft.Label.Length > 0 ? pending.Draft.Label : "New topic", "Not saved yet", PDGlyph.Bell, Said: true)]), $"{edits.Topic}");
         FillList();
+        if (edits.Topic is { } removed && edits.TopicRemoved(removed))
+            return Beside(list, RemovedEditor("This topic was removed from config.json.", () => edits.Topics.Remove(removed)));
         return edits.Topic is { } id ? Beside(list, TopicEditor(id, FillList))
             : new PDEmpty("No topics yet", "Add a topic with +. Use the same topic name as in the ntfy app on your phone.", PDGlyph.Bell,
                 PDRole.News, new PDButton("Add a Topic", AddTopic, "Start listening to a topic", PDButtonKind.Filled));
@@ -59,7 +63,7 @@ internal sealed partial class SettingsWindow
     }
 
     private IEnumerable<Rule> RulesTouching(Guid id) =>
-        Engine.Rules.Rules.Where(r => r.TopicIds.Count == 0 || r.TopicIds.Contains(id));
+        Engine.Rules.Rules.Where(r => !r.InvalidScope && (r.TopicIds.Count == 0 || r.TopicIds.Contains(id)));
 
     private void AddTopic()
     {
@@ -90,8 +94,10 @@ internal sealed partial class SettingsWindow
     internal UIElement TopicEditor(Guid id, Action fillList)
     {
         var edits = _model.Edits;
-        if (!edits.Topics.TryGetValue(id, out var edit)) edits.Topics[id] = edit = new TopicEdit(Engine.Config.Topic(id)!.Copy());
+        if (!edits.Topics.TryGetValue(id, out var edit) || !edit.Dirty)
+            edits.Topics[id] = edit = new TopicEdit(Engine.Config.Topic(id)!.Copy());
         var draft = edit.Draft;
+        var shortcuts = new Dictionary<HotkeyAction, PDShortcut>();
         PDField name = null!, label = null!;
         PDButton test = null!;
         PDPicker<Guid> server = null!;
@@ -122,7 +128,7 @@ internal sealed partial class SettingsWindow
                 "Priorities 3, 2 and 1 will use the Default row; 5 and 4 will use the Urgent row. Nothing is saved until you click Save.", "Replace")),
             draft.PopsUpSomewhere ? TopicPopup(draft, Touch, Refresh) : null,
             TopicAlso(draft, Touch),
-            TopicShortcuts(draft, Touch),
+            TopicShortcuts(draft, Touch, shortcuts),
             rules.Length == 0 ? null : new PDGroup("Rules that also apply",
                 "Rules are exceptions: when a message matches, they add to this plan — or, marked Instead, replace it for that message. Edit them in Rules.", null,
                 [.. rules.Select(r => new PDLine(r.Name, control: H(6,
@@ -161,20 +167,30 @@ internal sealed partial class SettingsWindow
                 Reject(name, "You already subscribe to this topic on this server.");
                 return;
             }
-            if (string.IsNullOrWhiteSpace(copy.Command?.Command))
-            {
-                // A blank command with extension data still carries settings from a newer version.
-                copy.Command = copy.Command?.Extra is { Count: > 0 } ? copy.Command : null;
-            }
-            if (string.IsNullOrWhiteSpace(copy.RunLatestCommand)) copy.RunLatestCommand = null;
-            var hotkeyProblem = SettingsTopicPlan.Hotkeys(Engine.Config, copy).Problems.FirstOrDefault(p => p.Key.TopicId == id).Value;
-            if (hotkeyProblem is not null) { bar.Say(hotkeyProblem, PDRole.Fix); return; }
             var problem = _model.Update(c =>
             {
                 var at = c.Topics.FindIndex(t => t.Id == id);
-                if (at < 0) { c.Topics.Add(copy); return; }
-                (copy.MutedUntil, copy.InPanel) = (c.Topics[at].MutedUntil, c.Topics[at].InPanel);
-                c.Topics[at] = copy;
+                var latest = at < 0 ? null : c.Topics[at];
+                if (latest is null && !edit.IsNew) throw new IOException("This topic was removed from config.json.");
+                var merged = latest is null ? copy : TopicConfig.FromJson(SettingsMerge.Apply(edit.Original, copy, latest));
+                if (string.IsNullOrWhiteSpace(merged.Command?.Command) && merged.Command?.Extra is not { Count: > 0 })
+                    merged.Command = null;
+                if (string.IsNullOrWhiteSpace(merged.RunLatestCommand)) merged.RunLatestCommand = null;
+                if (c.Server(merged.ServerId) is null) throw new IOException("Choose a server.");
+                if (c.Topics.Any(t => t.Id != id && t.ServerId == merged.ServerId && t.Topic == merged.Topic))
+                    throw new IOException("You already subscribe to this topic on this server.");
+                var conflict = SettingsTopicPlan.Hotkeys(c, merged).Problems.FirstOrDefault(p => p.Key.TopicId == id);
+                if (conflict.Value is { } words)
+                {
+                    shortcuts[conflict.Key.Action].Problem = words;
+                    throw new IOException(words);
+                }
+                if (latest is null) c.Topics.Add(merged);
+                else
+                {
+                    (merged.MutedUntil, merged.InPanel) = (latest.MutedUntil, latest.InPanel);
+                    c.Topics[at] = merged;
+                }
             });
             if (problem.Length > 0) { bar.Say(problem, PDRole.Fix); return; }
             edits.Topics.Remove(id);

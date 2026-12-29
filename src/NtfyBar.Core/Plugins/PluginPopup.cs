@@ -92,7 +92,9 @@ internal sealed record PluginPopup(string Title, string Icon, PopupAccent Accent
         {
             Key = key ?? $"plugin-{pluginId}-{context.Topic.Id}-{context.Message.Id}",
             Header = $"{context.Label} · {name}", Date = DateTimeOffset.UtcNow, Title = Title, Icon = Icon, Accent = Accent,
-            Blocks = Blocks, Buttons = buttons, TimeoutSec = Timeout, Position = Position ?? context.Topic.Popup.Position,
+            Blocks = context.Preview ? Blocks.Select(b => b is PopupContent.TextBlock text
+                ? text with { Text = string.Concat(PopupText.Parse(text).Select(part => part.Text)), Markdown = false } : b).ToArray() : Blocks,
+            Buttons = context.Preview ? buttons.Select(b => b with { Action = new PopupAction.Dismiss() }).ToArray() : buttons, TimeoutSec = Timeout, Position = Position ?? context.Topic.Popup.Position,
             Level = Level ?? context.Topic.Popup.Level, TopicId = context.Topic.Id, MessageId = context.Message.Id,
             Plugin = new(pluginId, State, revision),
         };

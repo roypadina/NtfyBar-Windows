@@ -25,10 +25,11 @@ public class ConfigTests
     {
         using var dir = new TempDir();
         var sid = Guid.NewGuid();
+        var tid = Guid.NewGuid();
         File.WriteAllText(Path.Combine(dir.Path, "config.json"), $$"""
             {
-              "servers": [ {"id":"{{sid}}","url":"https://ntfy.example","auth":{"type":"weird"},"future":1}, 42 ],
-              "topics": [ {"serverId":"{{sid}}","topic":"example-topic","label":"Clipboard","notify":"yes","copyToClipboard":true,"popup":{"enabled":true} } ],
+              "servers": [ {"id":"{{sid}}","url":"https://ntfy.example","auth":{"type":"weird"},"future":1} ],
+              "topics": [ {"id":"{{tid}}","serverId":"{{sid}}","topic":"example-topic","label":"Clipboard","notify":"yes","copyToClipboard":true,"popup":{"enabled":true} } ],
               "publish": {"deviceTag":7,"title":"Desk","hotkey":"Win+V"},
               "downloadDir": "",
               "launchAtLogin": "maybe",
@@ -43,6 +44,7 @@ public class ConfigTests
         Assert.Equal("https://ntfy.example", s.Url);
         Assert.Equal(AuthTypes.None, s.Auth.Type);
         var t = Assert.Single(c.Topics);
+        Assert.Equal(tid, t.Id);
         Assert.Equal("Clipboard", t.Label);
         Assert.True(t.Notify, "wrong type falls back to the default");
         Assert.True(t.CopyToClipboard, "the field next to a broken one survives");
@@ -124,11 +126,49 @@ public class ConfigTests
     {
         using var dir = new TempDir();
         var store = new ConfigStore(dir.Path, new XorProtector());
-        File.WriteAllText(store.ConfigPath, """{"servers":[{"url":"https://ntfy.example","auth":{"type":"token","token":"tk_plain"}}]}""");
+        File.WriteAllText(store.ConfigPath, """{"servers":[{"id":"3c9cf849-b38c-4576-a308-851204075503","url":"https://ntfy.example","auth":{"type":"token","token":"tk_plain"}}],"topics":[]}""");
         var c = store.LoadConfig()!;
         Assert.Equal("Bearer tk_plain", c.Servers[0].Auth.HeaderValue);
         store.SaveConfig(c);
         Assert.DoesNotContain("tk_plain", File.ReadAllText(store.ConfigPath));
+    }
+
+    [Theory]
+    [InlineData("https://ntfy.example", "https://NTFY.example:443/", true)]
+    [InlineData("https://ntfy.example", "https://ntfy.example/sub", true)]
+    [InlineData("https://ntfy.example", "http://ntfy.example", false)]
+    [InlineData("https://ntfy.example", "https://ntfy.example:8443", false)]
+    [InlineData("https://ntfy.example", "https://other.example", false)]
+    public void SignInStaysWithTheAddressItWasSavedFor(string saved, string edited, bool kept)
+    {
+        foreach (var auth in new[] { ServerAuth.WithBasic("someone", "secret-pass"), ServerAuth.WithToken("tk_secret") })
+        {
+            using var dir = new TempDir();
+            var store = new ConfigStore(dir.Path, new XorProtector());
+            var c = new AppConfig { Servers = [new ServerConfig { Url = saved, Auth = auth }] };
+            store.SaveConfig(c);
+            File.WriteAllText(store.ConfigPath, File.ReadAllText(store.ConfigPath).Replace($"\"{saved}\"", $"\"{edited}\""));
+            var back = store.LoadConfig()!.Servers[0];
+            Assert.Equal(edited, back.Url);
+            Assert.Equal(kept ? auth.HeaderValue : null, back.Auth.HeaderValue);
+            Assert.False(store.PlainSecretFound);
+        }
+    }
+
+    [Fact]
+    public void AnOlderEncryptedSignInIsBoundToItsAddressOnTheNextSave()
+    {
+        using var dir = new TempDir();
+        var store = new ConfigStore(dir.Path, new XorProtector());
+        var old = "dpapi:" + Convert.ToBase64String(new XorProtector().Protect(System.Text.Encoding.UTF8.GetBytes("tk_old")));
+        File.WriteAllText(store.ConfigPath, """{"servers":[{"id":"3c9cf849-b38c-4576-a308-851204075503","url":"https://ntfy.example","auth":{"type":"token","token":"OLD"}}],"topics":[]}""".Replace("OLD", old));
+        var c = store.LoadConfig()!;
+        Assert.Equal("Bearer tk_old", c.Servers[0].Auth.HeaderValue);
+        Assert.True(store.PlainSecretFound);
+        store.SaveConfig(c);
+        Assert.DoesNotContain(old, File.ReadAllText(store.ConfigPath));
+        Assert.Equal("Bearer tk_old", store.LoadConfig()!.Servers[0].Auth.HeaderValue);
+        Assert.False(store.PlainSecretFound);
     }
 
     [Fact]
@@ -137,7 +177,7 @@ public class ConfigTests
         using var dir = new TempDir();
         var log = new CapturingLog();
         var store = new ConfigStore(dir.Path, new XorProtector(), log);
-        File.WriteAllText(store.ConfigPath, """{"servers":[{"url":"https://ntfy.example","auth":{"type":"basic","user":"u","pass":"dpapi:%%%"}}]}""");
+        File.WriteAllText(store.ConfigPath, """{"servers":[{"id":"3c9cf849-b38c-4576-a308-851204075503","url":"https://ntfy.example","auth":{"type":"basic","user":"u","pass":"dpapi:%%%"}}],"topics":[]}""");
         Assert.Equal("", store.LoadConfig()!.Servers[0].Auth.Pass);
         Assert.Contains(log.Lines, l => l.Contains("could not be decrypted"));
     }

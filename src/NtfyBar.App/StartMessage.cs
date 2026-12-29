@@ -7,7 +7,7 @@ using PadinaKit;
 
 namespace NtfyBar.App;
 
-internal sealed record StartRequest(StartOptions Options, string? ToastArguments = null);
+internal sealed record StartRequest(StartOptions Options, string? ToastArguments = null, Guid? ReceiptId = null);
 
 /// <summary>The kit accepts one line up to 16 KiB. Explorer can hand us a longer file list.</summary>
 internal sealed class StartMessage(string folder)
@@ -43,6 +43,38 @@ internal sealed class StartMessage(string folder)
     {
         if (TryReference(message, out var id)) Remove(FileFor(id));
     }
+
+    internal Guid RequestReceipt()
+    {
+        var id = Guid.NewGuid();
+        KitFiles.Write(ReceiptFile(id), []);
+        return id;
+    }
+
+    internal bool Accept(StartRequest request)
+    {
+        if (request.ReceiptId is not { } id) return true;
+        try
+        {
+            File.Move(ReceiptFile(id), ReceiptFile(id) + ".accepted");
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    internal bool WaitForReceipt(Guid id, TimeSpan limit)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var accepted = ReceiptFile(id) + ".accepted";
+        while (!File.Exists(accepted) && clock.Elapsed < limit) Thread.Sleep(25);
+        // Cancel before checking the result: the receiver either moved the file first or can no longer accept it.
+        Remove(ReceiptFile(id));
+        var received = File.Exists(accepted);
+        Remove(accepted);
+        return received;
+    }
+
+    private string ReceiptFile(Guid id) => Path.Combine(folder, id.ToString("N") + ".start-receipt");
 
     internal void Sweep()
     {

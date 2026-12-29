@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Jint;
@@ -17,7 +18,8 @@ public static class PluginHost
 
     public static int Run(Stream input, Stream output)
     {
-        var engines = new Dictionary<string, (long Revision, Runtime Runtime)>(StringComparer.Ordinal);
+        (string Id, long Revision, Runtime Runtime)? engine = null;
+        var hasRun = false;
         try
         {
             while (PluginWire.Read(input) is { } frame)
@@ -44,7 +46,9 @@ public static class PluginHost
                 if (!script.Null() && (script.ValueKind != JsonValueKind.String || !script.TryGetBytesFromBase64(out var bytes)
                     || bytes.Length > PluginManifest.MaxFileBytes)) return 2;
 
-                var loaded = !preview && engines.ContainsKey(id);
+                if (preview && hasRun) return 2;
+                hasRun = true;
+                var loaded = engine is not null;
                 try
                 {
                     Runtime runtime;
@@ -52,19 +56,20 @@ public static class PluginHost
                     {
                         if (loaded) return 2;
                         runtime = new Runtime(new UTF8Encoding(false, true).GetString(script.GetBytesFromBase64()), grants!, input, output);
-                        if (!preview) engines[id] = (revision, runtime);
+                        if (!preview) engine = (id, revision, runtime);
                         loaded = true;
                     }
                     else
                     {
-                        if (preview || !engines.TryGetValue(id, out var engine)
-                            || engine.Revision != revision || !engine.Runtime.Grants.SequenceEqual(grants)) return 2;
-                        runtime = engine.Runtime;
+                        if (preview || engine is not { } saved || saved.Id != id || saved.Revision != revision
+                            || !saved.Runtime.Grants.SequenceEqual(grants)) return 2;
+                        runtime = saved.Runtime;
                     }
                     var result = runtime.Run(turn, hook, mode, frame.Field("arguments"));
                     try { PluginSupervisor.ValidateResult(mode, result); }
                     catch (InvalidDataException) { throw new PluginResultException(); }
                     PluginWire.Write(output, new { type = "result", turn, result = (JsonElement?)result });
+                    if (preview) return 0;
                 }
                 catch (MissingHookException)
                 {
@@ -108,6 +113,8 @@ public static class PluginHost
         private readonly Stream _input, _output;
         private string? _turn;
         private int _calls, _attempts;
+        private TimeSpan _remaining;
+        private long _resumed;
 
         public string[] Grants { get; }
 
@@ -116,7 +123,6 @@ public static class PluginHost
             (_input, _output, Grants) = (input, output, grants);
             _engine = new(o =>
             {
-                o.TimeoutInterval(Budget);
                 o.Constraint(_deadline);
                 o.Constraints.RegexTimeout = TimeSpan.FromMilliseconds(850);
                 o.Constraints.PromiseTimeout = Budget;
@@ -136,10 +142,7 @@ public static class PluginHost
             _dispatch = _engine.Evaluate("""
                 ((global, apply, parse, stringify) => (name, input, mode) => {
                   const hook = global[name];
-                  if (typeof hook !== 'function') {
-                    if (mode === 'button') return;
-                    return null;
-                  }
+                  if (typeof hook !== 'function') return null;
                   const result = apply(hook, undefined, parse(input));
                   if (mode === 'condition') {
                     if (typeof result !== 'boolean') throw new TypeError('expected boolean');
@@ -174,7 +177,8 @@ public static class PluginHost
         {
             _calls = _attempts = 0;
             _turn = turn;
-            _deadline.Begin(Budget);
+            _remaining = Budget;
+            ResumeDeadline();
             try
             {
                 JsValue result;
@@ -217,8 +221,16 @@ public static class PluginHost
                     catch (PluginResultException) { throw Error("Invalid bridge argument"); }
                 }
                 var seq = ++_calls;
-                PluginWire.Write(_output, new { type = "call", turn, seq, method, args = items });
-                var reply = PluginWire.Read(_input) ?? throw new EndOfStreamException();
+                _deadline.Check();
+                _remaining -= Stopwatch.GetElapsedTime(_resumed);
+                _deadline.End();
+                JsonElement reply;
+                try
+                {
+                    PluginWire.Write(_output, new { type = "call", turn, seq, method, args = items });
+                    reply = PluginWire.Read(_input) ?? throw new EndOfStreamException();
+                }
+                finally { ResumeDeadline(); }
                 if (!reply.Fields("type", "turn", "seq", "ok", "value") || reply.Field("type").Text() != "reply"
                     || reply.Field("turn").Text() != turn
                     || reply.Field("seq").Number() != seq || reply.Field("ok").ValueKind is not (JsonValueKind.True or JsonValueKind.False))
@@ -228,6 +240,13 @@ public static class PluginHost
                 var value = reply.Field("value");
                 return value.ValueKind == JsonValueKind.Undefined ? JsValue.Undefined : _engine.Call(_parse, [value.GetRawText()]);
             }));
+
+        private void ResumeDeadline()
+        {
+            if (_remaining <= TimeSpan.Zero) throw new TimeoutException();
+            _resumed = Stopwatch.GetTimestamp();
+            _deadline.Begin(_remaining);
+        }
 
         private JavaScriptException Error(string message) => new(_engine.Intrinsics.Error, message);
 

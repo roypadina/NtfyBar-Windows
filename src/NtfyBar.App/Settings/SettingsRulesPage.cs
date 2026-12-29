@@ -8,6 +8,7 @@ namespace NtfyBar.App;
 
 internal sealed class RuleEdit(Rule draft, bool isNew = false)
 {
+    public System.Text.Json.Nodes.JsonObject Original { get; } = SettingsMerge.Snapshot(draft);
     public Rule Draft { get; } = draft;
     public bool IsNew { get; } = isNew;
     public bool Dirty { get; set; } = isNew;
@@ -21,14 +22,15 @@ internal sealed class RuleEdit(Rule draft, bool isNew = false)
 internal sealed partial class SettingsWindow
 {
     internal const string RulesIntro = "Rules are exceptions to a topic's plan: when a message matches, also do something — or do it instead. To change what a topic always does, edit the topic in Topics.";
-    private const string InsteadCaption = "For matching messages the topic's plan (notification, popup, sound, copy, download, command) is skipped; only the actions below run.";
+    private const string InsteadCaption = "If an action below works for a matching message, it replaces the topic's plan.";
     private const string AlsoCaption = "The topic's plan runs as usual, plus the actions below.";
 
     private UIElement Rules()
     {
         var edits = _model.Edits;
+        edits.PruneRemoved("Rules");
         var pending = edits.Rules.Values.FirstOrDefault(e => e.IsNew);
-        if (edits.Rule is not { } id || pending?.Draft.Id != id && !Engine.Rules.Rules.Any(r => r.Id == id))
+        if (edits.Rule is not { } id || (edits.RuleRemoved(id) && edits.Rules.GetValueOrDefault(id)?.Dirty != true))
             edits.Rule = pending?.Draft.Id ?? Engine.Rules.Rules.FirstOrDefault()?.Id;
 
         PDList list = null!;
@@ -48,6 +50,8 @@ internal sealed partial class SettingsWindow
             });
         list.End = H(4, up, down);
         FillList();
+        if (edits.Rule is { } removed && edits.RuleRemoved(removed))
+            return Beside(list, RemovedEditor("This rule was removed from rules.json.", () => edits.Rules.Remove(removed)));
         var editor = edits.Rule is { } chosen ? RuleEditor(chosen, FillList, () => RemoveRule(chosen, false))
             : new PDEmpty("No rules", RulesIntro, PDGlyph.Filter, PDRole.News);
         return Beside(list, Fill(editor, top: status));
@@ -70,7 +74,7 @@ internal sealed partial class SettingsWindow
 
         CheckBox EnabledBox(Rule rule)
         {
-            var box = new CheckBox { IsChecked = rule.Enabled }.Named($"Enable {rule.Name}");
+            var box = new CheckBox { IsChecked = rule.Enabled, IsEnabled = !rule.InvalidScope }.Named($"Enable {rule.Name}");
             var changing = false;
             box.Checked += (_, _) => Set(true);
             box.Unchecked += (_, _) => Set(false);
@@ -153,22 +157,18 @@ internal sealed partial class SettingsWindow
 
     private string RuleScope(Rule rule)
     {
+        if (rule.InvalidScope) return "Off · Invalid topic scope";
         var labels = rule.TopicIds.Select(id => Engine.Config.Topic(id)?.DisplayLabel ?? "Unknown topic").ToArray();
         var topics = labels.Length == 0 ? "Any topic" : string.Join(" · ", labels.Take(2)) + (labels.Length > 2 ? $" +{labels.Length - 2}" : "");
         return rule.SkipTopicDefaults ? "Instead · " + topics : topics;
     }
 
-    private string SaveRules(Action<List<Rule>> change)
-    {
-        var file = Engine.Rules.Clone();
-        change(file.Rules);
-        return _model.UpdateRules(file);
-    }
+    private string SaveRules(Action<List<Rule>> change) => _model.UpdateRules(file => change(file.Rules));
 
     private UIElement RuleEditor(Guid id, Action fillList, Action remove)
     {
         var drafts = _model.Edits.Rules;
-        if (!drafts.TryGetValue(id, out var edit))
+        if (!drafts.TryGetValue(id, out var edit) || !edit.Dirty)
             drafts[id] = edit = new RuleEdit(Engine.Rules.Clone().Rules.First(r => r.Id == id));
         var draft = edit.Draft;
         var registry = Engine.Dispatcher.Rules.Registry;
@@ -177,7 +177,8 @@ internal sealed partial class SettingsWindow
             edit.IsNew ? new PDButton("Cancel", () => RemoveRule(id, true), "Drop this new rule (Esc)") { IsCancel = true }
                        : new PDButton("Remove Rule…", remove, "Delete this rule"),
             new PDButton("Save", Save, "Save this rule (Enter)", PDButtonKind.Filled) { IsDefault = true });
-        if (edit.Dirty) bar.Say("Not saved yet");
+        if (draft.InvalidScope) bar.Say("Invalid topic scope. Choose the topics this rule should use.", PDRole.Fix);
+        else if (edit.Dirty) bar.Say("Not saved yet");
         var preview = new StackPanel();
         var name = new PDField("Rule name", draft.Name, s =>
         {
@@ -203,12 +204,20 @@ internal sealed partial class SettingsWindow
         void Save()
         {
             var copy = new RulesFile { Rules = [draft] }.Clone().Rules[0];
+            Engine.ReloadIfChangedOnDisk();
             var problem = SaveRules(rows =>
             {
                 var at = rows.FindIndex(r => r.Id == id);
-                if (at < 0) { rows.Add(copy); return; }
-                copy.Enabled = rows[at].Enabled;
-                rows[at] = copy;
+                if (at < 0)
+                {
+                    if (!edit.IsNew) throw new IOException("This rule was removed from rules.json.");
+                    rows.Add(Rule.FromJson(SettingsMerge.Apply(edit.Original, copy, copy, Engine.Config)));
+                    return;
+                }
+                var latest = rows[at];
+                var merged = Rule.FromJson(SettingsMerge.Apply(edit.Original, copy, latest, Engine.Config));
+                merged.Enabled = latest.Enabled;
+                rows[at] = merged;
             });
             if (problem.Length > 0) { bar.Say(problem, PDRole.Fix); return; }
             drafts.Remove(id);
@@ -221,20 +230,28 @@ internal sealed partial class SettingsWindow
     {
         var topics = Engine.Config.Topics.Select(t => (Id: t.Id, Label: t.DisplayLabel))
             .Concat(draft.TopicIds.Where(id => Engine.Config.Topic(id) is null).Distinct().Select(id => (Id: id, Label: "Unknown topic"))).ToArray();
-        var any = new PDChecks.Option("Any topic", draft.TopicIds.Count == 0);
+        var any = new PDChecks.Option("Any topic", !draft.InvalidScope && draft.TopicIds.Count == 0);
         PDChecks checks = null!;
         checks = new PDChecks("Topics", new[] { any }.Concat(topics.Select(t => new PDChecks.Option(t.Label, draft.TopicIds.Contains(t.Id)))),
             (index, on) =>
             {
                 if (index == 0)
                 {
-                    if (on) draft.TopicIds.Clear();
+                    if (on)
+                    {
+                        draft.ReplaceInvalidScope();
+                        draft.TopicIds.Clear();
+                    }
                     for (var i = 0; i < topics.Length; i++) checks[i + 1] = draft.TopicIds.Contains(topics[i].Id);
                 }
                 else
                 {
                     var id = topics[index - 1].Id;
-                    if (on && !draft.TopicIds.Contains(id)) draft.TopicIds.Add(id);
+                    if (on && !draft.TopicIds.Contains(id))
+                    {
+                        draft.ReplaceInvalidScope();
+                        draft.TopicIds.Add(id);
+                    }
                     if (!on) draft.TopicIds.RemoveAll(t => t == id);
                 }
                 checks[0] = draft.TopicIds.Count == 0;

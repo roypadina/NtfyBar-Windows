@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net.Http;
 using NtfyBar.Core;
 using Pictures;
 
@@ -25,11 +26,11 @@ internal sealed class AppFixture : IDisposable
     public AppConfig Config => Model.Engine.Config;
 
     public AppFixture(int? topics = 2, MadeUpServer? server = null, Action<AppConfig>? configure = null, AppModel.RegisterHotkey? registerKey = null,
-        ClipboardContent? outgoingClipboard = null, ICommandRunner? commandRunner = null)
+        ClipboardContent? outgoingClipboard = null, ICommandRunner? commandRunner = null, HttpMessageHandler? handler = null)
     {
         Store = new ConfigStore(Directory.CreateTempSubdirectory("ntfybar-app-tests-").FullName);
         Server = server ?? new MadeUpServer();
-        Model = new AppModel(Store, NullLog.Instance, Popups, Server, commandRunner: commandRunner)
+        Model = new AppModel(Store, NullLog.Instance, Popups, handler ?? Server, commandRunner: commandRunner)
         {
             AskWindows = () => true,
             Toast = note => { Toasts.Add(note); return true; },

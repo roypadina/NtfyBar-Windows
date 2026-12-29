@@ -135,6 +135,8 @@ internal sealed partial class SettingsWindow
             new PDPicker<string>("Style", choices, card?.ProviderId ?? "", id =>
             {
                 if (id == (card?.ProviderId ?? "")) return;
+                if (card is not null)
+                    RuleParams.ArchiveUnknown(draft.Popup, card.ProviderId, card.Params, selected?.Params);
                 draft.Popup.Card = id.Length == 0 ? null : new PluginCard { ProviderId = id };
                 refresh();
             }),
@@ -195,7 +197,7 @@ internal sealed partial class SettingsWindow
         void Change(CommandSettings next)
         {
             settings = next;
-            draft.Command = commandOn ? next : next.Extra is { Count: > 0 } ? next with { Command = "" } : null;
+            draft.Command = commandOn ? next : next with { Command = "" };
             touch();
         }
 
@@ -206,9 +208,8 @@ internal sealed partial class SettingsWindow
         }
     }
 
-    private PDGroup TopicShortcuts(TopicConfig draft, Action touch)
+    private PDGroup TopicShortcuts(TopicConfig draft, Action touch, Dictionary<HotkeyAction, PDShortcut> rows)
     {
-        var rows = new Dictionary<HotkeyAction, PDShortcut>();
         PDField run = null!;
         run = new PDField("Command", draft.RunLatestCommand ?? "", s =>
         {

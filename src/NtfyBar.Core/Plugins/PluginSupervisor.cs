@@ -3,78 +3,202 @@ using System.Text.Json;
 
 namespace NtfyBar.Core;
 
-internal sealed class PluginSupervisor(Func<IPluginProcess> launch) : IDisposable
+internal sealed class PluginSupervisor(PluginLaunch launch, TimeProvider? timeProvider = null) : IDisposable
 {
-    private sealed class Session(IPluginProcess process)
+    internal readonly record struct Owner(string Id, string Source, long Revision);
+
+    private sealed class Session(Owner owner, bool preview)
     {
-        internal IPluginProcess Process { get; } = process;
-        internal Dictionary<string, long> Loaded { get; } = new(StringComparer.Ordinal);
+        internal Owner Owner { get; } = owner;
+        internal bool Preview { get; } = preview;
+        internal bool Busy { get; set; } = true;
+        internal bool Retired { get; set; }
+        internal bool Loaded { get; set; }
+        internal long LastUsed { get; set; }
+        internal long IdleGeneration { get; set; }
+        internal IPluginProcess? Process { get; set; }
+        internal ITimer? Idle { get; set; }
+        internal CancellationTokenSource Lifetime { get; } = new();
     }
 
-    private readonly SemaphoreSlim _turn = new(1);
+    private static readonly TimeSpan IdleLimit = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan ScriptLimit = TimeSpan.FromSeconds(3);
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly object _gate = new();
-    private Session? _session;
+    private readonly List<Session> _sessions = [];
+    private TaskCompletionSource _changed = Signal();
     private long _generation;
+
+    private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private void Notify()
+    {
+        _changed.TrySetResult();
+        _changed = Signal();
+    }
+
+    private async Task<Session> Acquire(Owner owner, bool preview, Func<bool> available, CancellationToken token)
+    {
+        var generation = Volatile.Read(ref _generation);
+        while (true)
+        {
+            Task changed;
+            lock (_gate)
+            {
+                token.ThrowIfCancellationRequested();
+                if (generation != _generation || !available()) throw new ProviderException("the plugin is not loaded");
+                var existing = preview ? null : _sessions.Find(s => !s.Retired && !s.Preview && s.Owner == owner);
+                if (existing is { Busy: false })
+                {
+                    existing.Idle?.Dispose();
+                    existing.Idle = null;
+                    existing.Busy = true;
+                    return existing;
+                }
+                if (existing is null)
+                {
+                    if (_sessions.Count == 4 && _sessions.Where(s => !s.Busy).MinBy(s => s.LastUsed) is { } idle)
+                        Retire(idle);
+                    if (_sessions.Count < 4)
+                    {
+                        var session = new Session(owner, preview);
+                        _sessions.Add(session);
+                        return session;
+                    }
+                }
+                changed = _changed.Task;
+            }
+            await changed.WaitAsync(token).ConfigureAwait(false);
+        }
+    }
 
     internal async ValueTask<JsonElement> Run(PluginInvocation invocation, Func<bool> available,
         Func<string, JsonElement, CancellationToken, Task<PluginBridgeResult>> bridge,
         Action<string?, double, bool> report, CancellationToken token)
     {
-        var generation = Volatile.Read(ref _generation);
-        await _turn.WaitAsync(token).ConfigureAwait(false);
-        var started = Stopwatch.GetTimestamp();
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(3));
+        var owner = new Owner(invocation.Id, invocation.Source, invocation.Revision);
+        var session = await Acquire(owner, invocation.Preview, available, token).ConfigureAwait(false);
+        using var scriptDeadline = new CancellationTokenSource();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, session.Lifetime.Token, scriptDeadline.Token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
+        long started = 0;
+        long appTicks = 0;
+        long waitingSince = 0;
+        double Elapsed()
+        {
+            var began = Volatile.Read(ref started);
+            if (began == 0) return 0;
+            var waiting = Volatile.Read(ref waitingSince);
+            var now = Stopwatch.GetTimestamp();
+            return Math.Max(0, now - began - Interlocked.Read(ref appTicks) - (waiting == 0 ? 0 : now - waiting))
+                / (double)Stopwatch.Frequency;
+        }
+
+        void Report(string? problem, double elapsed, bool strike)
+        {
+            if (!invocation.Preview && available()) report(problem, elapsed, strike);
+        }
+
+        Task<JsonElement>? task = null;
         try
         {
-            if (!available() || generation != Volatile.Read(ref _generation)) throw new ProviderException("the plugin is not loaded");
-            var task = Task.Run(() => Exchange(generation, invocation, bridge, deadline.Token), deadline.Token);
-            // The pipe may use synchronous OS handles. Closing the job wakes a blocked read.
-            // Observe any late failure after the deadline has won.
+            task = Task.Run(() => Exchange(session, invocation, available, () =>
+            {
+                Volatile.Write(ref started, Stopwatch.GetTimestamp());
+                scriptDeadline.CancelAfter(ScriptLimit);
+            }, async (method, args, ct) =>
+            {
+                scriptDeadline.CancelAfter(Timeout.InfiniteTimeSpan);
+                Volatile.Write(ref waitingSince, Stopwatch.GetTimestamp());
+                try { return await bridge(method, args, ct).ConfigureAwait(false); }
+                finally
+                {
+                    Interlocked.Add(ref appTicks, Stopwatch.GetTimestamp() - Volatile.Read(ref waitingSince));
+                    Volatile.Write(ref waitingSince, 0);
+                    var remaining = ScriptLimit - TimeSpan.FromSeconds(Elapsed());
+                    if (!ct.IsCancellationRequested)
+                    {
+                        if (remaining <= TimeSpan.Zero) scriptDeadline.Cancel();
+                        else scriptDeadline.CancelAfter(remaining);
+                    }
+                }
+            }, deadline.Token), deadline.Token);
+            // Closing the job wakes a blocked pipe read. Observe a late failure after cancellation.
             _ = task.ContinueWith(t => _ = t.Exception, CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             var result = await task.WaitAsync(deadline.Token).ConfigureAwait(false);
-            if (!available() || generation != Volatile.Read(ref _generation)) throw new ProviderException("the plugin is not loaded");
-            report(null, Stopwatch.GetElapsedTime(started).TotalSeconds, false);
+            if (!available()) throw new ProviderException("the plugin is not loaded");
+            Report(null, Elapsed(), false);
             return result;
         }
         catch (PluginLaunchException ex)
         {
-            report(ex.Message, 0, false);
+            Report(ex.Message, 0, false);
             throw new ProviderException(ex.Message);
         }
         catch (PluginHookException ex)
         {
-            if (ex.Fatal) ResetIfCurrent(generation);
-            report(ex.Message, Stopwatch.GetElapsedTime(started).TotalSeconds, ex.Strike);
+            if (ex.Fatal) lock (_gate) Retire(session);
+            Report(ex.Message, Elapsed(), ex.Strike);
             throw new ProviderException(ex.Message);
         }
         catch (Exception ex) when (ex is OperationCanceledException or IOException or InvalidDataException or
             JsonException or ObjectDisposedException)
         {
-            var current = generation == Volatile.Read(ref _generation);
-            ResetIfCurrent(generation);
-            if (current && !token.IsCancellationRequested)
-                report(deadline.IsCancellationRequested ? "took longer than 3 s and was stopped" : "the plugin host stopped unexpectedly",
-                    Stopwatch.GetElapsedTime(started).TotalSeconds, true);
+            var strike = !session.Lifetime.IsCancellationRequested && !token.IsCancellationRequested
+                && (!deadline.IsCancellationRequested || scriptDeadline.IsCancellationRequested);
+            lock (_gate) Retire(session);
+            if (strike)
+                Report(scriptDeadline.IsCancellationRequested ? "took longer than 3 s and was stopped" : "the plugin host stopped unexpectedly",
+                    Elapsed(), true);
             throw new ProviderException("the plugin is not loaded");
         }
-        finally { _turn.Release(); }
+        finally
+        {
+            // A cancelled launch still owns its slot until it has closed any process it created.
+            if (task is { IsCompleted: false })
+                _ = task.ContinueWith(_ => Release(session), CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            else Release(session);
+        }
     }
 
-    private JsonElement Exchange(long generation, PluginInvocation request,
+    private void Release(Session session)
+    {
+        lock (_gate)
+        {
+            session.Busy = false;
+            if (session.Preview || session.Retired || session.Process is null) Retire(session);
+            else
+            {
+                session.LastUsed = _time.GetTimestamp();
+                var idleGeneration = ++session.IdleGeneration;
+                session.Idle = _time.CreateTimer(_ =>
+                {
+                    lock (_gate)
+                        if (!session.Busy && session.IdleGeneration == idleGeneration) Retire(session);
+                }, null, IdleLimit, Timeout.InfiniteTimeSpan);
+            }
+            Notify();
+        }
+    }
+
+    private JsonElement Exchange(Session session, PluginInvocation request, Func<bool> available, Action startBudget,
         Func<string, JsonElement, CancellationToken, Task<PluginBridgeResult>> bridge, CancellationToken token)
     {
-        var session = SessionFor(generation, token);
-        var script = !request.Preview && session.Loaded.TryGetValue(request.Id, out var revision) && revision == request.Revision
-            ? null : request.Script;
+        if (!available()) throw new ProviderException("the plugin is not loaded");
+        var process = ProcessFor(session, token);
+        token.ThrowIfCancellationRequested();
+        if (!available()) throw new ProviderException("the plugin is not loaded");
+        var script = session.Loaded ? null : request.Script;
         var turn = Guid.NewGuid().ToString("N");
-        PluginWire.Write(session.Process.Input, new
+        startBudget();
+        PluginWire.Write(process.Input, new
         {
             type = "run", turn, request.Id, request.Revision, script, request.Grants, request.Hook, request.Mode, request.Arguments, request.Preview,
         });
         var seq = 0;
-        while (PluginWire.Read(session.Process.Output) is { } frame)
+        while (PluginWire.Read(process.Output) is { } frame)
         {
             token.ThrowIfCancellationRequested();
             if (frame.Field("turn").Text() != turn) throw new InvalidDataException("Wrong plugin invocation");
@@ -85,12 +209,12 @@ internal sealed class PluginSupervisor(Func<IPluginProcess> launch) : IDisposabl
                     && frame.Field("method").Text() is { } method && PluginPermissions.Bridge.ContainsKey(method)
                     && frame.Field("args").ValueKind == JsonValueKind.Array && frame.Field("args").GetArrayLength() == ArgCount(method):
                     var reply = bridge(method, frame.Field("args"), token).GetAwaiter().GetResult();
-                    PluginWire.Write(session.Process.Input, new { type = "reply", turn, seq, reply.Ok, reply.Value });
+                    PluginWire.Write(process.Input, new { type = "reply", turn, seq, reply.Ok, reply.Value });
                     break;
                 case "result" when frame.Fields("type", "turn", "result"):
                     var result = frame.Field("result");
                     ValidateResult(request.Mode, result);
-                    if (!request.Preview) session.Loaded[request.Id] = request.Revision;
+                    session.Loaded = true;
                     return result;
                 case "error" when frame.Fields("type", "turn", "reason"):
                     var reason = frame.Field("reason").Text();
@@ -99,7 +223,7 @@ internal sealed class PluginSupervisor(Func<IPluginProcess> launch) : IDisposabl
                     if (reason == "load") throw new PluginHookException("script failed to load", true, false);
                     if (reason is "script" or "missing")
                     {
-                        if (!request.Preview) session.Loaded[request.Id] = request.Revision;
+                        session.Loaded = true;
                         throw new PluginHookException(reason == "missing" ? $"function {request.Hook} is not defined"
                             : "script threw or returned an invalid value", false, false);
                     }
@@ -140,44 +264,62 @@ internal sealed class PluginSupervisor(Func<IPluginProcess> launch) : IDisposabl
             throw new InvalidDataException("Invalid action result");
     }
 
-    private Session SessionFor(long generation, CancellationToken token)
+    private IPluginProcess ProcessFor(Session session, CancellationToken token)
     {
         lock (_gate)
         {
-            if (_generation != generation) throw new OperationCanceledException();
-            if (_session is { } existing) return existing;
+            token.ThrowIfCancellationRequested();
+            if (session.Process is { } existing) return existing;
         }
 
         IPluginProcess process;
-        try { process = launch(); }
+        try { process = launch(session.Owner.Id, session.Owner.Source, session.Preview); }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            var detail = ex is System.ComponentModel.Win32Exception win32 ? $" (Windows error {win32.NativeErrorCode})" : "";
-            throw new PluginLaunchException($"Plugin host couldn't start in its Windows job{detail}. Reload Plugins to retry.");
+            throw new PluginLaunchException($"The plugin worker couldn't start in its sandbox. {ex.Message} Reload Plugins to retry.");
         }
 
         lock (_gate)
         {
-            if (!token.IsCancellationRequested && _generation == generation) return _session = new(process);
+            if (!token.IsCancellationRequested && !session.Retired) return session.Process = process;
         }
         process.Dispose();
         throw new OperationCanceledException();
     }
 
-    private void ResetIfCurrent(long? expected)
+    private void Retire(Session session)
     {
-        Session? session;
-        lock (_gate)
+        if (!session.Retired)
         {
-            if (expected is { } generation && _generation != generation) return;
-            if (expected is null) _generation++;
-            session = _session;
-            _session = null;
+            session.Retired = true;
+            session.Idle?.Dispose();
+            session.Lifetime.Cancel();
+            session.Process?.Dispose();
         }
-        session?.Process.Dispose();
+        if (!session.Busy && _sessions.Remove(session)) session.Lifetime.Dispose();
+        Notify();
     }
 
-    internal void Reset() => ResetIfCurrent(null);
+    internal void Retain(IReadOnlySet<Owner> active)
+    {
+        lock (_gate)
+        {
+            foreach (var session in _sessions.ToArray())
+                if (!active.Contains(session.Owner)) Retire(session);
+            Notify();
+        }
+    }
+
+    internal void Reset()
+    {
+        lock (_gate)
+        {
+            _generation++;
+            foreach (var session in _sessions.ToArray()) Retire(session);
+            Notify();
+        }
+    }
+
     public void Dispose() => Reset();
 
     private sealed class PluginLaunchException(string message) : Exception(message);

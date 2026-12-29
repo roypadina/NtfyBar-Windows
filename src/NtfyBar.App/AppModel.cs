@@ -27,7 +27,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     private readonly CancellationTokenSource _sessionEnd = new();
     private readonly HashSet<Task> _sends = [], _downloads = [];
     private Action? _stopTaking;
-    private bool _ending, _disposed, _started, _configOk, _openingWindow;
+    private bool _ending, _savingOnExit, _disposed, _started, _configOk, _openingWindow;
     private DateTimeOffset _panelOpened;
     private readonly HashSet<Guid> _warned = [];  // servers whose "can't receive" notification was shown and not yet resolved
     private readonly PDLater _networkSettled;
@@ -48,8 +48,17 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     public Engine Engine { get; }
     public KitParts Kit { get; }
     public bool IsEnding => _ending;
+    internal bool CanPerformEffects => !_savingOnExit && !_disposed;
     public bool ShowsWindow => _panel is not null || Application.Current.Windows.OfType<Window>().Any(w => w.IsVisible);
-    public string? BusyWith => UpdateActivity.BusyWith(_sends.Count, _downloads.Count, _publish?.HasDraft == true, Engine.Commands.IsRunning);
+    public string? BusyWith
+    {
+        get
+        {
+            var text = Engine.IsDownloadingText;
+            return UpdateActivity.BusyWith(_sends.Count, _downloads.Count + (text ? 1 : 0),
+                _publish?.HasDraft == true, Engine.Commands.IsRunning, Edits.HasDraft, Engine.IsHandlingMessage && !text);
+        }
+    }
     public ILog Log { get; }
     public RecentList Recent => Engine.History;
     public IPopups Popups { get; }
@@ -66,8 +75,8 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         ICommandRunner? commandRunner = null)
     {
         (_store, Log) = (store, log);
-        Engine = new Engine(store, log, handler, commandRunner: commandRunner, pluginProcess: () =>
-            WindowsPluginProcess.StartForPlugin("default", "", downloadDirectory: Engine!.Config.DownloadDir, settingsDirectory: store.Directory));
+        Engine = new Engine(store, log, handler, commandRunner: commandRunner, pluginProcess: (id, source, preview) =>
+            WindowsPluginProcess.StartForPlugin(id, source, preview, Engine!.Config.DownloadDir, store.Directory));
         Popups = popups;
         _performer = new(this, popups);
         _networkSettled = new PDLater(TimeSpan.FromSeconds(2), () =>
@@ -212,11 +221,9 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     /// <summary>Changes and stores the settings; "" or what went wrong.</summary>
     public string Update(Action<AppConfig> change, bool repairInvalid = true)
     {
-        var c = Engine.Config.Clone();
-        change(c);
         try
         {
-            Engine.UpdateConfig(c, repairInvalid);
+            Engine.UpdateConfig(change, repairInvalid);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -226,9 +233,9 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         return "";
     }
 
-    public string UpdateRules(RulesFile rules)
+    public string UpdateRules(Action<RulesFile> change)
     {
-        try { Engine.UpdateRules(rules, repairInvalid: true); }
+        try { Engine.EditRules(change, repairInvalid: true); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             Log.Error($"rules not saved: {e.GetType().Name}");
@@ -379,9 +386,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         };
         var item = new RecentItem(new(draft.ServerId, draft, message, ClipKind.Text, Handling.Live, false, now));
         var config = Engine.Config;
-        var effects = Engine.Dispatcher.Plan(item, draft, config).ToList();
-        if (await Engine.Dispatcher.PlanCard(item, draft, config, _quit.Token, preview: true) is { } card)
-            effects.Add(card);
+        var effects = await Engine.Dispatcher.PlanPreviewAsync(item, draft, config, _quit.Token, Engine.CanRenderCard);
         _performer.Perform(effects, preview: true);
         return "";
     }
@@ -390,6 +395,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
 
     private void OnStatusChanged(Guid serverId, StreamStatus status)
     {
+        if (_ending) return;
         Tell();
         if (status.State == StreamState.Connected) _warned.Remove(serverId);
         if (status.IsTerminal && _tray is not null && _warned.Add(serverId))  // once per outage: network retries end here again
@@ -410,7 +416,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
 
     private async Task<string?> FetchText(RecentItem item, bool quiet)
     {
-        if (_ending) return null;
+        if (_disposed) return null;
         var r = await Engine.DownloadTextAsync(item.Message, _quit.Token);
         Log.Info($"text attachment {item.Id}: {r.Status}");
         if (r.Status == DownloadStatus.Saved)
@@ -428,7 +434,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
 
     private async Task<string?> FetchFile(RecentItem item, bool quiet)
     {
-        if (_ending) return null;
+        if (_disposed) return null;
         var r = await Engine.DownloadAsync(item.Message, _quit.Token);
         Log.Info($"attachment {item.Id}: {r.Status}");
         if (r is { Status: DownloadStatus.Saved, Path: { } path })
@@ -461,6 +467,13 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         var ok = (picture && ClipboardIO.SetImageFile(path)) || ClipboardIO.SetFiles(path);
         if (!ok) Log.Warn("clipboard busy: file not copied");
         return ok;
+    }
+
+    internal bool CopyAutomatically(long order, Func<bool> copy)
+    {
+        if (!CanPerformEffects || order > 0 && order < Engine.ClipboardOrder || !copy()) return false;
+        Engine.RememberClipboardOrder(order);
+        return true;
     }
 
     public static string AttachmentName(RecentItem item) => item.Message.Message.Attachment?.Name ?? "Attachment";
@@ -564,6 +577,9 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     {
         const string failure = "Failed";
         if (_ending) return failure;
+        if (content.IsPreview && button.Action is PopupButtonAction.Open) return null;
+        if (button.Action is not PopupButtonAction.Dismiss && !Engine.CanUsePopup(content))
+            return content.Plugin is null ? failure : "Failed ✗";
         var item = content.TopicId is { } topicId && content.MessageId is { } id ? Engine.History.Find(topicId, id) : null;
         switch (button.Action)
         {
@@ -587,11 +603,12 @@ internal sealed class AppModel : IDisposable, ISettingsHost
                 else Shell.OpenFolder(Engine.Config.DownloadDir);
                 break;
             case PopupButtonAction.Plugin(var pluginButton):
-                var replacement = await Engine.PluginPopupAction(content, pluginButton);
-                if (_ending) return null;
-                if (!Popups.Contains(content)) return null;
-                if (replacement is null || Engine.Plugins?.CanShow(replacement) != true) ReadAndDismiss();
-                else _performer.Show(replacement);
+                var result = await Engine.PerformPluginButton(content, pluginButton);
+                if (_ending || !Popups.Contains(content)) return null;
+                if (!result.Succeeded) return "Failed ✗";
+                if (result.Content is not { } replacement) ReadAndDismiss();
+                else if (Engine.CanUsePopup(replacement)) _performer.Show(replacement);
+                else return "Failed ✗";
                 break;
             case PopupButtonAction.Dismiss:
                 ReadAndDismiss();
@@ -635,10 +652,10 @@ internal sealed class AppModel : IDisposable, ISettingsHost
             if (remaining > TimeSpan.Zero) await Task.Delay(remaining, _quit.Token);
         }
         catch (OperationCanceledException) { return false; }
-        return !_ending;
+        return !_disposed;
     }
 
-    internal void PublishEffect(Effect.Publish publish) => _ = Track(_sends, Complete(Engine.PublishAsync(publish, _quit.Token)));
+    internal void PublishEffect(Effect.Publish publish) => _ = Track(_sends, Complete(Engine.PublishDeliveryAsync(publish, _quit.Token)));
 
     // ---- Sending ----
 
@@ -669,7 +686,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     {
         if (files.Count == 0) return;
         Log.Info($"Send To with {files.Count} file(s)");
-        if (LastTopic is not { } topic) ShowPublish(files);
+        if (_publish?.IsSending == true || LastTopic is not { } topic) ShowPublish(files);
         else if (files.Any(Directory.Exists)) Say("Couldn't send: folders can't be sent. Zip it first.", false);
         else await SendAsync(topic.Id, null, null, files);
     }
@@ -705,6 +722,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
 
     public async Task FinishWork(CancellationToken stop)
     {
+        await Engine.WaitForDispatchAsync(stop);
         while (_sends.Count + _downloads.Count > 0 || Engine.Commands.IsRunning)
         {
             var commands = Engine.Commands.WaitForIdleAsync(stop);
@@ -713,8 +731,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
             _downloads.RemoveWhere(task => task.IsCompleted);
         }
         stop.ThrowIfCancellationRequested();
-        Engine.FlushHistory();
-        // Engine saves the cursor on receipt and flushes it once more when the app ends.
+        await Engine.FlushHistoryAsync(stop);
     }
 
     /// <summary>In the panel while it is open, else as a notification. <paramref name="ok"/> null: still going on, only for the panel.</summary>
@@ -964,8 +981,13 @@ internal sealed class AppModel : IDisposable, ISettingsHost
 
     private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
     {
-        if (e.Reason == SessionSwitchReason.SessionLock)
-            Application.Current?.Dispatcher.BeginInvoke(Kit.MakeWay);
+        if (e.Reason is not (SessionSwitchReason.SessionLock or SessionSwitchReason.SessionUnlock)) return;
+        Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            var locked = e.Reason == SessionSwitchReason.SessionLock;
+            Popups.SetSessionLocked(locked);
+            if (locked) Kit.MakeWay();
+        });
     }
 
     /// <summary>Wi-Fi, cable or VPN changes come in bursts on a pool thread: reconnect once, 2 s after the last one.</summary>
@@ -973,38 +995,64 @@ internal sealed class AppModel : IDisposable, ISettingsHost
 
     public void EndSession()
     {
+        if (_disposed || _sessionEnd.IsCancellationRequested) return;
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         _sessionEnd.Cancel();
-        Quit();
+        _ending = true;
+        try
+        {
+            // Windows can terminate us when this handler returns.
+            StopEngine(limit.Token, sessionEnding: true).GetAwaiter().GetResult();
+        }
+        finally { DisposeView(); }
     }
 
     public async void Quit()
     {
         if (_ending) return;
         _ending = true;
-        _stopTaking?.Invoke();
-        _tray?.Dispose();
-        _tray = null;
-        Kit.MakeWay();
-        Engine.Commands.DiscardWaiting();
-        Engine.StopPlugins();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var work = CancellationTokenSource.CreateLinkedTokenSource(_sessionEnd.Token);
+        // Leave the last second of the quit deadline to return unhanded claims to disk.
+        work.CancelAfter(TimeSpan.FromSeconds(7));
         try
         {
-            using var limit = CancellationTokenSource.CreateLinkedTokenSource(_sessionEnd.Token);
-            limit.CancelAfter(TimeSpan.FromSeconds(8));
-            await FinishWork(limit.Token);
+            var stoppingIntake = Engine.PrepareToStopAsync(work.Token);
+            _stopTaking?.Invoke();
+            _tray?.Dispose();
+            _tray = null;
+            Kit.MakeWay();
+            await stoppingIntake;
+            await FinishWork(work.Token);
         }
         catch (OperationCanceledException) { }
         catch (Exception e) { Log.Warn($"could not finish work: {e.GetType().Name}"); }
         finally
         {
-            Dispose();
-            if (!_sessionEnd.IsCancellationRequested) Application.Current.Shutdown();
+            if (!_sessionEnd.IsCancellationRequested)
+            {
+                await StopEngine(limit.Token);
+                DisposeView();
+                if (!_sessionEnd.IsCancellationRequested) Application.Current.Shutdown();
+            }
         }
+    }
+
+    private Task StopEngine(CancellationToken deadline, bool sessionEnding = false)
+    {
+        _savingOnExit = true;
+        _quit.Cancel();
+        return Engine.DisposeAsync(deadline, sessionEnding);
     }
 
     public void Dispose()
     {
-        if (_disposed) return;
+        if (DisposeView()) Engine.Dispose();
+    }
+
+    private bool DisposeView()
+    {
+        if (_disposed) return false;
         _disposed = _ending = true;
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         SystemEvents.SessionSwitch -= OnSessionSwitch;
@@ -1015,9 +1063,9 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         _quit.Cancel();
         ClearHotKeys();
         Popups.DismissAll();
-        Engine.Dispose();
         Kit.Dispose();
         _tray?.Dispose();
         Log.Info("NtfyBar stopped");
+        return true;
     }
 }

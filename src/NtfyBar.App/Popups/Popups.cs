@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Threading;
 using NtfyBar.Core;
@@ -20,7 +21,7 @@ internal sealed class Popups : IPopups
     private PDPopup? _window;
     private Rect _room;
     private PopupPosition _shownPosition;
-    private bool _override, _hoverOpen, _pinned;
+    private bool _override, _hoverOpen, _pinned, _sessionLocked;
     private DispatcherOperation? _drawing;
 
     public Popups(PopupAction perform, Action openHistory)
@@ -28,12 +29,40 @@ internal sealed class Popups : IPopups
         (_interaction, _openHistory) = (new PopupInteraction(perform), openHistory);
         _tick.Tick += (_, _) =>
         {
+            if (_feed.SetVisibility(CurrentVisibility())) { DrawSoon(); return; }
             Activity();
             if (_feed.Expire() || _room != PDScreen.Room()) DrawSoon();
         };
     }
 
-    public int Count => _feed.Count == 0 && _preview is null ? 0 : 1;
+    public int Count => !_feed.HasEntries && _preview is null ? 0 : 1;
+
+    public void SetSessionLocked(bool locked)
+    {
+        _dispatcher.VerifyAccess();
+        _sessionLocked = locked;
+        if (locked)
+        {
+            _feed.SetVisibility(PopupVisibility.Hidden);
+            CloseWindow();
+        }
+        DrawSoon();
+    }
+
+    private PopupVisibility CurrentVisibility()
+    {
+        if (_sessionLocked) return PopupVisibility.Hidden;
+        if (SHQueryUserNotificationState(out var state) < 0) return PopupVisibility.All;
+        return state switch
+        {
+            1 => PopupVisibility.Hidden,
+            3 or 4 => PopupVisibility.OverFullScreen,
+            _ => PopupVisibility.All,
+        };
+    }
+
+    [DllImport("shell32.dll")]
+    private static extern int SHQueryUserNotificationState(out int state);
 
     public void Show(PopupContent content, AlertStyle style, GroupRows rows)
     {
@@ -59,7 +88,7 @@ internal sealed class Popups : IPopups
     {
         _dispatcher.VerifyAccess();
         _preview = new();
-        _preview.Add(PopupFixtures.Content(urgency) with { Key = "preview", TimeoutSec = 0, Position = PopupPosition.TopCenter }, style);
+        _preview.Add(PopupFixtures.Content(urgency) with { Key = "preview", IsPreview = true, TimeoutSec = 0, Position = PopupPosition.TopCenter }, style);
         DrawSoon();
     }
 
@@ -127,22 +156,25 @@ internal sealed class Popups : IPopups
     private void Draw()
     {
         _drawing = null;
+        var visibility = CurrentVisibility();
+        _feed.SetVisibility(visibility);
         var displayed = _preview ?? _feed;
         foreach (var entry in _states.Keys.ToArray())
             if (!Contains(displayed, entry) && !Contains(_feed, entry)) _states.Remove(entry);
 
-        if (displayed.Count == 0)
+        if (visibility == PopupVisibility.Hidden || displayed.Count == 0)
         {
             CloseWindow();
-            _announcements.Clear();
-            _tick.Stop();
+            if (!_feed.HasEntries && _preview is null) _announcements.Clear();
+            if (_sessionLocked || (!_feed.HasEntries && _preview is null)) _tick.Stop();
+            else _tick.Start();
             return;
         }
 
         _tick.Start();
         _room = PDScreen.Room();
         // The kit exposes its non-activating window without the notification hold through Preview.
-        var bypass = _preview is not null || _feed.OverFullScreen;
+        var bypass = _preview is not null || visibility == PopupVisibility.OverFullScreen;
         var fresh = _window is null || _drawnFeed != displayed || _override != bypass || _shownPosition != displayed.Position;
         if (fresh)
         {
@@ -191,9 +223,10 @@ internal sealed class Popups : IPopups
         var visible = _drawnFeed == _feed && _view is { IsLoaded: true, IsVisible: true };
         _feed.SetActivity(visible, _view?.IsMouseOver == true);
         if (!visible || _announcements.Count == 0) return;
+        var displayed = _feed.Items.ToHashSet();
         foreach (var (entry, content) in _announcements)
-            if (Contains(_feed, entry)) _view!.Announce(content);
-        _announcements.Clear();
+            if (displayed.Contains(entry)) _view!.Announce(content);
+        _announcements.RemoveAll(a => displayed.Contains(a.Entry) || !Contains(_feed, a.Entry));
     }
 
     private void CloseWindow()
@@ -234,6 +267,7 @@ internal sealed class Popups : IPopups
     {
         if (Contains(_preview, entry))
         {
+            if (button.Action is Core.PopupAction.Open) return;
             Dismiss(entry.Content.Key);
             return;
         }
@@ -246,12 +280,15 @@ internal sealed class Popups : IPopups
         }
 
         var content = entry.Content;
+        var pluginButton = button.Action is Core.PopupAction.Plugin;
+        if (pluginButton) _feed.Hold(entry, held: true);
         state.Running = button;
         state.Feedback = null;
         DrawSoon();
         var result = await _interaction.Run(content, button);
         if (!Contains(_feed, entry)) return;
         state.Running = null;
+        if (pluginButton && !result.Failed) _feed.Hold(entry, held: false);
         var stillPresent = entry.Content == content || entry.Content.Buttons.Contains(button);
         if (result.Close && (stillPresent || button.Clears))
         {
@@ -288,9 +325,12 @@ internal sealed class Popups : IPopups
 
     private void DismissFromBlock()
     {
-        var entries = _feed.Items.ToArray();
-        DismissAll();
-        foreach (var entry in entries) NotifyDismissed(entry);
+        foreach (var entry in _feed.Items.ToArray())
+        {
+            _feed.Remove(entry.Content.Key);
+            NotifyDismissed(entry);
+        }
+        DrawSoon();
     }
 
     private void NotifyDismissed(PopupFeed.Entry entry)

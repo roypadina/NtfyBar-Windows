@@ -84,12 +84,12 @@ public sealed class EchoGuard(Func<DateTimeOffset>? clock = null)
         }
     }
 
-    internal void Complete(long? pending, Guid server, string topic, string? id)
+    internal void Complete(long? pending, Guid server, string topic, string? id, bool sent = false)
     {
         lock (_gate)
         {
             Prune();
-            if (pending is { } ticket) _pending.Remove(ticket);
+            if (pending is { } ticket && (!sent || id is not null)) _pending.Remove(ticket);
             if (id is null) return;
             if (_ids.Count >= 1000) _ids.Remove(_ids.Keys.First());
             _ids[(server, topic, id)] = _clock();

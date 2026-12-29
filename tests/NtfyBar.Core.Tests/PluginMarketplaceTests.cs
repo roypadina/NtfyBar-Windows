@@ -187,6 +187,95 @@ public sealed class PluginMarketplaceTests
         Assert.Throws<IOException>(() => PluginFiles.RequireDirectory(alias));
     }
 
+    [Fact]
+    public async Task AdvertisedVersionMustMatchAndInstallRejectsReplay()
+    {
+        using var app = new PluginIntegrationTests.Fixture();
+        app.Plugins.Change(p => p.Marketplaces.Add(Source));
+        var (files, hashes) = Package();
+        using var client = new HttpClient(Serve(files));
+        var entry = Entry(hashes);
+        await Assert.ThrowsAsync<IOException>(() => Marketplace.Prepare(client, entry with { Version = "2.0" }, Source,
+            "1.16.0", CancellationToken.None));
+        var prepared = await Marketplace.Prepare(client, entry, Source, "1.16.0", CancellationToken.None);
+        app.Plugins.Install(prepared);
+        Assert.Throws<IOException>(() => app.Plugins.Install(prepared));
+    }
+
+    [Fact]
+    public async Task MissingManifestDoesNotHideTheUninstallTarget()
+    {
+        using var app = new PluginIntegrationTests.Fixture();
+        app.Plugins.Change(p => p.Marketplaces.Add(Source));
+        var (files, hashes) = Package();
+        using var client = new HttpClient(Serve(files));
+        app.Plugins.Install(await Marketplace.Prepare(client, Entry(hashes), Source, "1.16.0", CancellationToken.None));
+        var folder = app.Plugins.Package(Id)!.Folder;
+        File.Delete(Path.Combine(folder, "plugin.json"));
+        app.Engine.ReloadPlugins();
+        app.Plugins.Uninstall(Assert.Single(app.Plugins.Packages, p => p.Folder == folder));
+        Assert.False(Directory.Exists(folder));
+        Assert.DoesNotContain(Id, app.Engine.Config.Plugins.Grants.Keys);
+    }
+
+    [Fact]
+    public async Task AnInvalidIndexRowDoesNotHideHealthyEntries()
+    {
+        var (_, hashes) = Package();
+        var healthy = JsonSerializer.Serialize(Entry(hashes), Json.Compact);
+        using var client = new HttpClient(new FakeHandler(_ => FakeHandler.Json(
+            $$"""{"plugins":[{"id":"com.example.broken","source":{} },{{healthy}}]}""")));
+        var entries = await Marketplace.Fetch(client, Source, CancellationToken.None);
+        Assert.Equal(Id, Assert.Single(entries).Id);
+    }
+
+    [Fact]
+    public async Task StartupRollsBackUncommittedFilesAndRevokesInterruptedUninstalls()
+    {
+        using var app = new PluginIntegrationTests.Fixture();
+        app.Plugins.Change(p => p.Marketplaces.Add(Source));
+        var (files, hashes) = Package();
+        using var client = new HttpClient(Serve(files));
+        app.Plugins.Install(await Marketplace.Prepare(client, Entry(hashes), Source, "1.16.0", CancellationToken.None));
+
+        var folder = app.Plugins.Package(Id)!.Folder;
+        var parent = Path.GetDirectoryName(folder)!;
+        var backup = Path.Combine(parent, ".backup-" + Id);
+        var journal = Path.Combine(parent, ".operation-" + Id);
+        var source = app.Plugins.Package(Id)!.Source;
+        void RecordOperation(bool uninstall) => File.WriteAllText(journal, JsonSerializer.Serialize(new
+        {
+            operation = Guid.NewGuid(), uninstall, hadFiles = true, source,
+        }, Json.Compact));
+
+        app.Engine.Stop();
+        RecordOperation(uninstall: false);
+        Directory.Move(folder, backup);
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "main.js"), "function test() { return false; }");
+        Assert.True(app.Engine.Start());
+        Assert.True(await app.Condition(Id + ".test", app.Message()));
+        Assert.False(File.Exists(journal));
+        Assert.False(Directory.Exists(backup));
+
+        app.Engine.Stop();
+        RecordOperation(uninstall: true);
+        var data = Path.Combine(app.DirectoryPath, "PluginData");
+        Directory.CreateDirectory(data);
+        var blocked = Path.Combine(data, PluginManager.StorageName(Id, source));
+        Directory.CreateDirectory(blocked);
+        Assert.True(app.Engine.Start());
+        Assert.False(Directory.Exists(folder));
+        Assert.DoesNotContain(Id, app.Engine.Config.Plugins.Grants.Keys);
+        Assert.True(File.Exists(journal));
+        app.Engine.Stop();
+        Directory.Delete(blocked);
+        File.WriteAllText(blocked, "{}");
+        Assert.True(app.Engine.Start());
+        Assert.False(File.Exists(journal));
+        Assert.False(File.Exists(blocked));
+    }
+
     private static (Dictionary<string, byte[]> Files, Dictionary<string, string> Hashes) Package()
     {
         var files = new Dictionary<string, byte[]>

@@ -39,11 +39,9 @@ internal sealed partial class SettingsWindow
                 var line = new PDPicker<string>("Step", choices, step.ProviderId, id =>
                 {
                     if (id == step.ProviderId) return;
-                    var next = catalog.FirstOrDefault(p => p.Id == id);
-                    // Keep opaque settings while dropping fields that belong to either provider.
-                    foreach (var param in (descriptor?.Params ?? []).Concat(next?.Params ?? []))
-                        step.Params.Remove(param.Key);
+                    RuleParams.ArchiveUnknown(step, step.ProviderId, step.Params, descriptor?.Params);
                     step.ProviderId = id;
+                    step.Params = [];
                     ChangeSteps();
                 }, descriptor is null ? "" : ProviderDescription(descriptor))
                 {
@@ -93,7 +91,7 @@ internal sealed partial class SettingsWindow
         "builtin.openURL" => "Open a URL built from a template. Values are URL-encoded.",
         "builtin.publish" => "Publish to one of your topics (quiet hours apply).",
         "builtin.playSound" => "Play a system sound (e.g. Critical Stop, Exclamation, Asterisk).",
-        "builtin.ignore" => "Skip the topic's plan for this message (same as Instead with no actions).",
+        "builtin.ignore" => "Skip the topic's plan for this message.",
         _ => provider.Description,
     };
 

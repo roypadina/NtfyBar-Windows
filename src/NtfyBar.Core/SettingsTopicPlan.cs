@@ -39,7 +39,7 @@ public sealed class SettingsTopicPlan(TopicConfig draft)
     public static HotkeyPlan Hotkeys(AppConfig config, TopicConfig draft)
     {
         // Check the draft last, so conflicts appear beside its own fields.
-        var check = new AppConfig { Topics = [.. config.Topics.Where(t => t.Id != draft.Id), draft] };
-        return new HotkeyPlan(check);
+        var check = new AppConfig { Publish = config.Publish, Topics = [.. config.Topics.Where(t => t.Id != draft.Id), draft] };
+        return new HotkeyPlan(check, includeDisabled: true);
     }
 }

@@ -13,17 +13,18 @@ namespace NtfyBar.App;
 internal sealed class PublishWindow : PDWindow
 {
     private readonly AppModel _model;
-    private readonly List<string> _files = [];
+    private readonly List<string> _files = [], _nextFiles = [];
     private readonly TextBox _message = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 110, VerticalContentAlignment = VerticalAlignment.Top, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
     private readonly PDGroup _fileGroup;
     private readonly PDSaveBar _bar;
     private readonly PDButton _send;
     private Guid? _topic;
-    private string _title, _tags = "";
+    private string _title, _tags = "", _sentTags = "";
     private int _priority = 3;
     private bool _sending, _titleEdited;
 
-    internal bool HasDraft => _message.Text.Length > 0 || _files.Count > 0 || _titleEdited;
+    internal bool HasDraft => _message.Text.Length > 0 || _files.Count > 0 || _nextFiles.Count > 0 || _titleEdited || _tags != _sentTags;
+    internal bool IsSending => _sending;
 
     public PublishWindow(AppModel model) : base("Publish", new Border(), 500, 586, resizes: false)
     {
@@ -72,6 +73,7 @@ internal sealed class PublishWindow : PDWindow
             if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control) { e.Handled = true; if (_send.IsEnabled) Send(); }
             else if (e.Key == Key.Escape && _message.Text.Length == 0 && _files.Count == 0) { e.Handled = true; Close(); }
         };
+        Closing += (_, e) => { if (_sending && _nextFiles.Count > 0 && !_model.IsEnding) e.Cancel = true; };
         Loaded += (_, _) => _message.Focus();
         Files();
     }
@@ -82,9 +84,14 @@ internal sealed class PublishWindow : PDWindow
     public void AddFiles(IEnumerable<string> paths)
     {
         var all = paths.ToList();
-        if (_sending) return;
+        var target = _sending ? _nextFiles : _files;
+        foreach (var p in all.Where(File.Exists)) if (!target.Contains(p, StringComparer.OrdinalIgnoreCase)) target.Add(p);
+        if (_sending)
+        {
+            if (_nextFiles.Count > 0) _bar.Say("Sending… Added files will be ready for the next send.");
+            return;
+        }
         var folders = all.Count(Directory.Exists);
-        foreach (var p in all.Where(File.Exists)) if (!_files.Contains(p, StringComparer.OrdinalIgnoreCase)) _files.Add(p);
         Files();
         if (folders > 0) _bar.Say("Folders can't be sent. Zip it first.", PDRole.Fix);
     }
@@ -119,22 +126,31 @@ internal sealed class PublishWindow : PDWindow
         Update();
         _message.IsReadOnly = true;
         _bar.Say("Sending…");
-        var tags = _tags.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var draftTags = _tags;
+        var tags = draftTags.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         var draft = _message.Text;
+        var draftTitle = _title;
         var files = _files.ToArray();
-        var r = await _model.PublishAsync(topic, draft, null, files, _title.Trim(), tags, _priority);
+        var r = await _model.PublishAsync(topic, draft, null, files, draftTitle.Trim(), tags, _priority);
         _model.Log.Info($"publish {(r.Ok ? "ok" : "failed")}");
         _sending = false;
         _message.IsReadOnly = false;
         if (r.Ok || r.Progress.Count > 0)
         {
-            if (r.Ok) _titleEdited = false;
+            if (r.Ok)
+            {
+                if (_title == draftTitle) _titleEdited = false;
+                _sentTags = draftTags;
+            }
             var remaining = r.Progress.Remaining(draft, null, files);
             _message.Text = r.Ok ? "" : remaining.Text ?? "";
             _files.Clear();
             if (!r.Ok) _files.AddRange(remaining.Files);
             Files();
         }
+        var next = _nextFiles.ToArray();
+        _nextFiles.Clear();
+        if (next.Length > 0) AddFiles(next);
         Update();
         var status = !r.Ok && r.Progress.Count > 0
             ? $"{r.Text}. Only what didn't go out is left to send."

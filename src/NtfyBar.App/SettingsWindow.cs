@@ -11,11 +11,32 @@ internal sealed class SettingsEdits
     public Dictionary<Guid, TopicEdit> Topics { get; } = [];
     public Dictionary<Guid, ServerEdit> Servers { get; } = [];
     public Dictionary<Guid, RuleEdit> Rules { get; } = [];
+    public Engine? Engine { private get; set; }
+    public bool HasDraft => Topics.Any(e => e.Value.Dirty && !TopicRemoved(e.Key))
+        || Servers.Any(e => e.Value.Dirty && !ServerRemoved(e.Key))
+        || Rules.Any(e => e.Value.Dirty && !RuleRemoved(e.Key));
     public PluginEdits Plugins { get; } = new();
     public Guid? Rule { get; set; }
     public Guid? Topic { get; set; }
     public Guid? Server { get; set; }
     public string Page { get; set; } = "General";
+
+    public bool TopicRemoved(Guid id) => Engine is { } engine && engine.Config.Topic(id) is null
+        && Topics.GetValueOrDefault(id)?.IsNew != true;
+    public bool ServerRemoved(Guid id) => Engine is { } engine && engine.Config.Server(id) is null
+        && Servers.GetValueOrDefault(id)?.IsNew != true;
+    public bool RuleRemoved(Guid id) => Engine is { } engine && !engine.Rules.Rules.Any(r => r.Id == id)
+        && Rules.GetValueOrDefault(id)?.IsNew != true;
+
+    public void PruneRemoved(string? visiblePage)
+    {
+        foreach (var id in Topics.Keys.Where(id => TopicRemoved(id) && (visiblePage != "Topics" || Topic != id)).ToArray())
+            Topics.Remove(id);
+        foreach (var id in Servers.Keys.Where(id => ServerRemoved(id) && (visiblePage != "Servers" || Server != id)).ToArray())
+            Servers.Remove(id);
+        foreach (var id in Rules.Keys.Where(id => RuleRemoved(id) && (visiblePage != "Rules" || Rule != id)).ToArray())
+            Rules.Remove(id);
+    }
 }
 
 /// <summary>General settings apply at once. Editors keep their drafts until Save.</summary>
@@ -30,7 +51,16 @@ internal sealed partial class SettingsWindow : PDWindow
     {
         _model = model;
         _host = host ?? ((object)model as ISettingsHost);
+        _model.Edits.Engine = Engine;
         Content = _pages = Pages(page);
+        Engine.ConfigChanged += RefreshCleanEditor;
+        Engine.RulesChanged += RefreshCleanEditor;
+        Closed += (_, _) =>
+        {
+            Engine.ConfigChanged -= RefreshCleanEditor;
+            Engine.RulesChanged -= RefreshCleanEditor;
+            _model.Edits.PruneRemoved(null);
+        };
         Engine.RulesChanged += RefreshPlugins;
         Closed += (_, _) => Engine.RulesChanged -= RefreshPlugins;
         // Windows' own settings may have changed meanwhile. Only then: a page built anew under the pointer eats the click.
@@ -38,6 +68,20 @@ internal sealed partial class SettingsWindow : PDWindow
         {
             if (_pages.Open == "General" && _allowed != _host?.NotificationsAllowed) _pages.Refresh();
         };
+    }
+
+    private void RefreshCleanEditor()
+    {
+        var edits = _model.Edits;
+        edits.PruneRemoved(_pages.Open);
+        var dirty = _pages.Open switch
+        {
+            "Topics" when edits.Topic is { } topic => !edits.TopicRemoved(topic) && edits.Topics.GetValueOrDefault(topic)?.Dirty == true,
+            "Servers" when edits.Server is { } server => !edits.ServerRemoved(server) && edits.Servers.GetValueOrDefault(server)?.Dirty == true,
+            "Rules" when edits.Rule is { } rule => !edits.RuleRemoved(rule) && edits.Rules.GetValueOrDefault(rule)?.Dirty == true,
+            _ => false,
+        };
+        if (!dirty && _pages.Open is "Topics" or "Servers" or "Rules") _pages.Refresh();
     }
 
     private void RefreshPlugins()
@@ -55,7 +99,11 @@ internal sealed partial class SettingsWindow : PDWindow
         new("Rules", PDGlyph.Filter, Rules),
         new("Plugins", PDGlyph.Shield, PluginsPage),
         new("About", PDGlyph.Info, About),
-    ], page.Length > 0 ? page : _model.Edits.Page, p => _model.Edits.Page = p);
+    ], page.Length > 0 ? page : _model.Edits.Page, p =>
+    {
+        _model.Edits.Page = p;
+        _model.Edits.PruneRemoved(p);
+    });
 
     private Engine Engine => _model.Engine;
 
@@ -63,6 +111,14 @@ internal sealed partial class SettingsWindow : PDWindow
     {
         (list.Width, list.Margin) = (204, new Thickness(24, 4, 0, 24));
         return PD.Fill(editor, left: list);
+    }
+
+    private UIElement RemovedEditor(string message, Action discard)
+    {
+        var bar = new PDSaveBar(new PDButton("Discard Edit", () => { discard(); _pages.Refresh(fromTop: true); },
+            "Drop the unsaved edit") { IsCancel = true });
+        bar.Say(message, PDRole.Fix);
+        return Fill(new Border(), bottom: bar);
     }
 
     /// <summary>The save bar of the page that was built last.</summary>

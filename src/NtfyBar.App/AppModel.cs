@@ -61,7 +61,8 @@ internal sealed class AppModel : IDisposable, ISettingsHost
             var text = Engine.IsDownloadingText;
             return UpdateActivity.BusyWith(_sends.Count, _downloads.Count + (text ? 1 : 0),
                 _publish is { IsVisible: true, HasDraft: true }, Engine.Commands.IsRunning,
-                Edits.HasTypedSecret || _settings?.IsVisible == true && Edits.HasDraft, Engine.IsHandlingMessage && !text);
+                Edits.HasTypedSecret || _settings?.IsVisible == true && Edits.HasDraft, Engine.IsHandlingMessage && !text,
+                _welcome is not null && SetupEdit?.HasTypedSecret == true);
         }
     }
     public ILog Log { get; }
@@ -70,6 +71,8 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     internal UndoOffer Undo => _undo;
     /// <summary>Settings being edited: not stored before Save, and still there when the window opens again.</summary>
     public SettingsEdits Edits { get; } = new();
+    /// <summary>The sign-in on the open setup page of Welcome.</summary>
+    internal ServerEdit? SetupEdit { get; set; }
     public string ConfigPath => _store.ConfigPath;
     public string DataFolder => _store.Directory;
     internal NotificationText? NewHistoryNote => Engine.DamagedHistory is { } name

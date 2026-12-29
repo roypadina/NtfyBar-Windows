@@ -24,7 +24,11 @@ internal static class Welcome
             if (model.Engine.Config.Topics.Count > 0) ReadyPage(); else w!.Close();
         });
 
-        void ReadyPage() => place.Child = Ready(model, () => w!.Close(), SetupPage);
+        void ReadyPage()
+        {
+            model.SetupEdit = null;
+            place.Child = Ready(model, () => w!.Close(), SetupPage);
+        }
     }
 
     internal static PDSetupSheet Setup(AppModel model, Action done, Action later, Action<ServerEdit>? fill = null)
@@ -32,6 +36,7 @@ internal static class Welcome
         var known = model.Engine.Config.Servers.FirstOrDefault();
         var edit = new ServerEdit(known ?? new ServerConfig());
         fill?.Invoke(edit);
+        model.SetupEdit = edit;
         var (topic, shared) = ("", true);
         var revision = 0;
         var said = V(0);

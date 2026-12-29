@@ -426,6 +426,21 @@ public class DraftTests
         Assert.False(File.Exists(app.Store.DraftsPath));
     });
 
+    [Fact]
+    public void AnUpdateWaitsForAPasswordTypedInWelcome() => Run(() =>
+    {
+        using var app = new AppFixture(configure: c => c.Servers[0].Auth = ServerAuth.WithBasic("reader", "example-saved"));
+        app.Model.ShowWelcome();
+        Pump();
+        var window = Assert.Single(Application.Current.Windows.OfType<Window>(), w => w.IsVisible);
+        Assert.Null(app.Model.BusyWith);
+        if (Parts<PasswordBox>(window).FirstOrDefault() is null) Click(window, "Add a Topic…");
+        Assert.Single(Parts<PasswordBox>(window)).Password = "example-typed";
+        Assert.Equal("Welcome has an unsaved sign-in", app.Model.BusyWith);
+        window.Close();
+        Assert.Null(app.Model.BusyWith);
+    });
+
     private static T Visible<T>() where T : Window
     {
         Pump();

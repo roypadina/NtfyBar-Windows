@@ -383,16 +383,18 @@ public class DraftTests
         Assert.Equal("Settings has unsaved edits", app.Model.BusyWith);
     });
 
-    [Fact]
-    public void AnUnsentReportComesBackWithoutOpeningItsWindow() => Run(() =>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnUnsentReportComesBackWithItsChoiceAndWithoutOpeningItsWindow(bool includeDetails) => Run(() =>
     {
         using var app = new AppFixture();
         Assert.True(app.Model.StartEngine());
-        app.Model.Kit.Cards.Report.Draft = (PadinaKit.FeedbackKind.Feature, "An example idea", "Unsent details");
+        app.Model.Kit.Cards.Report.Draft = (PadinaKit.FeedbackKind.Feature, "An example idea", "Unsent details", includeDetails);
         app.Model.EndSession();
 
         using var restored = Start(app);
-        Assert.Equal((PadinaKit.FeedbackKind.Feature, "An example idea", "Unsent details"), restored.Kit.Cards.Report.Draft);
+        Assert.Equal((PadinaKit.FeedbackKind.Feature, "An example idea", "Unsent details", includeDetails), restored.Kit.Cards.Report.Draft);
         Assert.Null(restored.BusyWith);
         Assert.Null(restored.Kit.Cards.Report.BusyWith);
     });

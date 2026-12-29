@@ -593,7 +593,12 @@ public sealed class DeliveryRecoveryTests
             _thread.Start();
         }
 
-        public override void Post(SendOrPostCallback callback, object? state) => _work.Add((callback, state));
+        public override void Post(SendOrPostCallback callback, object? state)
+        {
+            // Like a dispatcher that has shut down: a late continuation is dropped, it does not end the process.
+            try { _work.Add((callback, state)); }
+            catch (InvalidOperationException) { }
+        }
 
         public void Dispose()
         {

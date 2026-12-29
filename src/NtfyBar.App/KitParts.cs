@@ -47,11 +47,11 @@ internal sealed class KitParts : IDisposable
 
     internal ReportDraft? ReportDraft
     {
-        get => Cards.Report.Draft is var (kind, title, details) ? new($"{kind}", title, details) : null;
+        get => Cards.Report.Draft is var (kind, title, details, include) ? new($"{kind}", title, details, include) : null;
         set
         {
             if (value is not null && Enum.TryParse<FeedbackKind>(value.Kind, out var kind))
-                Cards.Report.Draft = (kind, value.Title, value.Details);
+                Cards.Report.Draft = (kind, value.Title, value.Details, value.IncludeDetails);
         }
     }
 

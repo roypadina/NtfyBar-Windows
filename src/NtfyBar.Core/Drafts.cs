@@ -24,4 +24,5 @@ public sealed record TopicDraft(JsonObject Original, TopicConfig Draft, bool IsN
 public sealed record RuleDraft(JsonObject Original, Rule Draft, bool IsNew);
 /// <summary>A null field was not changed.</summary>
 public sealed record ServerDraft(Guid Id, bool IsNew, string? Url, string? Type, string? User, [property: JsonRequired] bool SecretTyped);
-public sealed record ReportDraft(string Kind, string Title, string Details);
+/// <summary>Without a stored choice the app and system details stay off.</summary>
+public sealed record ReportDraft(string Kind, string Title, string Details, bool IncludeDetails);

@@ -25,7 +25,7 @@ public class DraftPersistenceTests
             SelectedRule = rule.Id,
             SelectedServer = topic.ServerId,
             NewMarketplace = "https://catalog.example",
-            Report = new("Bug", "Example report", "Draft details"),
+            Report = new("Bug", "Example report", "Draft details", true),
         };
 
         store.SaveDrafts(drafts);
@@ -83,7 +83,7 @@ public class DraftPersistenceTests
     {
         using var dir = new TempDir();
         var store = new ConfigStore(dir.Path, new XorProtector());
-        store.SaveDrafts(new() { Report = new("Bug", "Example report", "") });
+        store.SaveDrafts(new() { Report = new("Bug", "Example report", "", true) });
         Assert.True(File.Exists(store.DraftsPath));
         store.SaveDrafts(new() { SelectedTopic = Guid.NewGuid() });
         Assert.False(File.Exists(store.DraftsPath));
@@ -94,7 +94,7 @@ public class DraftPersistenceTests
     {
         using var dir = new TempDir();
         var store = new ConfigStore(dir.Path);
-        store.SaveDrafts(new() { Report = new("Bug", "Example report", "") });
+        store.SaveDrafts(new() { Report = new("Bug", "Example report", "", true) });
         var locked = new ConfigStore(dir.Path);
         using (File.Open(store.DraftsPath, FileMode.Open, FileAccess.Read, FileShare.None))
             Assert.Null(locked.TakeDrafts());
@@ -112,7 +112,7 @@ public class DraftPersistenceTests
         {
             Rules = [new(SettingsMerge.Snapshot(rule), rule, false)],
             Servers = [new(Guid.NewGuid(), false, null, null, "reader", true)],
-            Report = new("Bug", "Example report", ""),
+            Report = new("Bug", "Example report", "", true),
         });
         var json = JsonNode.Parse(File.ReadAllBytes(store.DraftsPath))!.AsObject();
         json["rules"]![0]!["draft"]!.AsObject().Remove("topicIds");
@@ -126,6 +126,15 @@ public class DraftPersistenceTests
     }
 
     [Fact]
+    public void AReportWithoutAStoredChoiceDoesNotAttachDetails()
+    {
+        using var dir = new TempDir();
+        var store = new ConfigStore(dir.Path);
+        File.WriteAllText(store.DraftsPath, """{"report":{"kind":"Bug","title":"Example report","details":""}}""");
+        Assert.False(store.TakeDrafts()!.Report!.IncludeDetails);
+    }
+
+    [Fact]
     public void DamagedEntriesAreSkippedIndependently()
     {
         using var dir = new TempDir();
@@ -136,7 +145,7 @@ public class DraftPersistenceTests
         {
             Publish = new("Keep this", [], "", "", 3, topic.Id),
             Topics = [new(SettingsMerge.Snapshot(topic), topic, false, TopicConfig.PlanShape.Same, 6)],
-            Report = new("Feature", "Example report", ""),
+            Report = new("Feature", "Example report", "", true),
         });
         var json = JsonNode.Parse(protector.Unprotect(File.ReadAllBytes(store.DraftsPath)))!.AsObject();
         json["topics"]!.AsArray().Insert(0, JsonNode.Parse("""{"original": {}, "draft": true}"""));

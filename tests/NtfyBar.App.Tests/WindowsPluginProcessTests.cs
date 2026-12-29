@@ -118,7 +118,7 @@ public sealed class WindowsPluginProcessTests(ITestOutputHelper output) : IDispo
         using var server = SingleInstance.Claim(instanceName, "control", message => pipeReceived.Writer.TryWrite(message));
         Assert.NotNull(server);
         var pipeName = (string)typeof(SingleInstance).GetMethod("PipeName", BindingFlags.Static | BindingFlags.NonPublic)!
-            .Invoke(null, [instanceName])!;
+            .Invoke(null, [$"{instanceName}-{WindowsIdentity.GetCurrent().User}"])!;
         // Keep a worker for a distinct package alive for both runs.
         using var first = Start(Host, PluginHost.Argument);
         var args = new[] { "--sandbox-probe", profileFile, settingsFile, downloadFile, programFile, port,

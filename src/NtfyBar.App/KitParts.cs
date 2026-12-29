@@ -26,7 +26,7 @@ internal sealed class KitParts : IDisposable
         this.model = model;
         App = pictureApp ?? KitApp.From(typeof(KitParts).Assembly, "NtfyBar", Slug, Repository, model.DataFolder);
         store = preview ? new KitStore(null) : KitStore.For(App);
-        Updater = new(App, store, UpdateWindow.Host(Application.Current, () => model.BusyWith, model.FinishWork, model.Quit));
+        Updater = new(App, store, UpdateWindow.Host(Application.Current, () => model.BusyWith ?? Cards?.Report.BusyWith, model.FinishWork, model.Quit));
         Usage = new(App, store, Build, () => Updater.ForUsageData, KitApps.UninstallKeys,
             appSettings: () => UsageFacts.Settings(model.Engine.Config, Shell.StartsWithWindows, model.NotificationsAllowed, DateTimeOffset.UtcNow, model.Engine.Rules,
                 model.Engine.Plugins?.Packages.Count(p => p.State == PluginState.Active) ?? 0));

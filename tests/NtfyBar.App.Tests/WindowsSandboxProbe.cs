@@ -12,7 +12,7 @@ namespace NtfyBar.App.Tests;
 internal static class WindowsSandboxProbe
 {
     private const uint QueryLimitedInformation = 0x1000;
-    private const uint GenericWrite = 0x40000000;
+    private const uint GenericReadWrite = 0xC0000000;
     private const uint OpenExisting = 3;
     private const int TokenIsAppContainer = 29;
 
@@ -81,11 +81,12 @@ internal static class WindowsSandboxProbe
 
     private static int OpenPipe(string name)
     {
-        using var handle = CreateFileW(@"\\.\pipe\" + name, GenericWrite, 0, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
+        using var handle = CreateFileW(@"\\.\pipe\" + name, GenericReadWrite, 0, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
         if (handle.IsInvalid) return Marshal.GetLastWin32Error();
-        using var stream = new FileStream(handle, FileAccess.Write);
+        using var stream = new FileStream(handle, FileAccess.ReadWrite, bufferSize: 0);
         stream.Write("probe\n"u8);
-        return 0;
+        // The app answers before it takes the line.
+        return stream.ReadByte() == 1 ? 0 : -1;
     }
 
     [DllImport("advapi32.dll", ExactSpelling = true, SetLastError = true)]

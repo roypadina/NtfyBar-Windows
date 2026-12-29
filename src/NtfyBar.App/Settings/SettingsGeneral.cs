@@ -18,7 +18,7 @@ internal sealed partial class SettingsWindow
     {
         var c = Engine.Config;
         PDToggle? start = null, sendTo = null;
-        start = new PDToggle("Start with Windows", c.LaunchAtLogin, on =>
+        start = new PDToggle("Start with Windows", Shell.ShowsAutostart(c), on =>
         {
             if (_host?.SetAutostart(on) == true) _model.Try(x => x.LaunchAtLogin = on); else start!.On = !on;
         }, "Runs by the clock, so messages reach this PC without opening the app.") { IsEnabled = _host is not null };

@@ -4,7 +4,7 @@ Allow 20 minutes after setup. Use a fresh test profile, an unpacked x64 build, a
 
 ## First run (2 min)
 
-1. Start `NtfyBar.exe`, handle SmartScreen if prompted, then click **Set Up Later** in Welcome. Expect a bell in the tray or its overflow. Click it and expect **Set Up NtfyBar**.
+1. Start `NtfyBar.exe`, handle SmartScreen if prompted, then click **Set Up Later** in Welcome. Expect no NtfyBar entry in Task Manager's startup apps and a bell in the tray or its overflow. Click it and expect **Set Up NtfyBar**.
 2. Open setup again. Enter the server, sign-in and topic, then click **Connect** and **Done**. Expect the ready screen, followed by a connected status at the bell. In **Settings › Topics**, expect the new topic to copy and download nothing. Turn on **Copy the message to the clipboard**, **Download attachments** and **Copy the downloaded attachment to the clipboard**, record **Send clipboard to this topic**, and save. Start the exe again and expect the existing panel to open with one tray icon.
 
 ## Receiving (3 min)
@@ -28,7 +28,7 @@ Allow 20 minutes after setup. Use a fresh test profile, an unpacked x64 build, a
 
 ## Notifications (2 min)
 
-9. Send text with an HTTP or HTTPS click link. Replace the clipboard text, then click the notification's **Copy** button and paste into Notepad. Expect the received text. Use **Open** on a fresh link notification and expect the browser. Click the body of another notification and expect the panel.
+9. Send text with an HTTP or HTTPS click link. Replace the clipboard text, then click the notification's **Copy** button and paste into Notepad. Expect the received text. Use **Open** on a fresh link notification and expect the browser. Click another link notification itself and expect the browser and a read message. Click one without a link and expect its pop-up. Send a message with low priority and expect a notification without a sound.
 10. Send a file and use **Open folder** on its notification. Expect Explorer with the saved file selected. Send one more file after the previous burst has ended, then use **Open** and expect its default app.
 
 ## Sending (3 min)

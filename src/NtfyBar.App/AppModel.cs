@@ -16,8 +16,8 @@ namespace NtfyBar.App;
 /// </summary>
 internal sealed class AppModel : IDisposable, ISettingsHost
 {
-    // Notification button actions. Value: a message id (copy, fetch, link) or a saved file path (open, reveal).
-    internal const string CopyAction = "copy", FetchAction = "fetch", LinkAction = "link", OpenAction = "open", RevealAction = "reveal", SettingsAction = "settings", HistoryAction = "history";
+    // What a notification's button or a click on it does. Value: a message (copy, fetch, link, message, output) or a saved file path (open, reveal).
+    internal const string CopyAction = "copy", MessageAction = "message", OutputAction = "output", FetchAction = "fetch", LinkAction = "link", OpenAction = "open", RevealAction = "reveal", SettingsAction = "settings", HistoryAction = "history";
 
     private readonly ConfigStore _store;
     private readonly EffectPerformer _performer;
@@ -241,14 +241,14 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     internal bool AlertsMuted(Guid topicId) => Engine.Config.IsPaused(DateTimeOffset.Now)
         || Engine.Config.Topic(topicId) is not { Enabled: true } topic || topic.IsMuted(DateTimeOffset.Now);
 
-    internal Func<ToastNotice, bool> Toast { get; init; } = notice =>
-        Toasts.Show(notice.Title, notice.Body, notice.Buttons, notice.Tag, notice.Silent, notice.Activation);
+    internal Func<ToastNotice, bool> Toast { get; init; } = Toasts.Show;
+    internal Func<string, bool> Browse { get; init; } = Shell.Browse;
     internal Func<ClipboardContent?> ReadClipboard { get; init; } = ClipboardIO.Read;
     internal Func<string, bool> PutText { get; init; } = ClipboardIO.SetText;
     internal Action<string> PlaySound { get; init; } = Sounds.Play;
     internal bool PostToast(string title, string? body = null, IEnumerable<ToastButtonSpec>? buttons = null,
-        string? tag = null, bool silent = false, string? activation = null) =>
-        Toast(new(title, body, buttons, tag, silent, activation));
+        string? tag = null, bool silent = false, string? activation = null, string? activationValue = null) =>
+        Toast(new(title, body, buttons, tag, silent, activation, activationValue));
 
     private void ConfigChanged()
     {
@@ -538,8 +538,8 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         }
         else if (item.Link is { } link)
         {
-            if (Shell.Browse(link)) Kit.Handled(item.Message);
-            else Say("Windows has no browser to open the link.", false);
+            if (Browse(link)) Kit.Handled(item.Message);
+            else Say(NoBrowser, false);
         }
     }
 
@@ -566,12 +566,13 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         Log.Info($"notification clicked: {action ?? "(body)"}");
         switch (action)
         {
-            case CopyAction or FetchAction or LinkAction:
+            case CopyAction or FetchAction or LinkAction or MessageAction or OutputAction:
                 if (FindToastMessage(value) is not { } item) PostToast("That message is gone", "It was deleted, or many newer ones came since.");
                 else if (action == CopyAction)
                 {
                     if (await CopyAsync(item)) Engine.MarkRead(item);
                 }
+                else if (action is MessageAction or OutputAction) FollowNotification(item, output: action == OutputAction);
                 else Open(item);
                 break;
             case OpenAction or RevealAction when File.Exists(value):
@@ -597,6 +598,17 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         }
     }
 
+    /// <summary>A click on a message's notification, as on the Mac: its link, else its popup. <paramref name="output"/>: the notification showed a command's result.</summary>
+    private void FollowNotification(RecentItem item, bool output)
+    {
+        Engine.MarkRead(item);
+        if (!output) Kit.Handled(item.Message);
+        if (SafeOpen.Url(item.Ntfy.Click) is not { } link) ShowRecent(item);
+        else if (!Browse(link.AbsoluteUri)) Say(NoBrowser, false);
+    }
+
+    private const string NoBrowser = "Windows has no browser to open the link.";
+
     internal static string ToastKey(RecentItem item) => $"{item.TopicId:N}/{item.Id}";
 
     private RecentItem? FindToastMessage(string? value) =>
@@ -621,7 +633,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         switch (button.Action)
         {
             case PopupButtonAction.Open(var url):
-                if (SafeOpen.Url(url.OriginalString) is not { } safe || !Shell.Browse(safe.AbsoluteUri)) return failure;
+                if (SafeOpen.Url(url.OriginalString) is not { } safe || !Browse(safe.AbsoluteUri)) return failure;
                 ReadAndDismiss();
                 break;
             case PopupButtonAction.Copy(var text):

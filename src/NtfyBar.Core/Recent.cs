@@ -7,7 +7,7 @@ public sealed class RecentItem(IncomingMessage message)
 {
     public const int LabelChars = 60;
 
-    private readonly (string Emoji, IReadOnlyList<string> OtherTags) _tags = SplitTags(message.Message.Tags);
+    private readonly (IReadOnlyList<string> Emoji, IReadOnlyList<string> OtherTags) _tags = Core.Emoji.Split(message.Message.Tags);
 
     public IncomingMessage Message { get; internal set; } = message;
     public string Id => Ntfy.Id;
@@ -43,17 +43,9 @@ public sealed class RecentItem(IncomingMessage message)
     public bool Sent => Message.Handling == Handling.OwnEcho;
 
     /// <summary>Emoji to show before the title, separated by spaces. Empty when there are none.</summary>
-    public string Emoji => _tags.Emoji;
-    /// <summary>Plain tags with the sender's device tag omitted if it comes first.</summary>
+    public string Emoji => string.Join(' ', _tags.Emoji);
+    /// <summary>The tags that are no emoji, the sender's own tag too.</summary>
     public IReadOnlyList<string> OtherTags => _tags.OtherTags;
-
-    private static (string Emoji, IReadOnlyList<string> OtherTags) SplitTags(IReadOnlyList<string> tags)
-    {
-        if (tags is [var first, ..] && (first == "maccyplus" || first?.StartsWith("ntfybar-", StringComparison.Ordinal) == true))
-            tags = [.. tags.Skip(1)];
-        var (emoji, otherTags) = Core.Emoji.Split(tags);
-        return (string.Join(' ', emoji), otherTags);
-    }
 
     /// <summary>The page the message points to; only http(s): anything else could start a program here.</summary>
     public string? Link => Web(Message.Message.Click) ?? Message.Message.Actions.Where(a => a.Action == "view").Select(a => Web(a.Url)).FirstOrDefault(u => u is not null);
@@ -64,7 +56,7 @@ public sealed class RecentItem(IncomingMessage message)
     public bool Matches(string words) => words.Length == 0 || new[] { Message.Message.Title, Text ?? Message.Message.Message, Message.Message.Attachment?.Name, Message.Topic.DisplayLabel }
         .Any(t => t?.Contains(words, StringComparison.CurrentCultureIgnoreCase) == true);
 
-    /// <summary>"Clipboard · hello world", "Sent · Clipboard · photo.jpg": one line, never the raw topic name.</summary>
+    /// <summary>"Notes · hello world", "Sent · Notes · photo.jpg": one line, never the raw topic name.</summary>
     public string Label
     {
         get

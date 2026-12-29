@@ -169,7 +169,7 @@ internal static class Program
         log.Error($"unexpected error: {Describe(e)}");
         if (DateTime.UtcNow - _lastErrorToast < TimeSpan.FromMinutes(1)) return;
         _lastErrorToast = DateTime.UtcNow;
-        Toasts.Show("NtfyBar hit an unexpected error", @"It keeps running. Details: %LOCALAPPDATA%\NtfyBar\logs");
+        Toasts.Show(new("NtfyBar hit an unexpected error", @"It keeps running. Details: %LOCALAPPDATA%\NtfyBar\logs", null, null, false, null));
     }
 
     /// <summary>Type names and stack only: exception messages can hold message text, paths or the server host.</summary>

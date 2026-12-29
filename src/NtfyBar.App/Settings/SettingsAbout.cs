@@ -16,7 +16,7 @@ internal sealed partial class SettingsWindow
             new Image { Source = PDLook.AppIcon, Width = 72, Height = 72 }.Margin(0, 0, 0, 6),
             Text("NtfyBar", PDFont.Sentence).Heading(2),
             Text($"Version {AppModel.Version} · Beta", PDFont.Body, PDColor.SecondaryInk),
-            Text("Messages, pictures and files between your devices, through any ntfy server.", PDFont.Body, PDColor.SecondaryInk, wrap: true),
+            Text("Shows ntfy push messages on this PC, as a notification or a popup that stays until you act.", PDFont.Body, PDColor.SecondaryInk, wrap: true),
             kit is null ? null : KitButtons([kit.UpdateEntry()]).Margin(0, 12, 0, 0),
             kit is null ? null : KitButtons([new("Welcome…", _host!.ShowWelcome), .. kit.GuideEntries()]),
             kit is null ? null : KitButtons(kit.ReportEntries()),

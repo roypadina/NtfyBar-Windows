@@ -17,7 +17,23 @@ public class ConfigTests
         Assert.Null(c.Publish.Hotkey);
         Assert.Null(c.Publish.LastTopicId);
         Assert.Equal(AppConfig.DefaultDownloadDir, c.DownloadDir);
-        Assert.True(c.LaunchAtLogin);
+        Assert.False(c.LaunchAtLogin);
+    }
+
+    /// <summary>Off for a new user. Who has a file keeps what it says; without the key it was on.</summary>
+    [Theory]
+    [InlineData(""" "launchAtLogin":true, """, true)]
+    [InlineData(""" "launchAtLogin":false, """, false)]
+    [InlineData("", true)]
+    public void AnExistingUserKeepsStartWithWindows(string field, bool on)
+    {
+        using var dir = new TempDir();
+        var store = new ConfigStore(dir.Path);
+        File.WriteAllText(store.ConfigPath, "{" + field + """ "servers":[], "topics":[] }""");
+        var config = store.LoadConfig()!;
+        Assert.Equal(on, config.LaunchAtLogin);
+        store.SaveConfig(config);
+        Assert.Equal(on, store.LoadConfig()!.LaunchAtLogin);
     }
 
     [Fact]

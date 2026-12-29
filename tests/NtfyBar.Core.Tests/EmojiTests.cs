@@ -32,22 +32,16 @@ public class EmojiTests
         Assert.Empty(item.OtherTags);
     }
 
+    /// <summary>As on the Mac: a sender's own tag is a tag like any other.</summary>
     [Theory]
     [InlineData("ntfybar-win")]
     [InlineData("ntfybar-mac")]
-    [InlineData("maccyplus")]
-    public void OnlyTheFirstTagCanBeTheSender(string sender)
+    [InlineData("other-app")]
+    public void TheSendersTagIsShown(string sender)
     {
-        var item = Recent(Msg.Make(tags: [sender, "warning", "backup", sender]));
+        var item = Recent(Msg.Make(tags: [sender, "warning", "backup"]));
         Assert.Equal("⚠️", item.Emoji);
-        Assert.Equal(["backup", sender], item.OtherTags);
-    }
-
-    [Fact]
-    public void AnEmojiFirstDoesNotMakeTheNextTagASender()
-    {
-        var item = Recent(Msg.Make(tags: ["warning", "ntfybar-win", "maccyplus"]));
-        Assert.Equal(["ntfybar-win", "maccyplus"], item.OtherTags);
+        Assert.Equal([sender, "backup"], item.OtherTags);
     }
 
     [Fact]
@@ -57,7 +51,7 @@ public class EmojiTests
             tags: ["ntfybar-win", "white_check_mark", "backup", "warning"]));
         Assert.Equal(ClipKind.File, item.Message.Kind);
         Assert.Equal("✅ ⚠️", item.Emoji);
-        Assert.Equal(["backup"], item.OtherTags);
+        Assert.Equal(["ntfybar-win", "backup"], item.OtherTags);
     }
 
     private static RecentItem Recent(NtfyMessage message)

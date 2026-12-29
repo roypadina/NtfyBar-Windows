@@ -14,7 +14,7 @@
 - Mute one topic or pause all incoming notifications while copying and saving continue.
 - Set up multiple servers with no sign-in, a username and password, or an access token.
 - Preview a draft topic plan locally and check read access from the Servers page.
-- Copy text or open links and files from Windows notification buttons.
+- Copy text or open links and files from Windows notification buttons. Click the notification itself to open its message's link, or its pop-up.
 - Send a message or files from Publish, the clipboard with a topic's own shortcut, or files through Explorer or `--send`.
 - Install and uninstall NtfyBar from Windows. Uninstall asks whether to delete everything NtfyBar saved, logs included, or to keep it. Received files always stay.
 - Check for updates from the tray or Settings, with optional automatic installation when the PC is idle.
@@ -25,13 +25,14 @@
 
 ### Changed
 
-- Start with Windows runs in the tray without opening Welcome. Reopen Welcome from About any time.
+- Start with Windows is off until you turn it on. It runs in the tray without opening Welcome. Reopen Welcome from About any time.
 - Settings has General, Topics, Servers, Rules, Plugins and About pages and remembers your place while the app runs.
 - Publish has a new layout for composing messages and adding files. A retry sends only the parts that did not go out.
 - The panel and windows follow Windows light and dark mode.
 - The panel's header shrinks to one line as the list scrolls, so more messages fit.
 - Escape clears the search first, then closes the panel.
-- Recognized tags appear as symbols in the panel and notifications.
+- Recognized tags appear as symbols in the panel and notifications. An open message lists all its other tags.
+- Messages with low or min priority make no sound unless you chose one for the topic or in a rule.
 
 ### Fixed
 

@@ -150,13 +150,13 @@ internal static class Program
         var store = new ConfigStore(Path.Combine(Work, Guid.NewGuid().ToString("N")));
         var model = new AppModel(store, NullLog.Instance, new PicturePopups(), new MadeUpServer(answer), KitPictures.App(store.Directory)) { AskWindows = () => allowed };
         OpenModels.Add(model);
-        var c = new AppConfig { LaunchAtLogin = true, DownloadDir = @"C:\Users\Sam\Downloads\NtfyBar", Servers = [new ServerConfig { Url = "https://public-ntfy.example" }] };
+        var c = new AppConfig { DownloadDir = @"C:\Users\Sam\Downloads\NtfyBar", Servers = [new ServerConfig { Url = "https://public-ntfy.example" }] };
         if (topics)
         {
             c.Servers = [new ServerConfig { Url = "https://ntfy.example", Auth = ServerAuth.WithBasic("sam", "made-up") }, new ServerConfig { Url = "https://public-ntfy.example" }];
             c.Topics =
             [
-                new TopicConfig { Id = Topics[0], ServerId = c.Servers[0].Id, Topic = "ntfybar-9f3a1c7b2e", Label = "Clipboard", CopyToClipboard = true, DownloadAttachments = true, CopyAttachment = true },
+                new TopicConfig { Id = Topics[0], ServerId = c.Servers[0].Id, Topic = "ntfybar-9f3a1c7b2e", Label = "Notes", CopyToClipboard = true, DownloadAttachments = true, CopyAttachment = true },
                 new TopicConfig { Id = Topics[1], ServerId = c.Servers[0].Id, Topic = "home-server-4c2e", Label = "Home server" },
                 new TopicConfig { Id = Topics[2], ServerId = c.Servers[1].Id, Topic = "ci-builds-77d1", Label = "CI builds" },
                 new TopicConfig { Id = Topics[3], ServerId = c.Servers[0].Id, Topic = "backups-51ab", Label = "Backups", Enabled = false },
@@ -165,7 +165,7 @@ internal static class Program
         }
         c.Publish.Title = "Office PC";
         change?.Invoke(c);
-        model.Update(x => (x.Servers, x.Topics, x.Publish, x.DownloadDir, x.LaunchAtLogin, x.PausedUntil) = (c.Servers, c.Topics, c.Publish, c.DownloadDir, c.LaunchAtLogin, c.PausedUntil));
+        model.Update(x => (x.Servers, x.Topics, x.Publish, x.DownloadDir, x.PausedUntil) = (c.Servers, c.Topics, c.Publish, c.DownloadDir, c.PausedUntil));
         model.Engine.Start();
         if (messages && topics) model.Engine.History.Load(Messages(model.Engine.Config, hebrew));
         then?.Invoke(model);

@@ -2,6 +2,8 @@ using System.Net.Http;
 using System.Text.Json;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Xml.Linq;
+using Microsoft.Toolkit.Uwp.Notifications;
 using NtfyBar.Core;
 using PadinaDesign;
 using static NtfyBar.App.Tests.Ui;
@@ -44,6 +46,92 @@ public class MessageJoinTests
         Assert.Equal(AppModel.HistoryAction, app.Toasts[2].Activation);
     });
 
+    /// <summary>As on the Mac: the message is read, and its link opens, else its popup.</summary>
+    [Theory]
+    [InlineData("https://status.example/42", true)]
+    [InlineData(null, false)]
+    [InlineData("calc.exe", false)]
+    public void AClickOnANotificationOpensTheMessagesLinkOrItsPopup(string? click, bool opensLink) => Run(() =>
+    {
+        using var app = new AppFixture();
+        var plain = Item(app.Config.Topics[0], "clicked", 1);
+        var item = new RecentItem(plain.Message with { Message = plain.Ntfy with { Click = click, Actions = [new("view", "Docs", "https://docs.example", null)] } });
+        app.Model.Engine.History.Load([item]);
+        new EffectPerformer(app.Model, app.Popups).Perform([new Effect.Notify(item, "Workshop")]);
+
+        app.Model.ActivateToast(Clicked(Assert.Single(app.Toasts)));
+        Assert.True(item.Read);
+        Assert.Equal(opensLink ? [click!] : [], app.Browsed);
+        if (opensLink) Assert.Empty(app.Popups.Visible);
+        else Assert.Equal((item.TopicId, item.Id), (Assert.Single(app.Popups.Visible).Value.Content.TopicId, app.Popups.Visible.Values.Single().Content.MessageId));
+
+        app.Model.Engine.Delete(item);
+        app.Model.ActivateToast(Clicked(app.Toasts[0]));
+        Assert.Equal("That message is gone", app.Toasts[1].Title);
+    });
+
+    [Fact]
+    public void ACommandsResultFollowsItsMessage() => Run(() =>
+    {
+        var command = new FakeCommand();
+        var settings = new CommandSettings("an invented command");
+        using var app = new AppFixture(configure: c => c.Topics[0].Command = settings, commandRunner: command);
+        var item = Item(app.Config.Topics[0], "asked", 1, 2);
+        app.Model.Engine.History.Load([item]);
+        new EffectPerformer(app.Model, app.Popups).Perform([new Effect.RunCommand(settings, item, "Workshop", new(Title: "Result", Body: "{output}"))]);
+        command.Result.SetResult(new(0, false, "4921", ""));
+        Until(() => app.Toasts.Count == 1, "the command's result");
+        var toast = app.Toasts[0];
+        Assert.Equal(("Result", "4921", true, AppModel.OutputAction), (toast.Title, toast.Body, toast.Silent, toast.Activation));
+        app.Model.ActivateToast(Clicked(toast));
+        Assert.True(item.Read);
+        Assert.Equal(item.Id, Assert.Single(app.Popups.Visible).Value.Content.MessageId);
+    });
+
+    /// <summary>What Windows hands back for a click on the notification itself.</summary>
+    private static string Clicked(ToastNotice notice) => $"action={notice.Activation};value={notice.ActivationValue}";
+
+    /// <summary>A button keeps its own action beside the one of the notification.</summary>
+    [Fact]
+    public void ANotificationAndItsButtonsCarryTheirOwnActions()
+    {
+        var xml = XDocument.Parse(Toasts.Build(new("Title", "Body", [new("Copy", "copy", "one"), new("Settings", "settings")], null, true, "message", "two")).GetToastContent().GetContent());
+        Assert.Equal(("message", "two"), Read(xml.Root!.Attribute("launch")!));
+        var buttons = xml.Descendants("action").Select(e => Read(e.Attribute("arguments")!)).ToArray();
+        Assert.Equal(("copy", "one"), buttons[0]);
+        Assert.Equal("settings", buttons[1].Action);
+        Assert.Equal("true", xml.Descendants("audio").Single().Attribute("silent")!.Value);
+
+        static (string Action, string Value) Read(XAttribute arguments)
+        {
+            var parsed = ToastArguments.Parse(arguments.Value);
+            return (parsed[Toasts.ActionKey], parsed.TryGetValue(Toasts.ValueKey, out var value) ? value : "");
+        }
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    [InlineData(3, false)]
+    [InlineData(5, false)]
+    public void LowAndMinPriorityMakeNoSound(int priority, bool silent) => Run(() =>
+    {
+        using var app = new AppFixture();
+        var item = Item(app.Config.Topics[0], "text", 1, priority);
+        var now = DateTimeOffset.UtcNow;
+        var file = new RecentItem(item.Message with
+        {
+            Kind = ClipKind.File,
+            Message = item.Ntfy with { Id = "file", Attachment = new("notes.pdf", "https://relay.example/file/notes", "application/pdf", 18, now.AddHours(1).ToUnixTimeSeconds()) },
+        });
+        app.Model.Engine.History.Load([item, file]);
+        new EffectPerformer(app.Model, app.Popups).Perform([new Effect.Notify(item, "Workshop"), new Effect.Notify(file, "Workshop"), new Effect.Attachment(file, null)]);
+        Until(() => app.Toasts.Count == 2, "the file to save");
+        app.Model.TestTopic(app.Config.Topics[0].Copy(), priority);
+        Assert.Equal([silent, silent, silent], app.Toasts.Select(t => t.Silent));
+        Assert.Equal([AppModel.ToastKey(item), AppModel.ToastKey(file), null], app.Toasts.Select(t => t.ActivationValue));
+    });
+
     [Fact]
     public void LocalTopicTestOnlyPreviewsAlertsAndSound() => Run(() =>
     {
@@ -82,6 +170,7 @@ public class MessageJoinTests
         Until(() => app.Toasts.Count == 2 && app.Clipboard.Count == 1, "files to save and the long message to be copied");
         Assert.Equal("2 files saved", app.Toasts[1].Title);
         Assert.Equal(app.Toasts[0].Tag, app.Toasts[1].Tag);
+        Assert.Equal((AppModel.MessageAction, null), (app.Toasts[0].Activation, app.Toasts[1].Activation));
         Assert.EndsWith("first.pdf", first.Path);
         Assert.EndsWith("second.pdf", second.Path);
         Assert.Null(text.Path);
@@ -267,7 +356,7 @@ public class MessageJoinTests
     private static RecentItem Item(TopicConfig topic, string id, int minutes, int priority = 3)
     {
         var date = DateTimeOffset.UtcNow.AddMinutes(-minutes);
-        var message = new NtfyMessage { Id = id, Event = "message", Time = date.ToUnixTimeSeconds(), Message = id, Priority = priority };
+        var message = new NtfyMessage { Id = id, Topic = topic.Topic, Event = "message", Time = date.ToUnixTimeSeconds(), Message = id, Priority = priority };
         return new(new(topic.ServerId, topic, message, ClipKind.Text, Handling.Live, false, date));
     }
 

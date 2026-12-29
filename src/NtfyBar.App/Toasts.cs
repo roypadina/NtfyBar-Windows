@@ -5,7 +5,7 @@ namespace NtfyBar.App;
 
 /// <summary>A toast button: <paramref name="Action"/> + optional <paramref name="Value"/> come back in the activation arguments.</summary>
 internal sealed record ToastButtonSpec(string Label, string Action, string? Value = null);
-internal sealed record ToastNotice(string Title, string? Body, IEnumerable<ToastButtonSpec>? Buttons, string? Tag, bool Silent, string? Activation);
+internal sealed record ToastNotice(string Title, string? Body, IEnumerable<ToastButtonSpec>? Buttons, string? Tag, bool Silent, string? Activation, string? ActivationValue = null);
 
 /// <summary>
 /// Thin wrapper over the Community Toolkit compat API (works unpackaged: it registers an AUMID and a
@@ -46,27 +46,16 @@ internal static class Toasts
     }
 
     /// <summary>
-    /// Up to 2 buttons (more are ignored). A toast with the same <paramref name="tag"/> replaces the
-    /// previous one (multi-file bursts). <paramref name="silent"/> = no sound.
+    /// A toast with the same tag replaces the previous one (multi-file bursts).
     /// </summary>
-    public static bool Show(string title, string? body = null, IEnumerable<ToastButtonSpec>? buttons = null, string? tag = null, bool silent = false, string? activation = null)
+    public static bool Show(ToastNotice notice)
     {
         try
         {
-            var builder = new ToastContentBuilder().AddText(title);
-            if (activation is not null) builder.AddArgument(ActionKey, activation);
-            if (!string.IsNullOrEmpty(body)) builder.AddText(body);
-            foreach (var b in (buttons ?? []).Take(2))
+            Build(notice).Show(toast =>
             {
-                var button = new ToastButton().SetContent(b.Label).AddArgument(ActionKey, b.Action);
-                if (b.Value is not null) button.AddArgument(ValueKey, b.Value);
-                builder.AddButton(button);
-            }
-            if (silent) builder.AddAudio(new ToastAudio { Silent = true });
-            builder.Show(toast =>
-            {
-                if (tag is null) return;
-                toast.Tag = tag;
+                if (notice.Tag is null) return;
+                toast.Tag = notice.Tag;
                 toast.Group = "ntfybar";
             });
             return true;
@@ -77,5 +66,22 @@ internal static class Toasts
             _log.Error($"toast failed: {e.GetType().Name}");
             return false;
         }
+    }
+
+    /// <summary>Up to 2 buttons (more are ignored).</summary>
+    internal static ToastContentBuilder Build(ToastNotice notice)
+    {
+        var builder = new ToastContentBuilder().AddText(notice.Title);
+        if (notice.Activation is not null) builder.AddArgument(ActionKey, notice.Activation);
+        if (notice.ActivationValue is not null) builder.AddArgument(ValueKey, notice.ActivationValue);
+        if (!string.IsNullOrEmpty(notice.Body)) builder.AddText(notice.Body);
+        foreach (var b in (notice.Buttons ?? []).Take(2))
+        {
+            var button = new ToastButton().SetContent(b.Label).AddArgument(ActionKey, b.Action);
+            if (b.Value is not null) button.AddArgument(ValueKey, b.Value);
+            builder.AddButton(button);
+        }
+        if (notice.Silent) builder.AddAudio(new ToastAudio { Silent = true });
+        return builder;
     }
 }

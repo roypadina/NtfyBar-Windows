@@ -82,6 +82,9 @@ public class WelcomeTests
         Assert.Equal("Messages", topic.Label);
         Assert.False(topic.CopyToClipboard || topic.DownloadAttachments || topic.CopyAttachment);
         Assert.Null(config.Publish.LastTopicId);
+        Assert.False(config.LaunchAtLogin);
+        Assert.False(Find<ToggleButton>(view.Content, "Start with Windows").IsChecked);
+        Assert.DoesNotContain("Send files", Words(view.Content));
     });
 
     /// <summary>Running setup again for the same topic reuses both records.</summary>

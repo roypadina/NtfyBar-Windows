@@ -23,6 +23,7 @@ internal sealed class AppFixture : IDisposable
     public List<ToastNotice> Toasts { get; } = [];
     public List<string> Clipboard { get; } = [];
     public List<string> Sounds { get; } = [];
+    public List<string> Browsed { get; } = [];
     public AppConfig Config => Model.Engine.Config;
 
     public AppFixture(int? topics = 2, MadeUpServer? server = null, Action<AppConfig>? configure = null, AppModel.RegisterHotkey? registerKey = null,
@@ -38,6 +39,7 @@ internal sealed class AppFixture : IDisposable
             ReadClipboard = () => outgoingClipboard,
             PutText = text => { Clipboard.Add(text); return true; },
             PlaySound = Sounds.Add,
+            Browse = url => { Browsed.Add(url); return true; },
             RegisterKey = registerKey ?? HotKey.TryRegister,
         };
         Config.DownloadDir = Path.Combine(Store.Directory, "received");

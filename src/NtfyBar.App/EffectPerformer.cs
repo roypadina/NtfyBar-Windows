@@ -21,7 +21,7 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
             switch (effect)
             {
                 case Effect.Notify(var item, var label):
-                    if (preview) Post(NotificationText.Message(item, label), ownSound);
+                    if (preview) Post(NotificationText.Message(item, label), Quiet(item, ownSound));
                     else if (!savedNotices.Contains(item.Key)) Notify(item, label, ownSound);
                     break;
                 case Effect.Popup(var request):
@@ -44,10 +44,10 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
                     Show(PopupContent.Flood(topicId, label, count), count: false);
                     break;
                 case Effect.SummaryNotification(_, var label, var count) when !preview:
-                    Post(NotificationText.CatchUp(label, count), silent: true, history: true);
+                    Post(NotificationText.CatchUp(label, count), silent: true, AppModel.HistoryAction);
                     break;
                 case Effect.FloodNotification(_, var label) when !preview:
-                    Post(NotificationText.Flood(label), history: true);
+                    Post(NotificationText.Flood(label), activation: AppModel.HistoryAction);
                     break;
                 case Effect.Copy copy when !preview:
                     model.CopyAutomatically(copy.ArrivalOrder, () => model.CopyText(copy.Text));
@@ -70,7 +70,8 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
                             var outcome = command.Output.Result(result, command.Message, command.Label);
                             if (outcome.Copy is { } text)
                                 model.CopyAutomatically(command.Message.ArrivalOrder, () => model.CopyText(text));
-                            if (outcome.Notification is { } note && !model.AlertsMuted(command.Message.TopicId)) Post(note);
+                            if (outcome.Notification is { } note && !model.AlertsMuted(command.Message.TopicId))
+                                Post(note, Quiet(command.Message), AppModel.OutputAction, command.Message);
                         });
                     break;
                 case Effect.OpenUrl(var url) when !preview:
@@ -98,18 +99,23 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
         if (count) model.Kit.Delivered();
     }
 
-    private void Post(NotificationText text, bool silent = false, bool history = false)
+    /// <summary>The app plays its own sound, or ntfy means none: min and low priority are silent.</summary>
+    private static bool Quiet(RecentItem item, bool ownSound = false) => ownSound || item.Priority <= 2;
+
+    private void Post(NotificationText text, bool silent = false, string? activation = null, RecentItem? item = null)
     {
         if (model.CanPerformEffects)
-            model.PostToast(text.Title, Body(text), silent: silent, activation: history ? AppModel.HistoryAction : null);
+            model.PostToast(text.Title, Body(text), silent: silent, activation: activation, activationValue: item is null ? null : AppModel.ToastKey(item));
     }
 
     private static string Body(NotificationText text) =>
         string.Join("\n", new[] { text.Subtitle, text.Body }.Where(line => line.Length > 0));
 
-    private bool Deliver(string title, string? body, IEnumerable<ToastButtonSpec>? buttons, string? tag = null, bool silent = false)
+    /// <summary><paramref name="item"/>: the message a click opens; null: the panel.</summary>
+    private bool Deliver(string title, string? body, IEnumerable<ToastButtonSpec>? buttons, RecentItem? item, string? tag = null, bool silent = false)
     {
-        if (!model.CanPerformEffects || !model.PostToast(title, body, buttons, tag, silent)) return false;
+        if (!model.CanPerformEffects || !model.PostToast(title, body, buttons, tag, silent,
+            item is null ? null : AppModel.MessageAction, item is null ? null : AppModel.ToastKey(item))) return false;
         if (model.NotificationsAllowed != false) model.Kit.Delivered();
         return true;
     }
@@ -118,20 +124,21 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
     {
         var note = NotificationText.Message(item, label);
         var key = AppModel.ToastKey(item);
+        silent = Quiet(item, silent);
         if (item.Message.Kind is ClipKind.Image or ClipKind.File)
         {
-            Deliver(note.Title, AppModel.AttachmentName(item), [new("Open", AppModel.FetchAction, key)], silent: silent);
+            Deliver(note.Title, AppModel.AttachmentName(item), [new("Open", AppModel.FetchAction, key)], item, silent: silent);
             return;
         }
         if (item.Message.Kind == ClipKind.ExpiredAttachment)
         {
-            Deliver(note.Title, $"{AppModel.AttachmentName(item)}: attachment expired on the server", null, silent: silent);
+            Deliver(note.Title, $"{AppModel.AttachmentName(item)}: attachment expired on the server", null, item, silent: silent);
             return;
         }
         List<ToastButtonSpec> buttons = [];
         if (item.Link is not null) buttons.Add(new("Open", AppModel.LinkAction, key));
         if (item.Body.Length > 0 || item.Title is { Length: > 0 }) buttons.Add(new("Copy", AppModel.CopyAction, key));
-        Deliver(note.Title, Body(note), buttons, silent: silent);
+        Deliver(note.Title, Body(note), buttons, item, silent: silent);
     }
 
     private async Task Attachment(RecentItem item, double? after, bool notify, bool silent)
@@ -155,10 +162,10 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
         {
             var title = NotificationText.Message(item, model.Label(item.Message)).Title;
             Deliver(title, $"{Path.GetFileName(path)} {(copied ? "saved and copied" : "saved")}",
-                [new("Open", AppModel.OpenAction, path), new("Open folder", AppModel.RevealAction, path)], tag, silent);
+                [new("Open", AppModel.OpenAction, path), new("Open folder", AppModel.RevealAction, path)], item, tag, Quiet(item, silent));
         }
         else
             Deliver($"{count} files saved", copied ? "The last one is on the clipboard." : null,
-                [new("Open folder", AppModel.RevealAction, path)], tag, silent);
+                [new("Open folder", AppModel.RevealAction, path)], null, tag, Quiet(item, silent));
     }
 }

@@ -17,7 +17,8 @@ public sealed class AppConfig : ExtensibleConfig
     public PublishSettings Publish { get; set; } = new();
     /// <summary>Where received files go. Default <c>%USERPROFILE%\Downloads\NtfyBar</c>.</summary>
     public string DownloadDir { get; set; } = DefaultDownloadDir;
-    public bool LaunchAtLogin { get; set; } = true;
+    /// <summary>Off until the user turns it on. A file without the key is from someone who had it on.</summary>
+    public bool LaunchAtLogin { get; set; }
     public bool DidRegisterLoginItem { get; set; }
     public QuietHours QuietHours { get; set; } = new();
     public PluginSettings Plugins { get; set; } = new();

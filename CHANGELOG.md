@@ -21,7 +21,7 @@
 - Open the NtfyBar Guide for a tour of the panel, topics, clipboard sharing, sending and History.
 - Report a bug or request a feature from NtfyBar, with optional app and system details.
 - Review anonymous usage reports or turn them off in Settings.
-- Enable JavaScript plugins in Settings, install them from a marketplace or local folder, and choose plugin conditions, actions and popup cards. Five plugins come bundled, including Alert Card and ACK Button.
+- Enable JavaScript plugins in Settings, install them from a marketplace or local folder, and choose plugin conditions, actions and popup cards. Five plugins come bundled, including Alert Card and ACK Button. Plugin scripts run in a Windows AppContainer without access to your files or the network.
 
 ### Changed
 

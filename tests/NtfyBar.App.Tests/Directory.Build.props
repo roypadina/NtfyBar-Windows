@@ -1,0 +1,9 @@
+<Project>
+  <Import Project="../../Directory.Build.props" />
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'NtfyBar.App.Tests'">
+    <!-- VSTest loads the assembly. The test apphost can run the sandbox probes directly. -->
+    <OutputType>Exe</OutputType>
+    <GenerateProgramFile>false</GenerateProgramFile>
+    <UseAppHost>true</UseAppHost>
+  </PropertyGroup>
+</Project>

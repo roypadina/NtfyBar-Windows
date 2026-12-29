@@ -35,6 +35,15 @@ jobs:
         timeout-minutes: 5
         run: dotnet test tests/NtfyBar.App.Tests -c Release --no-build
 
+      - name: Plugin worker of the published app
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $env:NTFYBAR_PROGRAM = Join-Path $env:LOCALAPPDATA 'Programs/NtfyBar'
+          ./publish.ps1 -Out $env:NTFYBAR_PROGRAM
+          dotnet test tests/NtfyBar.App.Tests -c Release --no-build --filter "FullyQualifiedName~ThePackagedHost|FullyQualifiedName~AnOversizedFrame" --logger "console;verbosity=detailed"
+          exit $LASTEXITCODE
+
       - name: Pictures
         if: ${{ !cancelled() }}  # also when a test failed: the picture often shows why
         timeout-minutes: 5

@@ -66,7 +66,8 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         ICommandRunner? commandRunner = null)
     {
         (_store, Log) = (store, log);
-        Engine = new Engine(store, log, handler, commandRunner: commandRunner, pluginProcess: WindowsPluginProcess.Start);
+        Engine = new Engine(store, log, handler, commandRunner: commandRunner, pluginProcess: () =>
+            WindowsPluginProcess.StartForPlugin("default", "", downloadDirectory: Engine!.Config.DownloadDir, settingsDirectory: store.Directory));
         Popups = popups;
         _performer = new(this, popups);
         _networkSettled = new PDLater(TimeSpan.FromSeconds(2), () =>

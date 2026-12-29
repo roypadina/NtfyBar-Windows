@@ -36,7 +36,9 @@
 ### Fixed
 
 - A saved sign-in is only used for the server it was saved for. After the address changes, Settings asks for it again.
-- A rule whose topics cannot be read is switched off instead of applying to every topic.
+- A rule whose topics cannot be read, or whose only topic was removed, never applies to every topic. Turned on again, it waits until you choose its topics.
+- Unsaved work survives a quit or an update: a message in Publish, unsaved edits in Settings and a report you were writing are back at the next start. A password or token you had not saved yet has to be typed again.
+- NtfyBar tells you when a damaged message history was replaced, and which file it kept.
 - Quitting, signing out of Windows or a damaged settings file does not lose messages or run an action twice.
 - Settings keeps changes made elsewhere while a page is open.
 - Saving in Settings can repair broken configuration or rules and keeps the invalid file as a backup.

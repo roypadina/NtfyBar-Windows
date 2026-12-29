@@ -16,20 +16,16 @@ public static class SettingsMerge
         if (draft is Rule rule && current is Rule existing)
         {
             var before = original["topicIds"];
-            var scopeEdited = !JsonNode.DeepEquals(before, edited["topicIds"]);
-            var selected = scopeEdited ? rule : existing;
-            if (!selected.InvalidScope)
+            if (!JsonNode.DeepEquals(before, edited["topicIds"]) && !rule.InvalidScope)
             {
-                IEnumerable<Guid> scope = selected.TopicIds;
-                if (before is JsonArray ids && ids.All(id => Guid.TryParse(id?.ToString(), out _))
-                    && !rule.InvalidScope && !existing.InvalidScope)
+                IEnumerable<Guid> scope = rule.TopicIds;
+                if (before is JsonArray ids && ids.All(id => Guid.TryParse(id?.ToString(), out _)) && !existing.InvalidScope)
                 {
                     var old = ids.Select(id => Guid.Parse(id!.ToString())).ToHashSet();
                     scope = existing.TopicIds.Except(old.Except(rule.TopicIds)).Union(rule.TopicIds.Except(old));
                 }
                 var topics = scope.Distinct().Where(id => config is null || config.Topic(id) is not null).ToArray();
-                var choseAny = scopeEdited && rule.TopicIds.Count == 0;
-                if (topics.Length == 0 && !choseAny && (rule.TopicIds.Count > 0 || existing.TopicIds.Count > 0))
+                if (topics.Length == 0 && rule.TopicIds.Count > 0)
                     throw new IOException("The rule's topics changed elsewhere. Choose the topics again.");
                 latest["topicIds"] = JsonSerializer.SerializeToNode(topics, Json.ConfigOptions);
             }

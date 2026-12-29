@@ -62,6 +62,7 @@ public sealed partial class Engine : IDisposable
     private CancellationTokenSource? _lifetime;
     private long _cursorVersion;
     private byte[]? _configBytes, _rulesBytes;
+    private string? _knownDamagedHistory;
     private bool _validConfig, _pluginsStopping;
     private DateTimeOffset? _lastReconnect;
     private long? _reconnectDue;
@@ -104,6 +105,8 @@ public sealed partial class Engine : IDisposable
     public AppConfig Config { get; private set; } = new();
 
     public ConfigStore Store => _store;
+    /// <summary>The file name kept when unreadable history was set aside.</summary>
+    public string? DamagedHistory => _store.DamagedHistory;
     public PluginManager? Plugins { get; }
     public RecentList History { get; } = new(Retention.MaxCount, perTopic: true);
     public MessageDispatcher Dispatcher { get; }
@@ -143,6 +146,7 @@ public sealed partial class Engine : IDisposable
     public event Action<Guid, StreamStatus>? StatusChanged;
     public event Action? ConfigChanged;
     public event Action? RulesChanged;
+    public event Action? DamagedHistoryChanged;
     public event Action<IReadOnlyList<Effect>>? OnEffects
     {
         add { lock (_gate) _onEffects += value; }
@@ -180,6 +184,7 @@ public sealed partial class Engine : IDisposable
             }
 
             RestoreDeliveryState(_validConfig ? Config : null);
+            _knownDamagedHistory = DamagedHistory;
             _lastReconnect = null;
             _lifetime = new CancellationTokenSource();
             _intakeClosed = false;
@@ -628,8 +633,9 @@ public sealed partial class Engine : IDisposable
     /// stops at the first failure. Success remembers the topic as
     /// <see cref="PublishSettings.LastTopicId"/>.
     /// </summary>
+    /// <param name="onSent">Reports cumulative progress before the next part is sent.</param>
     public async Task<SendOutcome> SendAsync(Guid topicId, string? text, byte[]? png, IReadOnlyList<string> files,
-        string? title = null, IReadOnlyList<string>? tags = null, int priority = 3, CancellationToken ct = default)
+        string? title = null, IReadOnlyList<string>? tags = null, int priority = 3, CancellationToken ct = default, Action<SendProgress>? onSent = null)
     {
         text = text?.ReplaceLineEndings("\n");  // protocol: LF on the wire, so the byte thresholds count LF
         var hasText = !string.IsNullOrWhiteSpace(text);
@@ -650,17 +656,22 @@ public sealed partial class Engine : IDisposable
             var r = await _publisher.PublishTextAsync(target.Server, target.Topic, text!, Options(), ct);
             if (!r.Ok) return Failed(r);
             progress = progress with { TextSent = true };
+            onSent?.Invoke(progress);
         }
         if (png is not null)
         {
             var r = await _publisher.PublishBytesAsync(target.Server, target.Topic, png, "clip.png", Options(), ct);
             if (!r.Ok) return Failed(r);
             progress = progress with { ImageSent = true };
+            onSent?.Invoke(progress);
         }
         if (files.Count > 0)
         {
-            var results = await _publisher.PublishFilesAsync(target.Server, target.Topic, files, Options(), ct);
-            progress = progress with { FilesSent = results.TakeWhile(r => r.Ok).Count() };
+            var results = await _publisher.PublishFilesAsync(target.Server, target.Topic, files, Options(), ct, () =>
+            {
+                progress = progress with { FilesSent = progress.FilesSent + 1 };
+                onSent?.Invoke(progress);
+            });
             if (results.FirstOrDefault(r => !r.Ok) is { } bad) return Failed(bad);
         }
         RememberTopic(topicId);
@@ -1112,6 +1123,12 @@ public sealed partial class Engine : IDisposable
     {
         if (_intakeClosed) return;
         ReloadFiles(force: false);
+        // The history writer can set the old file aside after startup.
+        if (DamagedHistory is { } name && name != _knownDamagedHistory)
+        {
+            _knownDamagedHistory = name;
+            DamagedHistoryChanged?.Invoke();
+        }
         if (_clock() - _lastPurge >= TimeSpan.FromDays(1)) PurgeHistory();
     }
 

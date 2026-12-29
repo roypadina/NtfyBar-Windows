@@ -266,6 +266,54 @@ public sealed class RulesSettingsTests
         });
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RemovedRuleTopicsAreOmittedAndTheEditorExplainsAnEmptyScope(bool hasKeptTopic) => Run(() =>
+    {
+        using var app = new AppFixture();
+        var removed = Guid.NewGuid();
+        var kept = app.Config.Topics[0].Id;
+        app.Model.Engine.UpdateRules(new RulesFile
+        {
+            Rules = [new Rule("Scope")
+            {
+                Enabled = false, SkipTopicDefaults = true, TopicIds = hasKeptTopic ? [removed, kept] : [removed],
+            }],
+        });
+        using var view = Open(app);
+        var root = view.Content;
+        var list = Assert.Single(Parts<PDList>(root));
+        Assert.Contains(hasKeptTopic ? "Instead · Workshop" : "Instead · Choose its topics", Words(list));
+        var topics = Group(root, "Topics");
+        Assert.Equal(new[] { "Any topic", AppFixture.FirstLabel, AppFixture.SecondLabel },
+            Parts<CheckBox>(topics).Select(System.Windows.Automation.AutomationProperties.GetName));
+        Assert.False(Find<CheckBox>(topics, "Any topic").IsChecked);
+        Assert.Equal(hasKeptTopic, Find<CheckBox>(topics, AppFixture.FirstLabel).IsChecked);
+        const string normal = "With no topics selected, this rule applies to every topic.";
+        const string damaged = "The topics of this rule were removed. It matches no message until you choose topics.";
+        Assert.Contains(hasKeptTopic ? normal : damaged, Words(topics));
+        var bar = Assert.Single(Parts<PDSaveBar>(root));
+        if (!hasKeptTopic)
+        {
+            Assert.Contains("Choose the topics this rule should use.", Words(bar));
+            Find<TextBox>(root, "Rule name").Text = "Revised";
+            Click(root, "Save");
+            var saved = Assert.Single(app.Store.LoadRules()!.Rules);
+            Assert.Equal("Revised", saved.Name);
+            Assert.Equal([removed], saved.TopicIds);
+            Assert.Contains("Choose the topics this rule should use.", Words(Assert.Single(Parts<PDSaveBar>(root))));
+            topics = Group(root, "Topics");
+        }
+
+        Toggle(topics, AppFixture.SecondLabel);
+        Assert.Contains(normal, Words(topics));
+        Assert.False(Find<CheckBox>(topics, "Any topic").IsChecked);
+        Click(root, "Save");
+        var rule = Assert.Single(app.Store.LoadRules()!.Rules);
+        Assert.Equal(hasKeptTopic ? [kept, app.Config.Topics[1].Id] : new[] { app.Config.Topics[1].Id }, rule.TopicIds);
+    });
+
     [Fact]
     public void SavingANewProviderDropsParametersAddedToTheOldOne()
     {

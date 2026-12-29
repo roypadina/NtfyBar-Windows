@@ -84,9 +84,11 @@ public sealed class RulesFile : ExtensibleConfig
         var changed = false;
         foreach (var rule in rules)
         {
-            if (rule.TopicIds.RemoveAll(t => t == id) == 0) continue;
+            if (!rule.TopicIds.Contains(id)) continue;
             changed = true;
-            if (rule.TopicIds.Count == 0) rule.Enabled = false;
+            // An empty scope would match every topic if this rule were switched on again.
+            if (rule.TopicIds.All(t => t == id)) rule.Enabled = false;
+            else rule.TopicIds.RemoveAll(t => t == id);
         }
         return changed;
     }

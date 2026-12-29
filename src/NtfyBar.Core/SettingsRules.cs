@@ -6,7 +6,11 @@ namespace NtfyBar.Core;
 /// <summary>Validation and effect previews for the rule editor.</summary>
 public static class SettingsRules
 {
+    public const string ChooseTopics = "Choose the topics this rule should use.";
     private static readonly ProviderRegistry Builtins = new();
+
+    public static bool HasOnlyMissingTopics(Rule rule, AppConfig config) =>
+        rule.TopicIds.Count > 0 && rule.TopicIds.All(id => config.Topic(id) is null);
 
     public sealed record ConditionResult(string Name, bool Matched, string? Problem);
     public sealed record ActionResult(string Name, IReadOnlyList<Effect> Effects, string? Problem);
@@ -72,6 +76,7 @@ public static class SettingsRules
         var context = new ProviderContext(message, topic, config);
         var conditions = rule.Conditions.Select(Condition).ToArray();
         var reason = rule.InvalidScope ? "This rule has an invalid topic scope."
+            : HasOnlyMissingTopics(rule, config) ? ChooseTopics
             : !rule.Enabled ? "This rule is off."
             : rule.TopicIds.Count > 0 && !rule.TopicIds.Contains(topic.Id) ? "This rule does not apply to this topic."
             : conditions.Length == 0 ? "No conditions — this rule never runs. To change what a topic always does, edit its plan in Topics."

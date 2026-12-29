@@ -30,6 +30,7 @@ internal sealed class HistoryView : DockPanel
     private readonly PDButton _mark, _clear, _more;
     private readonly PDRows _rows = new(gap: 0);
     private readonly ContentControl _main = new(), _footer = new();
+    private readonly TextBlock _historyNotice = Text("", PDFont.Small, PDColor.SecondaryInk, wrap: true).Margin(12, 8, 12, 8);
     private readonly PDScroll _scroll;
     private (Guid Id, string Label)[] _choices = [];
     private Guid? _topic;
@@ -64,8 +65,11 @@ internal sealed class HistoryView : DockPanel
         _scroll.SetResourceReference(StyleProperty, typeof(ScrollViewer));
         SetDock(bar, Dock.Top);
         SetDock(_footer, Dock.Bottom);
+        SetDock(_historyNotice, Dock.Bottom);
+        _historyNotice.TextTrimming = TextTrimming.None;
         Children.Add(bar);
         Children.Add(_footer);
+        Children.Add(_historyNotice);
         Children.Add(_main);
         PreviewKeyDown += OnKey;
         _model.Changed += Refresh;
@@ -135,6 +139,9 @@ internal sealed class HistoryView : DockPanel
 
     private void Refresh()
     {
+        var note = _model.NewHistoryNote;
+        _historyNotice.Text = note is null ? "" : $"{note.Title}. {note.Body}";
+        _historyNotice.Visibility = note is null ? Visibility.Collapsed : Visibility.Visible;
         var choices = Engine.Config.Topics.Select(t => (t.Id, t.DisplayLabel)).ToArray();
         if (_topic is { } id && !choices.Any(choice => choice.Id == id)) _topic = null;
         if (!_choices.SequenceEqual(choices) || _topics.Items.Count == 0 || !Equals((_topics.SelectedItem as ComboBoxItem)?.Tag, _topic))

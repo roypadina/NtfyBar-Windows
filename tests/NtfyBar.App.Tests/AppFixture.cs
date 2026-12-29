@@ -26,9 +26,10 @@ internal sealed class AppFixture : IDisposable
     public AppConfig Config => Model.Engine.Config;
 
     public AppFixture(int? topics = 2, MadeUpServer? server = null, Action<AppConfig>? configure = null, AppModel.RegisterHotkey? registerKey = null,
-        ClipboardContent? outgoingClipboard = null, ICommandRunner? commandRunner = null, HttpMessageHandler? handler = null)
+        ClipboardContent? outgoingClipboard = null, ICommandRunner? commandRunner = null, HttpMessageHandler? handler = null,
+        ISecretProtector? protector = null, Action<ConfigStore, AppConfig>? prepareHistory = null)
     {
-        Store = new ConfigStore(Directory.CreateTempSubdirectory("ntfybar-app-tests-").FullName);
+        Store = new ConfigStore(Directory.CreateTempSubdirectory("ntfybar-app-tests-").FullName, protector);
         Server = server ?? new MadeUpServer();
         Model = new AppModel(Store, NullLog.Instance, Popups, handler ?? Server, commandRunner: commandRunner)
         {
@@ -50,6 +51,7 @@ internal sealed class AppFixture : IDisposable
             if (topics > 1) c.Topics.Add(new TopicConfig { ServerId = relay.Id, Topic = SecondName, Label = SecondLabel });
             configure?.Invoke(c);
         }));
+        prepareHistory?.Invoke(Store, Config);
         Assert.True(Model.Engine.Start());
     }
 

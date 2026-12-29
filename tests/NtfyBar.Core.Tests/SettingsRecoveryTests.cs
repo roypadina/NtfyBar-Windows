@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using NtfyBar.Core;
@@ -7,6 +8,106 @@ namespace NtfyBar.Core.Tests;
 
 public sealed class SettingsRecoveryTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UnreadableHistoryReportsTheKeptFileAndSavesNewMessages(bool encrypted)
+    {
+        using var dir = new TempDir();
+        var (config, topic, _) = CoreCases.Setup();
+        var store = new ConfigStore(dir.Path, encrypted ? new ProtectOnly() : null);
+        store.SaveConfig(config);
+        if (encrypted) store.SaveRecent([CoreCases.Item(topic)]);
+        else File.WriteAllText(store.RecentPath, "{");
+        var oldBytes = File.ReadAllBytes(store.RecentPath);
+
+        using var engine = new Engine(store, handler: new FakeNtfy().Handler, clock: () => CoreCases.Now);
+        Assert.True(engine.Start());
+        Assert.Empty(engine.History.Items);
+        AssertBackup(dir, engine, oldBytes);
+
+        engine.History.Add(CoreCases.Item(topic, "new").Message);
+        engine.FlushHistory();
+        var reader = new ConfigStore(dir.Path, encrypted ? new XorProtector() : null);
+        Assert.Equal("new", Assert.Single(reader.LoadRecent(config)).Id);
+        AssertBackup(dir, engine, oldBytes);
+    }
+
+    [Fact]
+    public async Task FailedHistoryArchiveIsReportedWhenTheFirstSaveKeepsTheFile()
+    {
+        using var dir = new TempDir();
+        var (config, topic, _) = CoreCases.Setup();
+        var store = new ConfigStore(dir.Path);
+        store.SaveConfig(config);
+        File.WriteAllText(store.RecentPath, "{");
+        var oldBytes = File.ReadAllBytes(store.RecentPath);
+        using var engine = new Engine(store, handler: new FakeNtfy().Handler, clock: () => CoreCases.Now,
+            reloadInterval: TimeSpan.FromMilliseconds(40));
+        var reported = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        engine.DamagedHistoryChanged += () => reported.TrySetResult(engine.DamagedHistory);
+
+        if (OperatingSystem.IsWindows())
+        {
+            using var file = File.Open(store.RecentPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            StartWithArchiveBlocked();
+        }
+        else
+        {
+            var mode = File.GetUnixFileMode(dir.Path);
+            File.SetUnixFileMode(dir.Path, mode & ~UnixFileMode.UserWrite);
+            try { StartWithArchiveBlocked(); }
+            finally { File.SetUnixFileMode(dir.Path, mode); }
+        }
+
+        engine.History.Add(CoreCases.Item(topic, "new").Message);
+        engine.FlushHistory();
+        AssertBackup(dir, engine, oldBytes);
+        Assert.Equal("new", Assert.Single(store.LoadRecent(config)).Id);
+        Assert.Equal(engine.DamagedHistory, await reported.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+
+        void StartWithArchiveBlocked()
+        {
+            Assert.True(engine.Start());
+            Assert.Null(engine.DamagedHistory);
+            Assert.False(reported.Task.IsCompleted);
+            Assert.Empty(Directory.GetFiles(dir.Path, "recent.dat.*.bak"));
+            Assert.Equal(oldBytes, File.ReadAllBytes(store.RecentPath));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MissingOrHealthyHistoryDoesNotReportDamageEvenWithDamagedState(bool healthy)
+    {
+        using var dir = new TempDir();
+        var (config, topic, _) = CoreCases.Setup();
+        var store = new ConfigStore(dir.Path);
+        store.SaveConfig(config);
+        if (healthy) store.SaveRecent([CoreCases.Item(topic)]);
+        File.WriteAllText(store.StatePath, "{");
+        using var engine = new Engine(store, handler: new FakeNtfy().Handler, clock: () => CoreCases.Now);
+        Assert.True(engine.Start());
+        Assert.Null(engine.DamagedHistory);
+        Assert.Empty(Directory.GetFiles(dir.Path, "recent.dat.*.bak"));
+        Assert.Single(Directory.GetFiles(dir.Path, "state.json.*.bak"));
+        Assert.Equal(healthy ? 1 : 0, engine.History.Items.Count);
+    }
+
+    private static void AssertBackup(TempDir dir, Engine engine, byte[] oldBytes)
+    {
+        var backup = Assert.Single(Directory.GetFiles(dir.Path, "recent.dat.*.bak"));
+        Assert.Equal(Path.GetFileName(backup), engine.DamagedHistory);
+        Assert.Equal(oldBytes, File.ReadAllBytes(backup));
+    }
+
+    private sealed class ProtectOnly : ISecretProtector
+    {
+        public byte[] Protect(byte[] plain) => new XorProtector().Protect(plain);
+        public byte[] Unprotect(byte[] cipher) => throw new CryptographicException();
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("42")]
@@ -125,6 +226,7 @@ public sealed class SettingsRecoveryTests
             {
                 Assert.Equal(!repair, engine.Start());
                 if (repair) engine.UpdateConfig(c => c.PausedUntil = MuteTime.Always, repairInvalid: true);
+                Assert.Null(engine.DamagedHistory);
                 Assert.Empty(engine.Config.Topics);
                 Assert.Empty(engine.History.Items);
                 engine.FlushHistory();
@@ -166,6 +268,7 @@ public sealed class SettingsRecoveryTests
         using var engine = new Engine(store, handler: server.Handler, clock: () => CoreCases.Now);
         Assert.True(engine.Start());
         Assert.Equal("abc", Assert.Single(engine.History.Items).Id);
+        Assert.Null(engine.DamagedHistory);
         Assert.Equal(CoreCases.T.ToString(), Assert.Single(server.StreamRequests).Query["since"]);
         var cursor = Assert.Single(store.LoadState()).Value;
         Assert.Equal(["abc"], cursor.Ids);

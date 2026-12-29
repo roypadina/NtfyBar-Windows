@@ -309,12 +309,12 @@ public class ReviewRegressionTests
     });
 
     [Fact]
-    public void UpdateActivityIncludesDirtySettingsAndPublishWithOnlyTags() => Run(() =>
+    public void HiddenSettingsDoesNotBlockUpdatesAndPublishTagsCountAsADraft() => Run(() =>
     {
         using var app = new AppFixture();
         using var settings = new HiddenView(new SettingsWindow(app.Model, "Topics"), 940, 700);
         Find<TextBox>(settings.Content, "Label").Text = "An unfinished label";
-        Assert.Equal("Settings has unsaved edits", app.Model.BusyWith);
+        Assert.Null(app.Model.BusyWith);
         var publish = new PublishWindow(app.Model);
         using var view = new HiddenView(publish, 520, 690);
         Find<TextBox>(view.Content, "Tags").Text = "draft-tag";
@@ -332,7 +332,7 @@ public class ReviewRegressionTests
         var window = new SettingsWindow(app.Model, page);
         using var view = new HiddenView(window, 940, 700);
         Find<TextBox>(view.Content, field).Text = page == "Servers" ? "https://draft.example" : "Unsaved name";
-        Assert.Equal("Settings has unsaved edits", app.Model.BusyWith);
+        Assert.True(app.Model.Edits.HasDraft);
 
         var config = app.Config.Clone();
         switch (page)

@@ -116,7 +116,11 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
     /// One message per file, in order. Refuses before any upload when there are more than
     /// <see cref="MaxFiles"/> files or one is over 100 MB; stops at the first failure.
     /// </summary>
-    public async Task<IReadOnlyList<PublishResult>> PublishFilesAsync(ServerConfig server, string topic, IReadOnlyList<string> paths, PublishOptions o, CancellationToken ct = default)
+    public Task<IReadOnlyList<PublishResult>> PublishFilesAsync(ServerConfig server, string topic, IReadOnlyList<string> paths, PublishOptions o, CancellationToken ct = default)
+        => PublishFilesAsync(server, topic, paths, o, ct, null);
+
+    internal async Task<IReadOnlyList<PublishResult>> PublishFilesAsync(ServerConfig server, string topic, IReadOnlyList<string> paths,
+        PublishOptions o, CancellationToken ct, Action? onSent)
     {
         if (Target(server, topic) is not { } baseUri) return [new PublishResult(PublishStatus.InvalidTarget)];
         if (CheckFiles(paths) is { } refused) return [refused];
@@ -137,6 +141,7 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
             }
             results.Add(r);
             if (!r.Ok) break;
+            onSent?.Invoke();
         }
         return results;
     }
@@ -217,7 +222,7 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
             }
             sent = true;
             try { id = ReadId(await response.Content.ReadAsStringAsync(cts.Token)); }
-            catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException)
+            catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException or InvalidOperationException)
             {
                 // A successful status confirms delivery even when the response body can't be read.
                 _log.Warn($"publish acknowledgement body unreadable ({ex.GetType().Name})");

@@ -230,9 +230,72 @@ public class EnginePortTests
         store.SaveConfig(config);
         Assert.True(await Wait.Until(() => engine.Config.Topics.Count == 1 && engine.Rules.Rules[0].Enabled == false, 1800));
         var detached = Assert.Single(store.LoadRules()!.Rules);
-        Assert.Empty(detached.TopicIds);
+        Assert.Equal([other.Id], detached.TopicIds);
         Assert.False(detached.Enabled);
         body.End();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReenabledRuleWithARemovedTopicOnlyRunsAfterChoosingATopic(bool restart)
+    {
+        using var dir = new TempDir();
+        var (config, removed, kept) = CoreCases.Setup();
+        var unrelated = new TopicConfig { ServerId = kept.ServerId, Topic = "unrelated" };
+        config.Topics.Add(unrelated);
+        kept.Notify = unrelated.Notify = true;
+        var store = new ConfigStore(dir.Path);
+        store.SaveConfig(config);
+        var rule = new Rule("Example")
+        {
+            TopicIds = [removed.Id], Conditions = [CoreCases.Step("priority")], Actions = [CoreCases.Step("copy")],
+        };
+        var shared = new Rule("Shared") { TopicIds = [removed.Id, kept.Id] };
+        store.SaveRules(new RulesFile { Rules = [rule, shared] });
+
+        var server = new FakeNtfy();
+        var live = server.NextStream();
+        var updatedStream = server.NextStream();
+        using var first = new Engine(store, handler: server.Handler, clock: () => CoreCases.Now);
+        Assert.True(first.Start());
+        first.UpdateConfig(c => c.Topics.RemoveAll(t => t.Id == removed.Id));
+        Assert.False(first.Rules.Rules[0].Enabled);
+        Assert.Equal([kept.Id], first.Rules.Rules[1].TopicIds);
+        Assert.True(first.Rules.Rules[1].Enabled);
+        first.EditRules(file => file.Rules[0].Enabled = true);
+
+        var next = new FakeNtfy();
+        using var second = new Engine(new ConfigStore(dir.Path), handler: next.Handler, clock: () => CoreCases.Now);
+        if (restart)
+        {
+            first.Dispose();
+            live = next.NextStream();
+            Assert.True(second.Start());
+        }
+        else live = updatedStream;
+        var engine = restart ? second : first;
+        var batches = new ConcurrentQueue<IReadOnlyList<Effect>>();
+        engine.OnEffects += batches.Enqueue;
+        live.Send(Msg.Open(CoreCases.T));
+        var before = await Deliver("before", kept, CoreCases.T + 1);
+        Assert.Empty(before.OfType<Effect.Copy>());
+        Assert.Equal([removed.Id], engine.Rules.Rules[0].TopicIds);
+
+        engine.EditRules(file => file.Rules[0].TopicIds = [kept.Id]);
+        var after = await Deliver("after", kept, CoreCases.T + 2);
+        Assert.Equal("after", Assert.Single(after.OfType<Effect.Copy>()).Text);
+        var outside = await Deliver("outside", unrelated, CoreCases.T + 3);
+        Assert.Empty(outside.OfType<Effect.Copy>());
+
+        async Task<IReadOnlyList<Effect>> Deliver(string id, TopicConfig topic, long time)
+        {
+            live.Send(Msg.Line(id, time, topic.Topic, message: id));
+            Assert.True(await Wait.Until(() => batches.Any(ContainsNotice)));
+            return Assert.Single(batches, ContainsNotice);
+
+            bool ContainsNotice(IReadOnlyList<Effect> batch) => batch.OfType<Effect.Notify>().Any(e => e.Message.Id == id);
+        }
     }
 
     [Fact]

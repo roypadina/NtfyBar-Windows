@@ -3,10 +3,10 @@ using System.Globalization;
 namespace NtfyBar.Core;
 
 /// <summary>The editor's selected shape can stay open even while its bands happen to be identical.</summary>
-public sealed class SettingsTopicPlan(TopicConfig draft)
+public sealed class SettingsTopicPlan(TopicConfig draft, TopicConfig.PlanShape? shape = null, int? threshold = null)
 {
-    public TopicConfig.PlanShape Shape { get; private set; } = draft.Plan.Shape;
-    public int Threshold { get; private set; } = draft.Plan.MinPriority ?? 6;
+    public TopicConfig.PlanShape Shape { get; private set; } = shape ?? draft.Plan.Shape;
+    public int Threshold { get; private set; } = threshold ?? draft.Plan.MinPriority ?? 6;
 
     public void UseCustom() => Shape = TopicConfig.PlanShape.Custom;
 

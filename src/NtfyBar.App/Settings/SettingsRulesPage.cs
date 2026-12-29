@@ -8,7 +8,7 @@ namespace NtfyBar.App;
 
 internal sealed class RuleEdit(Rule draft, bool isNew = false)
 {
-    public System.Text.Json.Nodes.JsonObject Original { get; } = SettingsMerge.Snapshot(draft);
+    public System.Text.Json.Nodes.JsonObject Original { get; init; } = SettingsMerge.Snapshot(draft);
     public Rule Draft { get; } = draft;
     public bool IsNew { get; } = isNew;
     public bool Dirty { get; set; } = isNew;
@@ -158,8 +158,9 @@ internal sealed partial class SettingsWindow
     private string RuleScope(Rule rule)
     {
         if (rule.InvalidScope) return "Off · Invalid topic scope";
-        var labels = rule.TopicIds.Select(id => Engine.Config.Topic(id)?.DisplayLabel ?? "Unknown topic").ToArray();
-        var topics = labels.Length == 0 ? "Any topic" : string.Join(" · ", labels.Take(2)) + (labels.Length > 2 ? $" +{labels.Length - 2}" : "");
+        var labels = rule.TopicIds.Select(id => Engine.Config.Topic(id)?.DisplayLabel).OfType<string>().ToArray();
+        var topics = rule.TopicIds.Count == 0 ? "Any topic" : labels.Length == 0 ? "Choose its topics"
+            : string.Join(" · ", labels.Take(2)) + (labels.Length > 2 ? $" +{labels.Length - 2}" : "");
         return rule.SkipTopicDefaults ? "Instead · " + topics : topics;
     }
 
@@ -176,9 +177,11 @@ internal sealed partial class SettingsWindow
         bar = new PDSaveBar(
             edit.IsNew ? new PDButton("Cancel", () => RemoveRule(id, true), "Drop this new rule (Esc)") { IsCancel = true }
                        : new PDButton("Remove Rule…", remove, "Delete this rule"),
+            edit.Dirty && !edit.IsNew ? DiscardEdit(() => drafts.Remove(id)) : null,
             new PDButton("Save", Save, "Save this rule (Enter)", PDButtonKind.Filled) { IsDefault = true });
         if (draft.InvalidScope) bar.Say("Invalid topic scope. Choose the topics this rule should use.", PDRole.Fix);
         else if (edit.Dirty) bar.Say("Not saved yet");
+        else if (SettingsRules.HasOnlyMissingTopics(draft, Engine.Config)) bar.Say(SettingsRules.ChooseTopics, PDRole.Fix);
         var preview = new StackPanel();
         var name = new PDField("Rule name", draft.Name, s =>
         {
@@ -222,17 +225,18 @@ internal sealed partial class SettingsWindow
             if (problem.Length > 0) { bar.Say(problem, PDRole.Fix); return; }
             drafts.Remove(id);
             _pages.Refresh();
-            CurrentBar?.Say("Saved", PDRole.Ready);
+            if (!SettingsRules.HasOnlyMissingTopics(Engine.Rules.Rules.First(r => r.Id == id), Engine.Config))
+                CurrentBar?.Say("Saved", PDRole.Ready);
         }
     }
 
     private PDGroup RuleTopics(Rule draft, Action changed)
     {
-        var topics = Engine.Config.Topics.Select(t => (Id: t.Id, Label: t.DisplayLabel))
-            .Concat(draft.TopicIds.Where(id => Engine.Config.Topic(id) is null).Distinct().Select(id => (Id: id, Label: "Unknown topic"))).ToArray();
-        var any = new PDChecks.Option("Any topic", !draft.InvalidScope && draft.TopicIds.Count == 0);
+        var topics = Engine.Config.Topics.ToArray();
+        var any = new PDChecks.Option("Any topic", AnyTopic());
+        PDGroup group = null!;
         PDChecks checks = null!;
-        checks = new PDChecks("Topics", new[] { any }.Concat(topics.Select(t => new PDChecks.Option(t.Label, draft.TopicIds.Contains(t.Id)))),
+        checks = new PDChecks("Topics", new[] { any }.Concat(topics.Select(t => new PDChecks.Option(t.DisplayLabel, draft.TopicIds.Contains(t.Id)))),
             (index, on) =>
             {
                 if (index == 0)
@@ -247,17 +251,25 @@ internal sealed partial class SettingsWindow
                 else
                 {
                     var id = topics[index - 1].Id;
-                    if (on && !draft.TopicIds.Contains(id))
+                    if (on)
                     {
                         draft.ReplaceInvalidScope();
-                        draft.TopicIds.Add(id);
+                        draft.TopicIds.RemoveAll(t => Engine.Config.Topic(t) is null);
+                        if (!draft.TopicIds.Contains(id)) draft.TopicIds.Add(id);
                     }
                     if (!on) draft.TopicIds.RemoveAll(t => t == id);
                 }
-                checks[0] = draft.TopicIds.Count == 0;
+                checks[0] = AnyTopic();
+                group.Caption = Caption();
                 changed();
             });
-        return new PDGroup("Topics", "With no topics selected, this rule applies to every topic.", null, new PDBlock(checks));
+        return group = new PDGroup("Topics", Caption(), null, new PDBlock(checks));
+
+        bool AnyTopic() => !draft.InvalidScope && draft.TopicIds.Count == 0;
+
+        string Caption() => SettingsRules.HasOnlyMissingTopics(draft, Engine.Config)
+            ? "The topics of this rule were removed. It matches no message until you choose topics."
+            : "With no topics selected, this rule applies to every topic.";
     }
 
     internal static PDGroup RuleThen(Rule rule, Action changed)

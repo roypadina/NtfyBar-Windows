@@ -12,14 +12,53 @@ internal sealed class SettingsEdits
     public Dictionary<Guid, ServerEdit> Servers { get; } = [];
     public Dictionary<Guid, RuleEdit> Rules { get; } = [];
     public Engine? Engine { private get; set; }
-    public bool HasDraft => Topics.Any(e => e.Value.Dirty && !TopicRemoved(e.Key))
-        || Servers.Any(e => e.Value.Dirty && !ServerRemoved(e.Key))
-        || Rules.Any(e => e.Value.Dirty && !RuleRemoved(e.Key));
+    private IEnumerable<TopicEdit> TopicDrafts => Topics.Values.Where(e => e.Dirty && !TopicRemoved(e.Draft.Id));
+    private IEnumerable<ServerEdit> ServerDrafts => Servers.Values.Where(e => e.Dirty && !ServerRemoved(e.Id));
+    private IEnumerable<RuleEdit> RuleDrafts => Rules.Values.Where(e => e.Dirty && !RuleRemoved(e.Draft.Id));
+    public bool HasDraft => TopicDrafts.Any() || ServerDrafts.Any() || RuleDrafts.Any() || Plugins.NewMarketplace.Length > 0;
+    public bool HasTypedSecret => ServerDrafts.Any(e => e.HasTypedSecret);
     public PluginEdits Plugins { get; } = new();
     public Guid? Rule { get; set; }
     public Guid? Topic { get; set; }
     public Guid? Server { get; set; }
     public string Page { get; set; } = "General";
+
+    public Drafts SaveDrafts(PublishDraft? publish, ReportDraft? report) => new()
+    {
+        Publish = publish,
+        Report = report,
+        Topics = [.. TopicDrafts.Select(e => new TopicDraft(e.Original, e.Draft, e.IsNew, e.Plan.Shape, e.Plan.Threshold))],
+        Rules = [.. RuleDrafts.Select(e => new RuleDraft(e.Original, e.Draft, e.IsNew))],
+        Servers = [.. ServerDrafts.Select(e => e.ToDraft())],
+        SelectedTopic = Topic,
+        SelectedRule = Rule,
+        SelectedServer = Server,
+        NewMarketplace = Plugins.NewMarketplace,
+    };
+
+    public void RestoreDrafts(Drafts drafts, Engine engine)
+    {
+        foreach (var topic in drafts.Topics)
+            if (topic.IsNew ? engine.Config.Topic(topic.Draft.Id) is null : engine.Config.Topic(topic.Draft.Id) is not null)
+                Topics[topic.Draft.Id] = new(topic.Draft, topic.IsNew)
+                {
+                    Original = topic.Original, Plan = new(topic.Draft, topic.Shape, topic.Threshold), Dirty = true,
+                };
+        foreach (var rule in drafts.Rules)
+            if (rule.IsNew != engine.Rules.Rules.Any(r => r.Id == rule.Draft.Id))
+                Rules[rule.Draft.Id] = new(rule.Draft, rule.IsNew) { Original = rule.Original, Dirty = true };
+        foreach (var server in drafts.Servers)
+        {
+            var current = engine.Config.Server(server.Id);
+            if (server.IsNew ? current is null : current is not null)
+                Servers[server.Id] = new(current ?? new ServerConfig { Id = server.Id, Url = "" }, server);
+        }
+
+        if (drafts.SelectedTopic is { } topicId && !TopicRemoved(topicId)) Topic = topicId;
+        if (drafts.SelectedRule is { } ruleId && !RuleRemoved(ruleId)) Rule = ruleId;
+        if (drafts.SelectedServer is { } serverId && !ServerRemoved(serverId)) Server = serverId;
+        Plugins.NewMarketplace = drafts.NewMarketplace ?? "";
+    }
 
     public bool TopicRemoved(Guid id) => Engine is { } engine && engine.Config.Topic(id) is null
         && Topics.GetValueOrDefault(id)?.IsNew != true;
@@ -51,7 +90,6 @@ internal sealed partial class SettingsWindow : PDWindow
     {
         _model = model;
         _host = host ?? ((object)model as ISettingsHost);
-        _model.Edits.Engine = Engine;
         Content = _pages = Pages(page);
         Engine.ConfigChanged += RefreshCleanEditor;
         Engine.RulesChanged += RefreshCleanEditor;
@@ -113,10 +151,14 @@ internal sealed partial class SettingsWindow : PDWindow
         return PD.Fill(editor, left: list);
     }
 
+    private PDButton DiscardEdit(Action discard) =>
+        new("Discard Edit", () => { discard(); _pages.Refresh(fromTop: true); }, "Drop the unsaved edit");
+
     private UIElement RemovedEditor(string message, Action discard)
     {
-        var bar = new PDSaveBar(new PDButton("Discard Edit", () => { discard(); _pages.Refresh(fromTop: true); },
-            "Drop the unsaved edit") { IsCancel = true });
+        var discardEdit = DiscardEdit(discard);
+        discardEdit.IsCancel = true;
+        var bar = new PDSaveBar(discardEdit);
         bar.Say(message, PDRole.Fix);
         return Fill(new Border(), bottom: bar);
     }

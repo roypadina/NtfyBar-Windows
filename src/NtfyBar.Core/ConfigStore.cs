@@ -75,7 +75,10 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
     private const string BoundPrefix = SecretPrefix + "2:";
 
     private readonly ILog _log = log ?? NullLog.Instance;
-    private bool _unreadableRecent, _unreadableState;
+    private bool _unreadableRecent, _unreadableState, _unreadDrafts;
+    private volatile string? _damagedHistory;
+
+    internal string? DamagedHistory => _damagedHistory;
 
     public string Directory { get; } = directory ?? DefaultDirectory;
     public string ConfigPath => Path.Combine(Directory, "config.json");
@@ -83,6 +86,8 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
     public string StatePath => Path.Combine(Directory, "state.json");
     /// <summary>The panel's messages, encrypted like the secrets: their text can be anything that was ever on a clipboard.</summary>
     public string RecentPath => Path.Combine(Directory, "recent.dat");
+
+    public string DraftsPath => Path.Combine(Directory, "drafts.dat");
 
     public static string DefaultDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NtfyBar");
@@ -182,7 +187,7 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
         {
             _log.Warn($"state.json unreadable ({e.GetType().Name}); starting without a since cursor");
-            _unreadableState = !TryArchive(StatePath);
+            _unreadableState = !TryArchive(StatePath, out _);
         }
         return [];
     }
@@ -200,6 +205,7 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
     {
         if (Size(RecentPath) == 0 && Size(StatePath) == 0) return;
         Archive(RecentPath);
+        _unreadableRecent = false;
         Archive(StatePath);
 
         static long Size(string path)
@@ -209,22 +215,25 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
         }
     }
 
-    private bool TryArchive(string path)
+    private bool TryArchive(string path, out string? name)
     {
-        try { Archive(path); return true; }
+        try { name = Archive(path); return true; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            name = null;
             _log.Warn($"{Path.GetFileName(path)} could not be set aside ({ex.GetType().Name})");
             return false;
         }
     }
 
-    private void Archive(string path)
+    private string? Archive(string path)
     {
         var backup = $"{path}.{DateTimeOffset.UtcNow:yyyyMMdd-HHmmssfff}-{Guid.NewGuid():N}.bak";
         try { File.Move(path, backup); }
-        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return; }
-        _log.Warn($"{Path.GetFileName(path)} was set aside as {Path.GetFileName(backup)}");
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return null; }
+        var name = Path.GetFileName(backup);
+        _log.Warn($"{Path.GetFileName(path)} was set aside as {name}");
+        return name;
     }
 
     public RulesFile? LoadRules() => ReadSettings(RulesPath, DecodeRules);
@@ -317,12 +326,16 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or CryptographicException or NotSupportedException)
         {
             _log.Warn($"recent.dat unreadable ({e.GetType().Name}); starting without earlier messages");
-            _unreadableRecent = !TryArchive(RecentPath);
+            _unreadableRecent = !TryArchive(RecentPath, out var name);
+            if (name is not null) _damagedHistory = name;
             return null;
         }
     }
 
     private static List<T> ReadEntries<T>(JsonElement array, Func<T, bool> valid) where T : class
+        => ReadEntries<T>(array, element => element.Deserialize<T>(Json.Compact) is { } entry && valid(entry) ? entry : null);
+
+    private static List<T> ReadEntries<T>(JsonElement array, Func<JsonElement, T?> read) where T : class
     {
         var result = new List<T>();
         if (array.ValueKind != JsonValueKind.Array) return result;
@@ -330,7 +343,7 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
         {
             try
             {
-                if (element.Deserialize<T>(Json.Compact) is { } entry && valid(entry)) result.Add(entry);
+                if (read(element) is { } entry) result.Add(entry);
             }
             catch (JsonException) { }
         }
@@ -353,9 +366,111 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
 
     private void WriteProtectedHistory(byte[] bytes, Action? beforeCommit = null)
     {
-        if (_unreadableRecent) Archive(RecentPath);
-        _unreadableRecent = false;
+        if (_unreadableRecent)
+        {
+            if (Archive(RecentPath) is { } name) _damagedHistory = name;
+            _unreadableRecent = false;
+        }
         WriteAtomic(RecentPath, protector is null ? bytes : protector.Protect(bytes), beforeCommit: beforeCommit);
+    }
+
+    public void SaveDrafts(Drafts drafts)
+    {
+        drafts = drafts with
+        {
+            Servers = [.. drafts.Servers.Select(s => s with { Url = SafeDraftAddress(s.Url) })],
+            NewMarketplace = SafeDraftAddress(SingleLine(drafts.NewMarketplace)),
+        };
+        if (drafts.IsEmpty)
+        {
+            if (!_unreadDrafts) DeleteDrafts();
+            return;
+        }
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(drafts, Json.ConfigOptions);
+        WriteAtomic(DraftsPath, protector is null ? bytes : protector.Protect(bytes));
+        _unreadDrafts = false;
+    }
+
+    public Drafts? TakeDrafts()
+    {
+        byte[]? bytes;
+        try { bytes = ReadSettingsBytes(DraftsPath); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _log.Warn($"drafts.dat could not be opened ({e.GetType().Name}); it stays for the next start");
+            _unreadDrafts = true;
+            return null;
+        }
+        if (bytes is null) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(protector is null ? bytes : protector.Unprotect(bytes));
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) throw new JsonException();
+            var publish = root.Get<PublishDraft?>("publish", null);
+            var report = root.Get<ReportDraft?>("report", null);
+            var drafts = new Drafts
+            {
+                Publish = publish is { Message: not null, Title: not null, Tags: not null, Priority: >= 1 and <= 5, Files: not null }
+                    && publish.Files.All(path => !string.IsNullOrEmpty(path) && !path.Contains('\0')) ? publish : null,
+                Topics = ReadEntries<TopicDraft>(root.Field("topics"), entry =>
+                    EditParts(entry) is { } parts && Json.ParseEnum<TopicConfig.PlanShape>(entry.Get<string?>("shape", null)) is { } shape
+                    && entry.Get("threshold", 0) is >= 4 and <= 6
+                        ? new(parts.Original, TopicConfig.FromJson(parts.Draft), entry.Get("isNew", false), shape, entry.Get("threshold", 6))
+                        : null),
+                Rules = ReadEntries<RuleDraft>(root.Field("rules"), entry => EditParts(entry) is { } parts
+                    && parts.Original.ContainsKey("topicIds") && parts.Draft.Field("topicIds").ValueKind != JsonValueKind.Undefined
+                    ? new(parts.Original, Rule.FromJson(parts.Draft), entry.Get("isNew", false)) : null),
+                Servers = ReadEntries<ServerDraft>(root.Field("servers"), s => s.Id != Guid.Empty
+                    && s.Type is null or AuthTypes.None or AuthTypes.Basic or AuthTypes.Token),
+                SelectedTopic = root.Get<Guid?>("selectedTopic", null),
+                SelectedRule = root.Get<Guid?>("selectedRule", null),
+                SelectedServer = root.Get<Guid?>("selectedServer", null),
+                NewMarketplace = SingleLine(root.Get<string?>("newMarketplace", null)),
+                Report = report is { Kind: not null, Title: not null, Details: not null } ? report : null,
+            };
+            return drafts.IsEmpty ? null : drafts;
+        }
+        catch (Exception e) when (e is JsonException or CryptographicException or NotSupportedException)
+        {
+            _log.Warn($"drafts.dat unreadable ({e.GetType().Name}); starting without drafts");
+            return null;
+        }
+        finally
+        {
+            try { DeleteDrafts(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                _log.Warn($"drafts.dat could not be deleted ({e.GetType().Name})");
+            }
+        }
+    }
+
+    private void DeleteDrafts()
+    {
+        try { File.Delete(DraftsPath); }
+        catch (DirectoryNotFoundException) { }
+    }
+
+    private static (JsonObject Original, JsonElement Draft)? EditParts(JsonElement entry)
+    {
+        var original = entry.Field("original");
+        var draft = entry.Field("draft");
+        var id = original.Get("id", Guid.Empty);
+        return id != Guid.Empty && id == draft.Get("id", Guid.Empty) ? (original.Deserialize<JsonObject>()!, draft) : null;
+    }
+
+    private static string? SingleLine(string? value) =>
+        !string.IsNullOrEmpty(value) && value == value.ReplaceLineEndings("") ? value : null;
+
+    private static string? SafeDraftAddress(string? value)
+    {
+        if (value is null) return null;
+        var plain = value.IndexOfAny(['@', '?', '#']) < 0;
+        // Half typed, "https://name:password" has no @ yet.
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || uri.Host.Length == 0)
+            return plain && !value.Replace("://", "", StringComparison.Ordinal).Contains(':') ? value : null;
+        return plain ? value : new UriBuilder(uri) { UserName = "", Password = "", Query = "", Fragment = "" }.Uri.AbsoluteUri;
     }
 
     private string Hide(string plain, string? url) =>

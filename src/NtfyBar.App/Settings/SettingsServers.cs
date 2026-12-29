@@ -6,7 +6,7 @@ using static PadinaDesign.PD;
 
 namespace NtfyBar.App;
 
-/// <summary>A server being edited. Saved secrets are never shown: an empty box keeps the saved one.</summary>
+/// <summary>A server being edited. An untouched sign-in can reuse a saved secret.</summary>
 internal sealed class ServerEdit
 {
     public Guid Id { get; }
@@ -27,6 +27,7 @@ internal sealed class ServerEdit
     public string Pass { get; set; } = "";
     public string Token { get; set; } = "";
     private readonly ServerConfig _original;
+    private readonly bool _secretRequired;
     private ServerAuth Saved => _original.Auth;
 
     public ServerEdit(ServerConfig server, bool isNew = false)
@@ -34,8 +35,18 @@ internal sealed class ServerEdit
         (Id, IsNew, Dirty, _url, Type, User, _original) = (server.Id, isNew, isNew, server.Url, server.Auth.Type, server.Auth.User ?? "", server);
     }
 
-    public bool HasPass => SameOrigin(Url, _original.Url) && Saved is { Type: AuthTypes.Basic, Pass.Length: > 0 };
-    public bool HasToken => SameOrigin(Url, _original.Url) && Saved is { Type: AuthTypes.Token, Token.Length: > 0 };
+    public ServerEdit(ServerConfig server, ServerDraft draft) : this(server, draft.IsNew)
+    {
+        (_url, Type, User, _secretRequired, Dirty) = (draft.Url ?? Url, draft.Type ?? Type, draft.User ?? User, draft.SecretTyped, true);
+    }
+
+    public bool HasTypedSecret => Pass.Length > 0 || Token.Length > 0;
+    /// <summary>Only what was changed: the rest follows the saved server.</summary>
+    public ServerDraft ToDraft() => new(Id, IsNew, Url == _original.Url ? null : Url, Type == Saved.Type ? null : Type,
+        Type != AuthTypes.Basic || User == (Saved.User ?? "") ? null : User, _secretRequired || HasTypedSecret);
+
+    public bool HasPass => !_secretRequired && SameOrigin(Url, _original.Url) && Saved is { Type: AuthTypes.Basic, Pass.Length: > 0 };
+    public bool HasToken => !_secretRequired && SameOrigin(Url, _original.Url) && Saved is { Type: AuthTypes.Token, Token.Length: > 0 };
     internal bool AddressChanged => Url != _original.Url
         && !Equals(ServerConfig.ValidatedUri(Url), _original.BaseUri);
 
@@ -48,21 +59,22 @@ internal sealed class ServerEdit
     {
         var current = latest ?? _original;
         var url = AddressChanged ? Url : current.Url;
-        var type = Type == Saved.Type ? current.Auth.Type : Type;
+        var type = !_secretRequired && Type == Saved.Type ? current.Auth.Type : Type;
         var user = User == (Saved.User ?? "") ? current.Auth.User ?? "" : User;
         if (ServerConfig.ValidatedUri(url) is null) return (null, "That is not a server address. Example: https://ntfy.example");
         var currentAuth = SameOrigin(url, current.Url) ? current.Auth : new ServerAuth();
+        var keepSavedSecret = !_secretRequired && currentAuth.Type == type;
         var typedHere = SameOrigin(url, Url);
         ServerAuth auth;
         switch (type)
         {
             case AuthTypes.Basic:
-                var pass = typedHere && Pass.Length > 0 ? Pass : currentAuth.Type == AuthTypes.Basic ? currentAuth.Pass : null;
+                var pass = typedHere && Pass.Length > 0 ? Pass : keepSavedSecret ? currentAuth.Pass : null;
                 if (user.Trim().Length == 0 || string.IsNullOrEmpty(pass)) return (null, "Enter the username and the password.");
                 auth = ServerAuth.WithBasic(user.Trim(), pass);
                 break;
             case AuthTypes.Token:
-                var token = typedHere && Token.Trim().Length > 0 ? Token.Trim() : currentAuth.Type == AuthTypes.Token ? currentAuth.Token : null;
+                var token = typedHere && Token.Trim().Length > 0 ? Token.Trim() : keepSavedSecret ? currentAuth.Token : null;
                 if (string.IsNullOrEmpty(token)) return (null, "Enter the access token.");
                 auth = ServerAuth.WithToken(token);
                 break;
@@ -131,6 +143,7 @@ internal sealed partial class SettingsWindow
         bar = new PDSaveBar(
             edit.IsNew ? new PDButton("Cancel", () => { edits.Servers.Remove(id); edits.Server = null; _pages.Refresh(); }, "Drop this new server (Esc)") { IsCancel = true } : null,
             edit.IsNew ? null : new PDButton("Remove Server…", () => RemoveServer(id), used ? "A topic still uses this server: remove or move the topic first" : "Delete its address and sign-in from this PC") { IsEnabled = !used },
+            edit.Dirty && !edit.IsNew ? DiscardEdit(() => edits.Servers.Remove(id)) : null,
             test = new PDButton("Test Connection", Test, "Asks the server with this sign-in, without saving"),
             new PDButton("Save", Save, "Save this server (Enter)", PDButtonKind.Filled) { IsDefault = true });
         if (edit.Dirty && !edit.IsNew) bar.Say("Not saved yet");

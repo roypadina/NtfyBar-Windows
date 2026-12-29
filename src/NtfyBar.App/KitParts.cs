@@ -45,6 +45,16 @@ internal sealed class KitParts : IDisposable
     public ContactCards Cards { get; }
     public bool WelcomeShown => store.Flag(Welcome) == true;
 
+    internal ReportDraft? ReportDraft
+    {
+        get => Cards.Report.Draft is var (kind, title, details) ? new($"{kind}", title, details) : null;
+        set
+        {
+            if (value is not null && Enum.TryParse<FeedbackKind>(value.Kind, out var kind))
+                Cards.Report.Draft = (kind, value.Title, value.Details);
+        }
+    }
+
     public void MarkWelcomeShown() => store.Set(Welcome, true);
 
     public async Task Begin(StartOptions options, bool ranBefore)

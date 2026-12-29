@@ -28,6 +28,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     private readonly HashSet<Task> _sends = [], _downloads = [];
     private Action? _stopTaking;
     private bool _ending, _savingOnExit, _disposed, _started, _configOk, _openingWindow;
+    private bool _historyNotePosted;
     private DateTimeOffset _panelOpened;
     private readonly HashSet<Guid> _warned = [];  // servers whose "can't receive" notification was shown and not yet resolved
     private readonly PDLater _networkSettled;
@@ -42,12 +43,15 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     private RecentPanel? _panelView;
     private SettingsWindow? _settings;
     private PublishWindow? _publish;
+    private PublishDraft? _publishDraft;
+    private bool _readDrafts;
     private HistoryWindow? _history;
     private PDWindow? _welcome;
 
     public Engine Engine { get; }
     public KitParts Kit { get; }
     public bool IsEnding => _ending;
+    internal bool IsDisposed => _disposed;
     internal bool CanPerformEffects => !_savingOnExit && !_disposed;
     public bool ShowsWindow => _panel is not null || Application.Current.Windows.OfType<Window>().Any(w => w.IsVisible);
     public string? BusyWith
@@ -56,7 +60,8 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         {
             var text = Engine.IsDownloadingText;
             return UpdateActivity.BusyWith(_sends.Count, _downloads.Count + (text ? 1 : 0),
-                _publish?.HasDraft == true, Engine.Commands.IsRunning, Edits.HasDraft, Engine.IsHandlingMessage && !text);
+                _publish is { IsVisible: true, HasDraft: true }, Engine.Commands.IsRunning,
+                Edits.HasTypedSecret || _settings?.IsVisible == true && Edits.HasDraft, Engine.IsHandlingMessage && !text);
         }
     }
     public ILog Log { get; }
@@ -67,6 +72,9 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     public SettingsEdits Edits { get; } = new();
     public string ConfigPath => _store.ConfigPath;
     public string DataFolder => _store.Directory;
+    internal NotificationText? NewHistoryNote => Engine.DamagedHistory is { } name
+        ? new("NtfyBar started a new message history", $"The old file is damaged. It is kept as {name} in NtfyBar's folder.")
+        : null;
 
     /// <summary>Messages, settings or the connection changed.</summary>
     public event Action? Changed;
@@ -77,6 +85,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         (_store, Log) = (store, log);
         Engine = new Engine(store, log, handler, commandRunner: commandRunner, pluginProcess: (id, source, preview) =>
             WindowsPluginProcess.StartForPlugin(id, source, preview, Engine!.Config.DownloadDir, store.Directory));
+        Edits.Engine = Engine;
         Popups = popups;
         _performer = new(this, popups);
         _networkSettled = new PDLater(TimeSpan.FromSeconds(2), () =>
@@ -88,6 +97,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         Engine.History.Changed += Tell;
         Engine.ConfigChanged += ConfigChanged;
         Engine.RulesChanged += Tell;
+        Engine.DamagedHistoryChanged += Tell;
         Engine.StatusChanged += OnStatusChanged;
         Engine.OnEffects += effects => _performer.Perform(effects);
         Kit = new(this, handler is not null || pictureApp is not null, pictureApp);
@@ -100,7 +110,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         _tray = new TrayIcon(Theme.Tray(0, false), TrayClick, TrayMenu);
         if (options.Background) _ = ShowTrayAgain();
 
-        _configOk = Engine.Start();
+        _configOk = StartEngine();
         _started = true;
         ScheduleResume();
         if (!_configOk && !options.Quiet)
@@ -120,6 +130,30 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         }
         else if (options.Action is StartAction.Send or StartAction.InstallUpdate)
             HandleStart(options with { UpdatedFrom = null, UpdateFailed = null });
+    }
+
+    internal bool StartEngine()
+    {
+        var valid = Engine.Start();
+        if (valid) RestoreDrafts();
+        return valid;
+    }
+
+    private void RestoreDrafts()
+    {
+        if (_ending || _readDrafts) return;
+        _readDrafts = true;
+        if (_store.TakeDrafts() is not { } drafts) return;
+        _publishDraft = drafts.Publish;
+        Edits.RestoreDrafts(drafts, Engine);
+        if (Kit.ReportDraft is null) Kit.ReportDraft = drafts.Report;
+    }
+
+    public void SaveDrafts()
+    {
+        if (!_readDrafts) return;
+        try { _store.SaveDrafts(Edits.SaveDrafts(_publish?.Draft ?? _publishDraft, Kit.ReportDraft)); }
+        catch (Exception e) { Log.Warn($"drafts.dat could not be saved ({e.GetType().Name})"); }
     }
 
     private async Task ShowTrayAgain()
@@ -162,6 +196,11 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     private void Tell()
     {
         if (_ending) return;
+        if (_started && !_historyNotePosted && NewHistoryNote is { } note)
+        {
+            _historyNotePosted = true;
+            PostToast(note.Title, note.Body);
+        }
         var unread = Engine.PanelUnread;
         var count = unread.Sum(row => row.Count);
         if (_tray is not null)
@@ -202,7 +241,11 @@ internal sealed class AppModel : IDisposable, ISettingsHost
 
     private void ConfigChanged()
     {
-        if (_started) _configOk = true;
+        if (_started)
+        {
+            _configOk = true;
+            RestoreDrafts();
+        }
         ScheduleResume();
         if (_started && !_ending && !_recordingHotKey) RegisterHotkeys(new HotkeyPlan(Engine.Config), quiet: true);
         Tell();
@@ -700,14 +743,14 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     }
 
     public Task<SendOutcome> PublishAsync(Guid topic, string? text, byte[]? png, IReadOnlyList<string> files,
-        string? title = null, IReadOnlyList<string>? tags = null, int priority = 3)
+        string? title = null, IReadOnlyList<string>? tags = null, int priority = 3, Action<SendProgress>? onSent = null)
     {
         return Track(_sends, Send());
 
         async Task<SendOutcome> Send()
         {
             if (_ending) return new(false, "NtfyBar is closing.");
-            var result = await Engine.SendAsync(topic, text, png, files.ToArray(), title, tags, priority, _quit.Token);
+            var result = await Engine.SendAsync(topic, text, png, files.ToArray(), title, tags, priority, _quit.Token, onSent);
             if (result.Ok) Kit.Usage.Count("published");
             return result;
         }
@@ -872,10 +915,11 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     {
         if (_publish is null)
         {
-            _publish = new PublishWindow(this);
+            _publish = new PublishWindow(this, _publishDraft);
+            _publishDraft = null;
             _publish.Closed += (_, _) => _publish = null;
         }
-        _publish.AddFiles(files);
+        if (files.Count > 0) _publish.AddFiles(files);
         _publish.Bring();
     });
 
@@ -999,6 +1043,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         _sessionEnd.Cancel();
         _ending = true;
+        SaveDrafts();
         try
         {
             // Windows can terminate us when this handler returns.
@@ -1011,6 +1056,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     {
         if (_ending) return;
         _ending = true;
+        SaveDrafts();
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         using var work = CancellationTokenSource.CreateLinkedTokenSource(_sessionEnd.Token);
         // Leave the last second of the quit deadline to return unhanded claims to disk.
@@ -1031,9 +1077,13 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         {
             if (!_sessionEnd.IsCancellationRequested)
             {
-                await StopEngine(limit.Token);
-                DisposeView();
-                if (!_sessionEnd.IsCancellationRequested) Application.Current.Shutdown();
+                try { await StopEngine(limit.Token); }
+                finally
+                {
+                    if (!_sessionEnd.IsCancellationRequested) SaveDrafts();
+                    DisposeView();
+                    if (!_sessionEnd.IsCancellationRequested) Application.Current.Shutdown();
+                }
             }
         }
     }
@@ -1061,6 +1111,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         _pauseEnds.Stop();
         _undo.Dispose();
         _quit.Cancel();
+        _publish?.Close();
         ClearHotKeys();
         Popups.DismissAll();
         Kit.Dispose();

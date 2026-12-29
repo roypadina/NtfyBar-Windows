@@ -62,6 +62,12 @@ Allow 20 minutes after setup. Use a fresh test profile, an unpacked x64 build, a
 20. At 100% and again at 150% display scale, open the panel, History, Settings and Publish in both light and dark mode. Expect readable text and usable buttons. Scroll in a short Topics editor and check that Save stays accessible.
 21. Send and expand a Hebrew title and message with numbers and a link. Paste Hebrew into Publish as well. Expect legible right-to-left text, numbers in order and no overlap with buttons.
 
+## Unsaved work, rules and history (4 min)
+
+- Write a message in Publish, change a topic's label without saving and start a bug report. Quit from the tray menu and start the app. Expect all three back, not sent and not saved. Type a new password in **Servers** without saving and quit again. Expect the app to ask for it on Save.
+- Remove the only topic of a rule and turn the rule on again. Expect "Choose its topics" in the list and no effect on messages of other topics until you choose one.
+- Quit, replace the content of `recent.dat` in a test profile with a few letters and start. Expect a notification and a line in History that name the kept file.
+
 ## What automated tests cover
 
 - **First run and Settings (2, 15, 16)** use simulated server replies to check setup, validation, saving, draft retention, hidden secrets and connection test results.

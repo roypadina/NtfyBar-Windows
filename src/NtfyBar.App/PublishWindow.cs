@@ -16,22 +16,31 @@ internal sealed class PublishWindow : PDWindow
     private readonly List<string> _files = [], _nextFiles = [];
     private readonly TextBox _message = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 110, VerticalContentAlignment = VerticalAlignment.Top, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
     private readonly PDGroup _fileGroup;
+    private readonly Border _details = new();
     private readonly PDSaveBar _bar;
     private readonly PDButton _send;
     private Guid? _topic;
     private string _title, _tags = "", _sentTags = "";
-    private int _priority = 3;
+    private int _priority = 3, _sentPriority = 3;
     private bool _sending, _titleEdited;
 
-    internal bool HasDraft => _message.Text.Length > 0 || _files.Count > 0 || _nextFiles.Count > 0 || _titleEdited || _tags != _sentTags;
+    internal bool HasDraft => _message.Text.Length > 0 || _files.Count > 0 || _nextFiles.Count > 0
+        || _titleEdited || _tags != _sentTags || _priority != _sentPriority;
     internal bool IsSending => _sending;
+    internal PublishDraft? Draft => HasDraft ? new(_message.Text, [.. _files, .. _nextFiles], _title, _tags, _priority, _topic) : null;
 
-    public PublishWindow(AppModel model) : base("Publish", new Border(), 500, 586, resizes: false)
+    public PublishWindow(AppModel model, PublishDraft? draft = null) : base("Publish", new Border(), 500, 586, resizes: false)
     {
         _model = model;
-        _title = model.Engine.Config.Publish.Title;
-        var topics = model.Engine.Config.Topics.Where(t => t.Enabled).ToList();
-        _topic = model.LastTopic?.Id ?? topics.FirstOrDefault()?.Id;
+        _title = draft?.Title ?? model.Engine.Config.Publish.Title;
+        if (draft is not null)
+        {
+            (_topic, _tags, _priority) = (draft.TopicId, draft.Tags, draft.Priority);
+            _titleEdited = _title != model.Engine.Config.Publish.Title;
+            _message.Text = draft.Message;
+            _message.FlowDirection = Direction(draft.Message);
+            _files.AddRange(draft.Files);
+        }
 
         PDHint.SetText(_message, "What you want to send");
         _message.Named("Message");
@@ -45,15 +54,8 @@ internal sealed class PublishWindow : PDWindow
         _bar = new PDSaveBar(_send);
         var message = new PDGroup("Message");
         message.Set(new Border { Child = _message, Padding = new Thickness(5, 1, 5, 1) });
-        Content = PD.Fill(new PDPane(
-            topics.Count == 0
-                ? new PDGroup("Topic", new PDNothing("No topics — add one in Settings", PDGlyph.Bell, new PDButton("Add a Topic", () => model.ShowSettings("Topics"), "Settings, Topics", small: true)))
-                : new PDGroup("",
-                    new PDPicker<Guid>("Topic", topics.Select(t => (t.Id, t.DisplayLabel)), _topic!.Value, t => _topic = t),
-                    new PDField("Title", _title, s => { _title = s; _titleEdited = true; }, "none", width: 230),
-                    new PDField("Tags", "", s => _tags = s, "extra, comma-separated", width: 230),
-                    new PDPicker<int>("Priority", [(1, "1 · Min"), (2, "2 · Low"), (3, "3 · Default"), (4, "4 · High"), (5, "5 · Urgent")], 3, p => _priority = p)),
-            message, _fileGroup) { Padding = new Thickness(0, 14, 0, 0) }, bottom: _bar);
+        Content = PD.Fill(new PDPane(_details, message, _fileGroup) { Padding = new Thickness(0, 14, 0, 0) }, bottom: _bar);
+        RefreshTopics();
 
         AllowDrop = true;
         // Before the text box, which refuses files.
@@ -73,9 +75,33 @@ internal sealed class PublishWindow : PDWindow
             if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control) { e.Handled = true; if (_send.IsEnabled) Send(); }
             else if (e.Key == Key.Escape && _message.Text.Length == 0 && _files.Count == 0) { e.Handled = true; Close(); }
         };
-        Closing += (_, e) => { if (_sending && _nextFiles.Count > 0 && !_model.IsEnding) e.Cancel = true; };
+        Closing += (_, e) =>
+        {
+            // Also while quitting: the last save still reads this window.
+            if (_model.IsDisposed || !IsLoaded || !HasDraft && !_sending) return;
+            e.Cancel = true;
+            if (IsVisible) Hide();
+        };
+        IsVisibleChanged += (_, _) => { if (IsVisible) RefreshTopics(); };
         Loaded += (_, _) => _message.Focus();
         Files();
+    }
+
+    private void RefreshTopics()
+    {
+        if (!_titleEdited) _title = _model.Engine.Config.Publish.Title;
+        var topics = _model.Engine.Config.Topics.Where(t => t.Enabled).ToList();
+        if (!topics.Any(t => t.Id == _topic))
+            _topic = _model.LastTopic?.Id ?? topics.FirstOrDefault()?.Id;
+        _details.Child = _topic is { } topic
+            ? new PDGroup("",
+                new PDPicker<Guid>("Topic", topics.Select(t => (t.Id, t.DisplayLabel)), topic, t => _topic = t),
+                new PDField("Title", _title, s => { _title = s; _titleEdited = true; }, "none", width: 230),
+                new PDField("Tags", _tags, s => _tags = s, "extra, comma-separated", width: 230),
+                new PDPicker<int>("Priority", [(1, "1 · Min"), (2, "2 · Low"), (3, "3 · Default"), (4, "4 · High"), (5, "5 · Urgent")], _priority, p => _priority = p))
+            : new PDGroup("Topic", new PDNothing("No topics — add one in Settings", PDGlyph.Bell, new PDButton("Add a Topic",
+                () => _model.ShowSettings("Topics"), "Settings, Topics", small: true)));
+        _send.IsEnabled = CanSend;
     }
 
     /// <summary>For pictures.</summary>
@@ -111,17 +137,18 @@ internal sealed class PublishWindow : PDWindow
         Update();
     }
 
+    private bool CanSend => !_sending && _topic is not null && (_files.Count > 0 || !string.IsNullOrWhiteSpace(_message.Text));
+
     private void Update()
     {
-        if (_bar is null) return;
         _fileGroup.IsEnabled = !_sending;
-        _send.IsEnabled = !_sending && _topic is not null && (_files.Count > 0 || _message.Text.Trim().Length > 0);
+        _send.IsEnabled = CanSend;
         if (!_sending) _bar.Say("");
     }
 
     private async void Send()
     {
-        if (_sending || _topic is not { } topic) return;
+        if (!CanSend || _topic is not { } topic) return;
         _sending = true;
         Update();
         _message.IsReadOnly = true;
@@ -131,31 +158,46 @@ internal sealed class PublishWindow : PDWindow
         var draft = _message.Text;
         var draftTitle = _title;
         var files = _files.ToArray();
-        var r = await _model.PublishAsync(topic, draft, null, files, draftTitle.Trim(), tags, _priority);
-        _model.Log.Info($"publish {(r.Ok ? "ok" : "failed")}");
-        _sending = false;
-        _message.IsReadOnly = false;
-        if (r.Ok || r.Progress.Count > 0)
+        var priority = _priority;
+        var filesRemoved = 0;
+        var textRemoved = false;
+        SendOutcome r;
+        try { r = await _model.PublishAsync(topic, draft, null, files, draftTitle.Trim(), tags, priority, Sent); }
+        finally
         {
-            if (r.Ok)
-            {
-                if (_title == draftTitle) _titleEdited = false;
-                _sentTags = draftTags;
-            }
-            var remaining = r.Progress.Remaining(draft, null, files);
-            _message.Text = r.Ok ? "" : remaining.Text ?? "";
-            _files.Clear();
-            if (!r.Ok) _files.AddRange(remaining.Files);
+            _sending = false;
+            _message.IsReadOnly = false;
+            foreach (var file in _nextFiles)
+                if (!_files.Contains(file, StringComparer.OrdinalIgnoreCase)) _files.Add(file);
+            _nextFiles.Clear();
             Files();
         }
-        var next = _nextFiles.ToArray();
-        _nextFiles.Clear();
-        if (next.Length > 0) AddFiles(next);
-        Update();
+        _model.Log.Info($"publish {(r.Ok ? "ok" : "failed")}");
         var status = !r.Ok && r.Progress.Count > 0
             ? $"{r.Text}. Only what didn't go out is left to send."
             : r.Text;
         _bar.Say(status, r.Ok ? PDRole.Ready : PDRole.Fix);
-        _message.Focus();
+        if (IsVisible) _message.Focus();
+
+        // The send awaits on the dispatcher, so each acknowledgement changes the draft before the next part.
+        void Sent(SendProgress progress)
+        {
+            var finished = progress.FilesSent == files.Length && (progress.TextSent || string.IsNullOrWhiteSpace(draft));
+            if (!textRemoved && (progress.TextSent || finished))
+            {
+                textRemoved = true;
+                if (_message.Text == draft) _message.Clear();
+            }
+            if (progress.FilesSent > filesRemoved)
+            {
+                _files.RemoveRange(0, progress.FilesSent - filesRemoved);
+                filesRemoved = progress.FilesSent;
+                Files();
+            }
+            if (!finished) return;
+            if (_title == draftTitle) _titleEdited = false;
+            _sentTags = draftTags;
+            _sentPriority = priority;
+        }
     }
 }

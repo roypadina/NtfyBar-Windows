@@ -8,9 +8,9 @@ namespace NtfyBar.App;
 /// <summary>A topic being edited. The draft belongs to the model, so closing Settings keeps it.</summary>
 internal sealed class TopicEdit(TopicConfig draft, bool isNew = false)
 {
-    public System.Text.Json.Nodes.JsonObject Original { get; } = SettingsMerge.Snapshot(draft);
+    public System.Text.Json.Nodes.JsonObject Original { get; init; } = SettingsMerge.Snapshot(draft);
     public TopicConfig Draft { get; } = draft;
-    public SettingsTopicPlan Plan { get; } = new(draft);
+    public SettingsTopicPlan Plan { get; init; } = new(draft);
     public bool IsNew { get; } = isNew;
     public bool Dirty { get; set; } = isNew;
 }
@@ -109,6 +109,7 @@ internal sealed partial class SettingsWindow
         bar = new PDSaveBar(
             edit.IsNew ? new PDButton("Cancel", () => RemoveTopic(id), "Drop this new topic (Esc)") { IsCancel = true }
                        : new PDButton("Remove Topic…", () => RemoveTopic(id), "Stop listening to this topic"),
+            edit.Dirty && !edit.IsNew ? DiscardEdit(() => edits.Topics.Remove(id)) : null,
             test, new PDButton("Save", Save, "Save this topic (Enter)", PDButtonKind.Filled) { IsDefault = true });
         if (edit.Dirty) bar.Say("Not saved yet");
 

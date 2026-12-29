@@ -97,6 +97,34 @@ public sealed class SettingsRuleRegressionTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RenamingARuleKeepsItsStoredScopeWhenTheTopicIsGone(bool removedWhileEditing)
+    {
+        var (config, _, removed) = Setup();
+        config.Topics.Remove(removed);
+        var draft = new Rule { TopicIds = removedWhileEditing ? [removed.Id, Guid.NewGuid()] : [removed.Id] };
+        var original = SettingsMerge.Snapshot(draft);
+        var current = new Rule(draft.Name) { Id = draft.Id, TopicIds = [removed.Id] };
+        draft.Name = "Revised";
+
+        var merged = Rule.FromJson(SettingsMerge.Apply(original, draft, current, config));
+        Assert.Equal("Revised", merged.Name);
+        Assert.Equal([removed.Id], merged.TopicIds);
+    }
+
+    [Fact]
+    public void TryAsksForTopicsWhenNoneOfTheStoredIdsExist()
+    {
+        var (config, topic, removed) = Setup();
+        config.Topics.Remove(removed);
+        var rule = new Rule { Enabled = false, TopicIds = [removed.Id], Conditions = [Step("priority")] };
+        var preview = SettingsRules.Try(rule, Item(topic), topic, config, new ProviderRegistry());
+        Assert.False(preview.Matched);
+        Assert.Equal("Choose the topics this rule should use.", preview.Reason);
+    }
+
+    [Theory]
     [InlineData("off")]
     [InlineData("missing topic")]
     [InlineData("missing server")]

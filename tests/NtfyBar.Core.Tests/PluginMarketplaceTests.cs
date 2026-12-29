@@ -5,6 +5,7 @@ using NtfyBar.Core;
 
 namespace NtfyBar.Core.Tests;
 
+[Collection(PluginTestProcess.Alone)]
 public sealed class PluginMarketplaceTests
 {
     private const string Id = "com.example.demo";

@@ -4,6 +4,7 @@ using NtfyBar.Core;
 
 namespace NtfyBar.Core.Tests;
 
+[Collection(PluginTestProcess.Alone)]
 public sealed class PluginIntegrationTests
 {
     private static readonly DateTimeOffset Now = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);

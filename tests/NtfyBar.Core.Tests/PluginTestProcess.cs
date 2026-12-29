@@ -35,8 +35,14 @@ internal static class PluginTestEntry
     }
 }
 
+/// <summary>Tests with child processes run by themselves: they would starve the tests that measure time.</summary>
+[CollectionDefinition(PluginTestProcess.Alone, DisableParallelization = true)]
+public sealed class PluginProcessCollection;
+
 internal sealed class PluginTestProcess : IPluginProcess
 {
+    internal const string Alone = "Plugin processes";
+
     private readonly Process _process;
     private int _disposed;
 

@@ -233,11 +233,11 @@ public class StreamConnectionTests
     [Fact]
     public async Task KeepalivesHoldTheConnectionOpen()
     {
-        var h = new Harness(timing: Fast with { KeepaliveTimeout = TimeSpan.FromMilliseconds(300) });
+        var h = new Harness(timing: Fast with { KeepaliveTimeout = TimeSpan.FromSeconds(1) });
         var body = h.Server.NextStream();
         h.Stream.Start();
         body.Send(Msg.Open(1000));
-        for (var i = 0; i < 8; i++)
+        for (var i = 0; i < 15; i++)
         {
             await Task.Delay(100);
             body.Send(Msg.Keepalive(1000 + i));

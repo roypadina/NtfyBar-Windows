@@ -6,6 +6,7 @@ using NtfyBar.Core;
 
 namespace NtfyBar.Core.Tests;
 
+[Collection(PluginTestProcess.Alone)]
 public sealed class PluginProcessTests
 {
     private static PluginInvocation Request(string script, string id = "com.example.test", string hook = "test",

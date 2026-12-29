@@ -79,6 +79,7 @@ internal static class Program
         ("panel-refused", () => Panel(Model(answer: HttpStatusCode.Unauthorized)), W, H, null),
         ("panel-paused", () => Panel(Model(Quiet), p => p.Show(topic: Topics[1])), W, H, null),
         ("panel-hebrew", () => Panel(Model(hebrew: true)), W, H, null),
+        ("tray-menu", () => Menu(Model()), 420, 0, null),
         .. SettingsPictures.Pages(change => Model(change)),
         ("settings-topics-none", () => Settings("Topics", Model(topics: false)), 940, 700, "NtfyBar Settings"),
         ("settings-servers", () => Settings("Servers"), 940, 700, "NtfyBar Settings"),
@@ -106,6 +107,16 @@ internal static class Program
         var p = new RecentPanel(model);
         then?.Invoke(p);
         return p;
+    }
+
+    /// <summary>A menu refuses to stand inside anything, so this is a picture of one that never opened.</summary>
+    private static FrameworkElement Menu(AppModel model)
+    {
+        var menu = PDMenu.Make(model.TrayMenu());
+        menu.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        menu.Arrange(new Rect(menu.DesiredSize));
+        menu.UpdateLayout();
+        return new Border { Width = menu.ActualWidth, Height = menu.ActualHeight, HorizontalAlignment = HorizontalAlignment.Left, Background = new System.Windows.Media.VisualBrush(menu) { Stretch = System.Windows.Media.Stretch.None } };
     }
 
     private static FrameworkElement Settings(string page, AppModel? model = null) => Take(new SettingsWindow(model ?? Model(), page));

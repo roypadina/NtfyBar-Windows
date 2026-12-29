@@ -101,7 +101,7 @@ public class RecentPanelTests
             Assert.DoesNotContain(app.Sent, r => r.Method == HttpMethod.Put);
             return;
         }
-        Until(() => app.Sent.Any(r => r.Method == HttpMethod.Put), "the file to be sent");
+        Until(() => app.Sent.Any(r => r.Method == HttpMethod.Put) && app.Model.BusyWith is null, "the file to be sent");
         Assert.StartsWith("/" + (sentBefore ? AppFixture.SecondName : AppFixture.FirstName), Assert.Single(app.Sent, r => r.Method == HttpMethod.Put).Uri.AbsolutePath);
     });
 

@@ -116,9 +116,15 @@ internal sealed class WindowsPluginProcess : IPluginProcess
                         },
                         Attributes = attributes.Pointer,
                     };
-                    // Keep the host's existing allowlist. The worker does not need a user profile
-                    // or a shared temporary directory, and the real host test exercises this block.
-                    var environment = Marshal.StringToHGlobalUni($"DOTNET_EnableDiagnostics=0\0DOTNET_GCHeapHardLimit=8000000\0SystemRoot={Environment.GetFolderPath(Environment.SpecialFolder.Windows)}\0");
+                    // Only what the host needs. Windows points the last three at the container's own folders,
+                    // and refuses to start a container (error 203) when they are not there.
+                    var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                    var environment = Marshal.StringToHGlobalUni(string.Concat(new[]
+                    {
+                        "DOTNET_EnableDiagnostics=0", "DOTNET_GCHeapHardLimit=8000000", $"LOCALAPPDATA={local}",
+                        $"SystemRoot={Environment.GetFolderPath(Environment.SpecialFolder.Windows)}",
+                        $"TEMP={local}\\Temp", $"TMP={local}\\Temp",
+                    }.Select(entry => entry + "\0")));
                     ProcessInfo info;
                     try
                     {

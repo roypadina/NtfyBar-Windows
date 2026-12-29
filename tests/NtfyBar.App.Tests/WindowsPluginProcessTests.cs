@@ -26,7 +26,7 @@ public sealed class WindowsPluginProcessTests
 
         await Task.Run(() =>
         {
-            const string turn = "879e64df1b7846fdac4491eb09e6028ad";
+            var turn = Guid.NewGuid().ToString("N");
             var script = Convert.ToBase64String(Encoding.UTF8.GetBytes("function demo() { return true; }"));
             var request = JsonSerializer.SerializeToUtf8Bytes(new
             {

@@ -16,7 +16,7 @@ public class PopupTests
     {
         var content = PopupFixtures.Content(PopupUrgency.High);
         var copy = Assert.Single(content.Buttons, b => b.Action is Core.PopupAction.Copy);
-        var plugin = new PopupContent.Button("confirm", "Confirm", new Core.PopupAction.Plugin("confirm"));
+        var plugin = new PopupContent.Button("confirm", "Confirm", new Core.PopupAction.Open(new("https://example.com")));
         var runs = new List<string>();
         var actions = new PopupInteraction((c, b) =>
         {
@@ -27,12 +27,14 @@ public class PopupTests
 
         Assert.Equal(new PopupInteraction.Result(Label: "Copied ✓"), await actions.Run(content, copy));
         Assert.Equal(new PopupInteraction.Result(Label: "Done ✓"), await actions.Run(content, plugin));
+        // A plugin's own answer closes or replaces the popup.
+        Assert.Equal(new PopupInteraction.Result(), await actions.Run(content, plugin with { Action = new Core.PopupAction.Plugin("confirm") }));
         Assert.True((await actions.Run(content, plugin with { Clears = true })).Close);
         Assert.Equal(new PopupInteraction.Result(Label: "The server refused the request.", Failed: true),
             await actions.Run(content, plugin with { Id = "failed", Clears = true }));
         Assert.Equal(new PopupInteraction.Result(Label: "Failed ✗", Failed: true),
             await new PopupInteraction((_, _) => throw new InvalidOperationException()).Run(content, plugin));
-        Assert.Equal(["copy", "confirm", "confirm", "failed"], runs);
+        Assert.Equal(["copy", "confirm", "confirm", "confirm", "failed"], runs);
     }
 
     [Fact]

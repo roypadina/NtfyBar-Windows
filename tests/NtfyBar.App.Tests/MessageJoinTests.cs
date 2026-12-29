@@ -92,7 +92,7 @@ public class MessageJoinTests
             var now = DateTimeOffset.UtcNow;
             var message = new NtfyMessage
             {
-                Id = id, Event = "message", Time = now.ToUnixTimeSeconds(),
+                Id = id, Topic = topic.Topic, Event = "message", Time = now.ToUnixTimeSeconds(),
                 Attachment = new(name, $"https://relay.example/file/{id}", "text/plain", 18, now.AddHours(1).ToUnixTimeSeconds()),
             };
             return new(new(topic.ServerId, topic, message, kind, Handling.Live, false, now));
@@ -200,8 +200,10 @@ public class MessageJoinTests
         specs.Clear();
         app.Model.Update(c => c.Publish.Hotkey = "Alt+Ctrl+K");
         app.Model.ApplyHotKey(quiet: true);
-        Assert.Equal(["Ctrl+Alt+K"], specs);
+        // Neither side wins: a key that does something else than one of its two fields says is worse than none.
+        Assert.Empty(specs);
         Assert.Contains("Workshop", app.Model.HotKeyProblem);
+        Assert.Contains("General", app.Model.HotKeyProblems[new(app.Config.Topics[0].Id, HotkeyAction.CopyLatest)]);
     });
 
     [Fact]

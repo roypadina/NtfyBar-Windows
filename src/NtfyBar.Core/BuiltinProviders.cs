@@ -100,7 +100,7 @@ internal static class BuiltinProviders
     private static ActionOutput Publish(ProviderContext ctx, IReadOnlyDictionary<string, JsonElement> p)
     {
         if (!Guid.TryParse(p.String("topicId"), out var id) || ctx.Config.EnabledTarget(id) is null)
-            throw new ProviderException("The publish target must be an enabled topic with a valid server");
+            throw new ProviderException("The publish topic or its server is unavailable.");
         var title = p.String("title") is { } template ? AlertBand.EmptyToNull(Render(ctx, template)) : null;
         var tags = (p.String("tags") ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         return new([new Effect.Publish(new PublishRequest(id, Render(ctx, p.Required("message")), title,

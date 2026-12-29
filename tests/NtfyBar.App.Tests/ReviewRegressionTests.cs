@@ -219,7 +219,7 @@ public class ReviewRegressionTests
         };
         var body = new PopupDetails(content, _ => throw new InvalidOperationException()).Draw(expanded: true);
         Assert.Empty(Parts<System.Windows.Documents.Hyperlink>(body));
-        Assert.Contains("Read the log", Words(body));
+        Assert.Contains("Read the log", Written(body));
         var link = new PopupContent.Button("open", "Open", new NtfyBar.Core.PopupAction.Open(new("https://example.com")));
         var interaction = new PopupInteraction((_, _) => throw new InvalidOperationException());
         Assert.Equal(new PopupInteraction.Result(), interaction.Run(content, link).GetAwaiter().GetResult());
@@ -363,7 +363,7 @@ public class ReviewRegressionTests
         var popup = PopupView.Picture(feed, maxHeight: 110);
         using var view = new HiddenView(popup, 520, 110);
         var scroll = Assert.Single(Parts<ScrollViewer>(view.Content), s => s.Content is Panel);
-        Assert.Contains("Popup body", Words((System.Windows.DependencyObject)scroll.Content));
+        Assert.Contains("Popup body", Written((System.Windows.DependencyObject)scroll.Content));
     });
 
     [Fact]
@@ -405,6 +405,10 @@ public class ReviewRegressionTests
         Assert.False(app.Model.CopyAutomatically(1, () => throw new InvalidOperationException("old file reached clipboard")));
         Assert.Equal("newer text", Assert.Single(app.Clipboard));
     });
+
+    // TextBlock.Text is empty when the text was added as inlines.
+    private static string Written(System.Windows.DependencyObject root) =>
+        string.Concat(Parts<System.Windows.Documents.Run>(root).Select(run => run.Text));
 
     private sealed class GatedServer(Func<HttpRequestMessage, bool> hold) : HttpMessageHandler
     {

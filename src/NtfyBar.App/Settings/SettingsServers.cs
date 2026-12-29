@@ -139,6 +139,8 @@ internal sealed partial class SettingsWindow
 
         void Save()
         {
+            Engine.ReloadIfChangedOnDisk();
+            if (edit.Build(Engine.Config.Server(id)) is { Server: null, Problem: var incomplete }) { bar.Say(incomplete, PDRole.Fix); return; }
             var problem = _model.Update(c =>
             {
                 var at = c.Servers.FindIndex(s => s.Id == id);

@@ -99,10 +99,6 @@ public static class SettingsRules
             try
             {
                 var result = Builtins.Run(step.ProviderId, context, step.Params);
-                if (result.Effects.OfType<Effect.Publish>().Any(publish =>
-                    config.Topic(publish.Request.TopicId) is not { Enabled: true } target
-                    || config.Server(target.ServerId)?.BaseUri is null))
-                    return new(name, [], "The publish topic or its server is unavailable.");
                 skip |= result.SuppressDefaults || rule.SkipTopicDefaults && result.Effects.Count > 0;
                 return new(name, result.Effects, null);
             }

@@ -10,6 +10,7 @@ namespace NtfyBar.Core;
 public sealed record CommandResult(int ExitCode, bool TimedOut, string Stdout, string Stderr)
 {
     public bool Succeeded => ExitCode == 0 && !TimedOut;
+    public string? Refusal { get; init; }
 }
 
 public interface ICommandRunner
@@ -58,8 +59,29 @@ public sealed class CommandRunner(
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardInputEncoding = Utf8, StandardOutputEncoding = Utf8, StandardErrorEncoding = Utf8,
         };
-        foreach (var arg in arguments ?? ["-NoProfile", "-NonInteractive", "-Command"]) info.ArgumentList.Add(arg);
-        info.ArgumentList.Add(settings.Command);
+        if (arguments is null)
+        {
+            // Base64 for UTF-16LE, plus space for the quoted executable, switches and terminator.
+            var encodedLength = 4L * ((2L * settings.Command.Length + 2) / 3);
+            if (encodedLength + executable.Length + 104 > 32_767)
+            {
+                const string refusal = "The PowerShell script is too long. Move it to a .ps1 file and call that file from a shorter script.";
+                return new CommandResult(-1, false, "", refusal) { Refusal = refusal };
+            }
+            info.ArgumentList.Add("-NoProfile");
+            info.ArgumentList.Add("-NonInteractive");
+            info.ArgumentList.Add("-InputFormat");
+            info.ArgumentList.Add("Text");
+            info.ArgumentList.Add("-OutputFormat");
+            info.ArgumentList.Add("Text");
+            info.ArgumentList.Add("-EncodedCommand");
+            info.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(settings.Command)));
+        }
+        else
+        {
+            foreach (var arg in arguments) info.ArgumentList.Add(arg);
+            info.ArgumentList.Add(settings.Command);
+        }
         foreach (var (key, val) in EnvironmentFor(message, topic))
             info.Environment[key] = OperatingSystem.IsWindows() && val.Length > 32_766
                 ? val[..(char.IsHighSurrogate(val[32_765]) ? 32_765 : 32_766)] : val;

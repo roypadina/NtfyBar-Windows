@@ -19,3 +19,5 @@ pin `external/NtfyBar` has passed one. States: `to do`, `done` and the commit he
 | Unsent and unsaved work (Publish, Settings, a report) is back after a quit, not only held at an update | `11a7284`, `ab73c37` | 2026-12-29 | done `0cd82d9` |
 | A rule whose only topic was removed keeps that scope, so turning it on again does not apply it to every topic | `2a81959` | 2026-12-29 | done `0cd82d9` |
 | Version number, release texts and the README of 1.16.3 | `e05ff47`, `ef139d9` | 2026-12-29 | not for Windows: the Mac app's own |
+| Discard Edit in Settings: one click drops an unsaved edit of a topic, a server or a rule | `7156485` | 2026-12-29 | done `00ccfdc` |
+| The Mac app in Simplified Chinese: every text can be translated, the Chinese, dates in the language of the app | `eac5c21`, `92c5b19` | 2026-12-29 | not for Windows: for now, the maintainer's decision |

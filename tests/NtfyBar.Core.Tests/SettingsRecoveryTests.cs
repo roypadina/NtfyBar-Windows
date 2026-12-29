@@ -102,7 +102,7 @@ public sealed class SettingsRecoveryTests
         Assert.Equal(oldBytes, File.ReadAllBytes(backup));
     }
 
-    private sealed class ProtectOnly : ISecretProtector
+    internal sealed class ProtectOnly : ISecretProtector
     {
         public byte[] Protect(byte[] plain) => new XorProtector().Protect(plain);
         public byte[] Unprotect(byte[] cipher) => throw new CryptographicException();

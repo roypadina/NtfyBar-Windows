@@ -37,7 +37,7 @@ internal static class Welcome
         var edit = new ServerEdit(known ?? new ServerConfig());
         fill?.Invoke(edit);
         model.SetupEdit = edit;
-        var (topic, shared) = ("", true);
+        var topic = "";
         var revision = 0;
         var said = V(0);
         PDButton? connect = null, anyway = null;
@@ -56,13 +56,12 @@ internal static class Welcome
         }
         anyway = new PDButton("Save Anyway", () => { if (Check() is { } proposed) Save(proposed); }, "Keep these settings and try again later") { Visibility = Visibility.Collapsed };
         connect = new PDButton("Connect", Connect, "Test the connection, then start (Enter)", PDButtonKind.Filled) { IsDefault = true };
-        name = new PDField("Topic name", "", s => { topic = s.Trim(); name!.Problem = ""; Changed(); }, "the same on every device", mono: true, width: 214,
+        name = new PDField("Topic name", "", s => { topic = s.Trim(); name!.Problem = ""; Changed(); }, "e.g. builds-7f3k9q2x", mono: true, width: 214,
             button: new PDButton("Random", () => name!.Box.Text = TopicConfig.RandomName(), "A long name nobody can guess", small: true));
         var server = new ServerFields(edit, Changed, "Your server", "The free public one is fine to start with, or enter your own ntfy server. A sign-in is stored encrypted for your Windows account.");
-        var sheet = new PDSetupSheet("Welcome to NtfyBar", "Share text, pictures and files between your phone and this PC.",
+        var sheet = new PDSetupSheet("Welcome to NtfyBar", "Scripts and servers send ntfy push messages with one HTTP request. NtfyBar shows them on this PC, as a notification or a popup that stays until you act.",
             V(0, V(18, server.Group,
-                new PDGroup("One topic", "The channel your devices share. On your phone, install the free ntfy app and subscribe to the same name. Pick one nobody can guess.", null, name,
-                    new PDToggle("Share the clipboard", true, on => { shared = on; Changed(); }, "Text from your phone lands on this PC's clipboard. Files are saved and copied."))), said),
+                new PDGroup("One topic", "Messages sent to this name show up here. On a public server, pick a name nobody can guess.", null, name)), said),
             [anyway, connect], leading: new PDButton(known is not null && model.Engine.Config.Topics.Count > 0 ? "Back" : "Set Up Later", () => { revision++; later(); }, "Return to setup later") { HorizontalAlignment = HorizontalAlignment.Left }, sign: new Image { Source = PDLook.AppIcon, Width = 52, Height = 52, VerticalAlignment = VerticalAlignment.Top });
 
         sheet.Unloaded += (_, _) => revision++;
@@ -117,11 +116,9 @@ internal static class Welcome
                 var t = c.Topics.FirstOrDefault(x => x.ServerId == s.Id && x.Topic == topic);
                 if (t is null)
                 {
-                    t = new TopicConfig { ServerId = s.Id, Topic = topic, Label = shared ? "Clipboard" : "Messages",
-                        CopyToClipboard = shared, DownloadAttachments = shared, CopyAttachment = shared, Popup = PopupStyle.ForNewTopic() };
+                    t = new TopicConfig { ServerId = s.Id, Topic = topic, Label = "Messages", Popup = PopupStyle.ForNewTopic() };
                     c.Topics.Add(t);
                 }
-                c.Publish.LastTopicId ??= t.Id;
             });
             if (problem.Length > 0) Say(problem, PDRole.Fix); else done();
         }
@@ -130,13 +127,12 @@ internal static class Welcome
     internal static PDSetupSheet Ready(AppModel model, Action close, Action? addTopic = null)
     {
         UIElement Point(string glyph, string title, string text) => PD.Fill(V(1, Text(title, PDFont.Title), Text(text, PDFont.Body, PDColor.SecondaryInk, wrap: true)), left: new PDSign(PDRole.News, glyph, 34).Margin(0, 2, 14));
-        var keys = model.Engine.Config.Publish.Hotkey;
         PDToggle? start = null;
         start = new PDToggle("Start with Windows", model.Engine.Config.LaunchAtLogin, on => { if (model.SetAutostart(on)) model.Try(c => c.LaunchAtLogin = on); else start!.On = !on; }, "So messages reach this PC without opening the app.");
-        return new PDSetupSheet(model.Engine.Config.Topics.LastOrDefault() is { } topic ? $"“{topic.DisplayLabel}” is set up" : "NtfyBar is ready", "What you send to it from your phone shows up here.",
+        return new PDSetupSheet(model.Engine.Config.Topics.LastOrDefault() is { } topic ? $"“{topic.DisplayLabel}” is set up" : "NtfyBar is ready", "Messages sent to it show up here.",
             V(18,
                 Point(PDGlyph.Bell, "The bell is by the clock", "Click it for your messages, right-click it for the menu. Not there? Click the small arrow beside the clock and drag the bell onto the taskbar."),
-                Point(PDGlyph.Clipboard, "Send what you copied", keys.Length > 0 ? $"Press {keys.Replace("+", " + ")} in any app, or use Send Clipboard." : "Use Send Clipboard in the panel."),
+                Point(PDGlyph.Gear, "Each topic decides what happens", "In Settings, Topics, pick what its messages do: a notification, a popup that stays, a copy to the clipboard, or nothing."),
                 Point(PDGlyph.File, "Send files", "Click the bell, then Publish, and drop them there."),
                 new PDGroup("", start)),
             [new PDButton("Open Settings", () => { close(); model.ShowSettings("Topics"); }, "More topics, and what each one does"), new PDButton("Done", close, "Close this window (Enter)", PDButtonKind.Filled) { IsDefault = true, IsCancel = true }],

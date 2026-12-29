@@ -8,7 +8,6 @@ public static class UsageFacts
     public static IReadOnlyDictionary<string, string> Settings(AppConfig config, bool startsWithWindows, bool? notifications, DateTimeOffset now, RulesFile? rules = null, int plugins = 0)
     {
         var topics = config.Topics;
-        var globalSend = !string.IsNullOrWhiteSpace(config.Publish.Hotkey);
         var hotkeys = topics.Sum(t => Enum.GetValues<HotkeyAction>().Count(action => t.Hotkey(action) is not null));
         var bands = topics.SelectMany(t => TopicConfig.Priorities.Select(t.Band)).ToArray();
         var values = new Dictionary<string, string>
@@ -19,10 +18,10 @@ public static class UsageFacts
             ["selfHosted"] = Flag(config.Servers.Any(s => !string.Equals(s.BaseUri?.Host, "ntfy.sh", StringComparison.OrdinalIgnoreCase))),
             ["serverAuth"] = Flag(config.Servers.Any(s => s.Auth.Type != AuthTypes.None)),
             ["topicCommands"] = Flag(topics.Any(t => t.Command is not null)),
-            ["hotkeys"] = Bucket(hotkeys + (globalSend ? 1 : 0)),
+            ["hotkeys"] = Bucket(hotkeys),
             ["hotkeyCopy"] = Flag(topics.Any(t => t.Hotkey(HotkeyAction.CopyLatest) is not null)),
             ["hotkeyRun"] = Flag(topics.Any(t => t.Hotkey(HotkeyAction.RunLatest) is not null)),
-            ["hotkeySend"] = Flag(globalSend || topics.Any(t => t.Hotkey(HotkeyAction.SendClipboard) is not null)),
+            ["hotkeySend"] = Flag(topics.Any(t => t.Hotkey(HotkeyAction.SendClipboard) is not null)),
             ["latestCommand"] = Flag(topics.Any(t => !string.IsNullOrWhiteSpace(t.RunLatestCommand))),
             ["clipboardCopy"] = Flag(topics.Any(t => t.CopyToClipboard)),
             ["attachments"] = Flag(topics.Any(t => t.DownloadAttachments)),

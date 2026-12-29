@@ -73,10 +73,10 @@ public class KitLogicTests
         {
             Servers = [new() { Url = "https://relay.example", Auth = ServerAuth.WithToken("sample-value") }],
             Topics = [new() { Topic = "made-up-topic", Label = "Example Label", CopyToClipboard = true, CopyAttachment = true,
-                DownloadAttachments = true, Notify = false, MutedUntil = now.AddHours(1), ProcessMissed = true }],
+                DownloadAttachments = true, Notify = false, MutedUntil = now.AddHours(1), ProcessMissed = true, SendClipboardHotkey = "Ctrl+Alt+K" }],
             DownloadDir = "example path",
             PausedUntil = now.AddMinutes(10),
-            Publish = new() { Title = "Made-up PC", Hotkey = "Ctrl+Alt+K" },
+            Publish = new() { Title = "Made-up PC" },
         };
         var facts = UsageFacts.Settings(config, false, true, now);
         var expected = new Dictionary<string, string>

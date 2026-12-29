@@ -11,11 +11,6 @@ internal interface ISettingsHost
     bool SetSendTo(bool on) => false;
     void ShowWelcome() { }
 
-    // The existing shortcut for the last topic, separate from the topic's own Send Clipboard shortcut.
-    string HotKeyProblem => "";
-    void ApplyHotKey(bool quiet = false) { }
-    void SuspendHotKey() { }
-
     IReadOnlyDictionary<HotkeySlot, string> HotKeyProblems { get; }
     void SuspendTopicHotKeys(bool suspended);
 

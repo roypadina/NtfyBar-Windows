@@ -58,6 +58,11 @@ public sealed class AppConfig : ExtensibleConfig
     /// <summary>Deep copy for editing (Settings form): change the copy, then pass it to <see cref="Engine.UpdateConfig"/>.</summary>
     public AppConfig Clone() => FromJson(JsonSerializer.SerializeToElement(this, Json.ConfigOptions));
 
+    /// <summary>Where files from Explorer or <c>--send</c> go: the topic of the last send while it is on, else the only one that is on.</summary>
+    [JsonIgnore]
+    public TopicConfig? SendTopic => Publish.LastTopicId is { } id && Topic(id) is { Enabled: true } last ? last
+        : Topics.Where(t => t.Enabled).Take(2).ToArray() is [var only] ? only : null;
+
     public static AppConfig FromJson(JsonElement o)
     {
         var dir = o.Get("downloadDir", "");
@@ -318,8 +323,10 @@ public sealed class PublishSettings : ExtensibleConfig
     /// <summary>Default title of published messages (the device name).</summary>
     public string Title { get; set; } = Environment.MachineName;
     public Guid? LastTopicId { get; set; }
-    /// <summary>Global "Send Clipboard" hotkey, e.g. <c>Ctrl+Alt+Shift+C</c>.</summary>
-    public string Hotkey { get; set; } = "Ctrl+Alt+Shift+C";
+    /// <summary>From test versions: a shortcut that sent the clipboard to the last topic. <see cref="Migration.MoveSendShortcut"/> gives it to that topic.</summary>
+    public string? Hotkey { get; set; }
+    /// <summary>That shortcut when no topic could take it. The panel says so until the user answers.</summary>
+    public string? UnplacedHotkey { get; set; }
 
     public static PublishSettings FromJson(JsonElement o)
     {
@@ -329,8 +336,9 @@ public sealed class PublishSettings : ExtensibleConfig
             DeviceTag = o.Get("deviceTag", d.DeviceTag),
             Title = o.Get("title", d.Title),
             LastTopicId = o.Get<Guid?>("lastTopicId", null),
-            Hotkey = o.Get("hotkey", d.Hotkey),
-            Extra = o.Unknown("deviceTag", "title", "lastTopicId", "hotkey"),
+            Hotkey = o.Get<string?>("hotkey", null),
+            UnplacedHotkey = o.Get<string?>("unplacedHotkey", null),
+            Extra = o.Unknown("deviceTag", "title", "lastTopicId", "hotkey", "unplacedHotkey"),
         };
     }
 }

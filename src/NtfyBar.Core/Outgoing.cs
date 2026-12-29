@@ -1,6 +1,6 @@
 namespace NtfyBar.Core;
 
-/// <summary>What "Send Clipboard" sends.</summary>
+/// <summary>What a topic's Send clipboard shortcut sends.</summary>
 public enum ClipboardPayload { Empty, Files, Image, Text }
 
 /// <summary>Result of one user-initiated send, worded for a toast or the Publish window's status line.</summary>

@@ -53,6 +53,7 @@ public class CommandPortTests
     public async Task QueueRunsOneJobPerTopicAndDropsOldestWaiting()
     {
         var (config, topic, other) = CoreCases.Setup();
+        SynchronizationContext.SetSynchronizationContext(null); // xUnit's own hands callbacks to several threads, which mixes up their order.
         var queue = new CommandQueue(2);
         var hold = new TaskCompletionSource<CommandResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var done = new System.Collections.Concurrent.ConcurrentQueue<string>();

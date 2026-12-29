@@ -23,9 +23,6 @@ internal static class GuidePages
         Page("shortcuts", "Shortcuts that work in any app",
             "In Settings › Topics › Shortcuts, a topic can have Copy latest message, Run command on latest message and Send clipboard to this topic. Click Record Shortcut, then press the keys.",
             "The three shortcuts in a topic’s settings.", ShortcutsArt),
-        Page("clipboard", "Share the clipboard between devices",
-            "Turn on Copy the message to the clipboard in a topic’s settings. In Settings › General › Sending, record a Send Clipboard shortcut. It sends whatever you copied, from any app, to the topic you last sent to.",
-            "The clipboard options for a topic and the Send Clipboard shortcut.", ClipboardArt),
         SettingsGuide.Rules(),
         Page("history", "Your messages are in History",
             "The bell's panel shows the newest messages, and its History button opens the window with all of them. Pick a topic or search titles and messages, and double-click a message to see its popup again.",
@@ -88,10 +85,6 @@ internal static class GuidePages
         new PDShortcut(HotkeyAction.CopyLatest.Title(), "Ctrl+Alt+L", _ => { }),
         new PDShortcut(HotkeyAction.RunLatest.Title(), "", _ => { }),
         new PDShortcut(HotkeyAction.SendClipboard.Title(), "Ctrl+Alt+V", _ => { })) { Width = 480 }));
-
-    private static FrameworkElement ClipboardArt() => Fit(V(8,
-        Frame(new PDGroup("Also", new PDToggle("Copy the message to the clipboard", true, _ => { })) { Width = 480 }),
-        Frame(new PDGroup("Sending", new PDShortcut("Send Clipboard shortcut", "Ctrl+Alt+Shift+C", _ => { })) { Width = 480 })));
 
     private static FrameworkElement HistoryArt()
     {

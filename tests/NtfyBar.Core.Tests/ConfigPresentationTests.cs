@@ -29,7 +29,7 @@ public class ConfigPresentationTests
         Assert.Equal(1, config.SchemaVersion);
         Assert.True(config.LaunchAtLogin);
         Assert.Equal(("Win+F5", GroupRows.AlwaysExpanded, BellOpens.Menu, BellOpens.Panel),
-            (config.Publish.Hotkey, config.GroupRows, config.BellOpens, config.OpenBell(true)));
+            (topic.SendClipboardHotkey, config.GroupRows, config.BellOpens, config.OpenBell(true)));
         Assert.Equal((true, false, "Builds", null, "banana"), (topic.Enabled, topic.InPanel, topic.Label, topic.CopyLatestHotkey, topic.RunLatestHotkey));
         Assert.Equal((1, 30, 1, false), (topic.Retention.Count, topic.Retention.Days, topic.Command!.TimeoutSec, topic.Command.NotifyOnFailure));
         Assert.Equal((AlertShow.Popup, 0, "SystemHand"), (topic.Band(4).Show, topic.Band(4).TimeoutSec, topic.Band(4).Sound));

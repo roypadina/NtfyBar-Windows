@@ -1,11 +1,11 @@
 # NtfyBar for Windows
 
-NtfyBar is a Windows tray app for [ntfy](https://ntfy.sh). It shows messages from your topics and can share text, pictures and files between a PC, a phone and a Mac. Set each device to use the same server and topic. The clipboard is sent only when you ask.
+NtfyBar is a Windows tray app for [ntfy](https://ntfy.sh). Scripts and servers send push messages with one HTTP request, and NtfyBar shows them on your PC as a notification or a pop-up that stays until you act. Each topic decides what its messages do: notify, copy to the clipboard, save attachments, run a command, or nothing.
 
 ## Install and set up
 
 1. Download and run `NtfyBar-Setup.exe` from [Releases](https://github.com/roypadina/NtfyBar-Windows/releases) on Windows 11. Setup installs for your account and includes the .NET runtime.
-2. Open NtfyBar from Start. In **Welcome**, enter the server address, sign-in if needed, and the same topic name as on your other device. On a public server, use a long random topic name and keep it private. Leave **Share the clipboard** on to copy incoming text and save and copy files.
+2. Open NtfyBar from Start. In **Welcome**, enter the server address, sign-in if needed, and the name of a topic. On a public server, use a long random topic name and keep it private. A new topic shows notifications. **Settings › Topics** has the rest, such as **Copy the message to the clipboard** and **Download attachments**.
 3. Click **Connect** to check read access and save. If the server is unavailable, **Save Anyway** lets you keep the setup and try later. You can reopen Welcome from **About NtfyBar** or use **Add a Topic** in the empty panel.
 
 Open **NtfyBar Guide** from the bell's menu, Settings or About for a short tour.
@@ -40,11 +40,11 @@ Click the bell by the clock to open the panel. It may be behind the tray overflo
 
 ## Send
 
-**Send Clipboard** in the tray menu and the global shortcut **Ctrl+Alt+Shift+C** use the last enabled send topic, or the only enabled topic. With no such choice, Publish opens. Files on the clipboard take precedence, then a picture as PNG, then text.
+**Send clipboard to this topic**, a shortcut you can record for each topic in **Settings › Topics › Shortcuts**, sends what you copied, from any app. Files on the clipboard take precedence, then a picture as PNG, then text. The clipboard is sent only when you press it.
 
 Use **Publish** to pick an enabled topic and write a message or attach files. Add or drop files onto the window, then click **Send** or press **Ctrl+Enter**. The text goes first, followed by one message per file. If a send only partly succeeds, Publish keeps the unsent parts for retry. A message you have not sent is still there after you close the window, quit or update.
 
-In Explorer, select files and choose **Show more options > Send to > NtfyBar** after enabling the entry in General. In PowerShell, from the app folder, use `.\NtfyBar.exe --send "notes.txt" "photo.png"`. Both use the same topic choice as Send Clipboard and fill in the files if Publish opens. Zip folders first. Each send can include up to 20 files of up to 100 MiB each, subject to the server's limits.
+In Explorer, select files and choose **Show more options > Send to > NtfyBar** after enabling the entry in General. In PowerShell, from the app folder, use `.\NtfyBar.exe --send "notes.txt" "photo.png"`. Both send to the topic you last sent to, or to the only enabled one. With no such topic, Publish opens with the files filled in. Zip folders first. Each send can include up to 20 files of up to 100 MiB each, subject to the server's limits.
 
 ## Files and privacy
 

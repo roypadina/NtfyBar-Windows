@@ -5,7 +5,7 @@ Allow 20 minutes after setup. Use a fresh test profile, an unpacked x64 build, a
 ## First run (2 min)
 
 1. Start `NtfyBar.exe`, handle SmartScreen if prompted, then click **Set Up Later** in Welcome. Expect a bell in the tray or its overflow. Click it and expect **Set Up NtfyBar**.
-2. Open setup again. Enter the server, sign-in and topic, leave **Share the clipboard** on, then click **Connect** and **Done**. Expect the ready screen, followed by a connected status at the bell. Start the exe again and expect the existing panel to open with one tray icon.
+2. Open setup again. Enter the server, sign-in and topic, then click **Connect** and **Done**. Expect the ready screen, followed by a connected status at the bell. In **Settings › Topics**, expect the new topic to copy and download nothing. Turn on **Copy the message to the clipboard**, **Download attachments** and **Copy the downloaded attachment to the clipboard**, record **Send clipboard to this topic**, and save. Start the exe again and expect the existing panel to open with one tray icon.
 
 ## Receiving (3 min)
 
@@ -33,7 +33,7 @@ Allow 20 minutes after setup. Use a fresh test profile, an unpacked x64 build, a
 
 ## Sending (3 min)
 
-11. Copy text and press **Ctrl+Alt+Shift+C**. Expect it on the second client and a read entry marked sent in the PC panel.
+11. Copy text and press the topic's **Send clipboard to this topic** shortcut. Expect it on the second client and a read entry marked sent in the PC panel.
 12. In **Publish**, enter a title, comma-separated tags and a message, choose a priority, and drop in a small file. Press **Ctrl+Enter**. Expect the second client to receive the message first and the file separately. Expect the message and file list to clear on success.
 13. Enable the Explorer entry in **Settings > General**. Send one file through **Show more options > Send to > NtfyBar**. From PowerShell in the app folder, run `.\NtfyBar.exe --send "test file.txt"` with the path to the other file. Expect both on the second client and one tray icon.
 

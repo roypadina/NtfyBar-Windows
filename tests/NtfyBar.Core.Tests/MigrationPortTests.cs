@@ -15,6 +15,91 @@ public class MigrationPortTests
     private static void Legacy(TopicConfig topic, bool popup = false, int timeout = 20) =>
         topic.Alerts = AlertBand.Expand(true, new PopupSettings { Enabled = popup, TimeoutSec = timeout }, null);
 
+    /// <summary>The app-wide Send Clipboard shortcut of the test versions goes to the topic it sent to, once, and nobody loses one in silence.</summary>
+    [Theory]
+    [InlineData("the last topic", "Ctrl+Alt+Shift+C", null)]
+    [InlineData("the only topic", "Ctrl+Alt+Shift+C", null)]
+    [InlineData("no topic yet", null, "Ctrl+Alt+Shift+C")]
+    [InlineData("the last topic is off", null, "Ctrl+Alt+Shift+C")]
+    [InlineData("the topic has another", "Ctrl+Alt+S", "Ctrl+Alt+Shift+C")]
+    [InlineData("a topic has the same", null, null)]
+    [InlineData("not a shortcut", null, null)]
+    [InlineData("no topics", null, null)]
+    public void TheOldSendShortcutMovesToItsTopic(string setup, string? moved, string? unplaced)
+    {
+        using var dir = new TempDir();
+        var (config, topic, other) = CoreCases.Setup();
+        config.Publish = new() { Hotkey = "ctrl+shift+alt+c", LastTopicId = topic.Id };
+        switch (setup)
+        {
+            case "the only topic": (config.Publish.LastTopicId, other.Enabled) = (null, false); break;
+            case "no topic yet": config.Publish.LastTopicId = null; break;
+            case "the last topic is off":
+                topic.Enabled = false;
+                config.Topics.Add(new() { ServerId = topic.ServerId, Topic = "third-topic", Label = "Third" });
+                break;
+            case "the topic has another": topic.SendClipboardHotkey = "Ctrl+Alt+S"; break;
+            case "a topic has the same": other.CopyLatestHotkey = "Ctrl+Alt+Shift+C"; break;
+            case "not a shortcut": config.Publish.Hotkey = ""; break;
+            case "no topics": config.Topics.Clear(); break;
+        }
+        var store = new ConfigStore(dir.Path, new XorProtector());
+        store.SaveConfig(config);
+
+        for (var start = 1; start <= 2; start++)
+        {
+            using var engine = new Engine(store, handler: new FakeNtfy().Handler, clock: () => CoreCases.Now);
+            Assert.True(engine.Start());
+            Assert.Equal(start == 1 && unplaced is not null, engine.SendShortcutUnplaced);
+            Assert.DoesNotContain("\"hotkey\"", File.ReadAllText(store.ConfigPath));
+            foreach (var now in new[] { engine.Config, store.LoadConfig()! })
+            {
+                Assert.Equal((null, unplaced), (now.Publish.Hotkey, now.Publish.UnplacedHotkey));
+                Assert.Equal(moved, now.Topic(topic.Id)?.SendClipboardHotkey);
+                Assert.All(now.Topics, t => Assert.True(t.Id == topic.Id || t.SendClipboardHotkey is null));
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnOldSettingsFilePutBackWhileTheAppRunsMovesItsShortcutToo(bool saveFirst)
+    {
+        using var dir = new TempDir();
+        var (config, topic, other) = CoreCases.Setup();
+        var store = new ConfigStore(dir.Path, new XorProtector());
+        store.SaveConfig(config);
+        using var engine = new Engine(store, handler: new FakeNtfy().Handler, clock: () => CoreCases.Now);
+        Assert.True(engine.Start());
+        config.Publish = new() { Hotkey = "Ctrl+Alt+Shift+C", LastTopicId = topic.Id };
+        store.SaveConfig(config);
+        if (saveFirst) engine.UpdateConfig(c => c.Publish.LastTopicId = other.Id); // Before the app noticed the file.
+        else Assert.True(engine.ReloadFromDisk());
+        Assert.Equal("Ctrl+Alt+Shift+C", engine.Config.Topic(topic.Id)!.SendClipboardHotkey);
+        Assert.DoesNotContain("\"hotkey\"", File.ReadAllText(store.ConfigPath));
+    }
+
+    /// <summary>Windows can refuse to decrypt for a while. Saving then would replace the sign-in by nothing.</summary>
+    [Fact]
+    public void MovingTheShortcutDoesNotCostASignInThatCannotBeRead()
+    {
+        using var dir = new TempDir();
+        var (config, topic, _) = CoreCases.Setup();
+        config.Servers[0].Auth = ServerAuth.WithBasic("someone", "example-saved");
+        config.Publish = new() { Hotkey = "Ctrl+Alt+Shift+C", LastTopicId = topic.Id };
+        var store = new ConfigStore(dir.Path, new XorProtector());
+        store.SaveConfig(config);
+        var before = File.ReadAllBytes(store.ConfigPath);
+        using (var engine = new Engine(new ConfigStore(dir.Path, new SettingsRecoveryTests.ProtectOnly()), handler: new FakeNtfy().Handler, clock: () => CoreCases.Now))
+        {
+            Assert.True(engine.Start());
+            Assert.Equal("Ctrl+Alt+Shift+C", engine.Config.Topic(topic.Id)!.SendClipboardHotkey);
+        }
+        Assert.Equal(before, File.ReadAllBytes(store.ConfigPath));
+        Assert.Equal("example-saved", store.LoadConfig()!.Servers[0].Auth.Pass);
+    }
+
     [Fact]
     public void MigratesOnlyEquivalentPlansAndNarrowsMultiTopicRules()
     {

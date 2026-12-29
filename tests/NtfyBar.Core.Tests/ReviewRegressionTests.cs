@@ -299,16 +299,6 @@ public class ReviewRegressionTests
     }
 
     [Fact]
-    public void TopicShortcutCannotTakeTheGlobalClipboardShortcut()
-    {
-        var (config, topic, _) = CoreCases.Setup();
-        config.Publish.Hotkey = "Ctrl+Alt+C";
-        var draft = topic.Copy();
-        draft.SendClipboardHotkey = "Alt+Ctrl+C";
-        Assert.Contains("Send Clipboard shortcut", SettingsTopicPlan.Hotkeys(config, draft).Problems[new(topic.Id, HotkeyAction.SendClipboard)]);
-    }
-
-    [Fact]
     public async Task HistoryEncryptionDoesNotHoldUpNewMessages()
     {
         using var dir = new TempDir();

@@ -92,7 +92,7 @@ internal sealed class PublishWindow : PDWindow
         if (!_titleEdited) _title = _model.Engine.Config.Publish.Title;
         var topics = _model.Engine.Config.Topics.Where(t => t.Enabled).ToList();
         if (!topics.Any(t => t.Id == _topic))
-            _topic = _model.LastTopic?.Id ?? topics.FirstOrDefault()?.Id;
+            _topic = _model.Engine.Config.SendTopic?.Id ?? topics.FirstOrDefault()?.Id;
         _details.Child = _topic is { } topic
             ? new PDGroup("",
                 new PDPicker<Guid>("Topic", topics.Select(t => (t.Id, t.DisplayLabel)), topic, t => _topic = t),

@@ -1,3 +1,4 @@
+using System.IO;
 using System.Net;
 using System.Reflection;
 using System.Net.Http;
@@ -40,19 +41,68 @@ public class RecentPanelTests
         Find<ButtonBase>(view.Content, "3 Unread");
     });
 
+    /// <summary>Only a topic's own shortcut sends the clipboard, as on the Mac.</summary>
     [Fact]
-    public void FooterSendsTheClipboardToTheLastTopic() => Run(() =>
+    public void NothingSendsTheClipboardForTheWholeApp() => Run(() =>
     {
-        using var app = new AppFixture(configure: c => c.Publish.LastTopicId = c.Topics[1].Id,
-            outgoingClipboard: new(ClipboardPayload.Text, [], null, "Sample clipboard text"));
+        using var app = new AppFixture(configure: c => c.Publish.LastTopicId = c.Topics[1].Id);
         using var view = Panel(app);
+        Assert.Empty(Parts<PDBanner>(view.Content));
+        Assert.DoesNotContain(Parts<PDButton>(view.Content), b => AutomationProperties.GetName(b).Contains("Clipboard"));
+        Assert.DoesNotContain(app.Model.TrayMenu(), entry => entry?.Title.Contains("Clipboard") == true);
+        using var general = new HiddenView(new SettingsWindow(app.Model, "General"), 940, 700);
+        Assert.Empty(Parts<PDShortcut>(general.Content));
+    });
 
-        Click(view.Content, "Send Clipboard");
+    [Fact]
+    public void AnOldSendShortcutWithoutATopicIsToldOnceAndStaysInThePanelUntilAnswered() => Run(() =>
+    {
+        using var app = new AppFixture(topics: null);
+        var server = new ServerConfig { Url = AppFixture.Address };
+        app.Store.SaveConfig(new()
+        {
+            Servers = [server], Publish = new() { Hotkey = "Ctrl+Alt+Shift+C" },
+            Topics = [new() { ServerId = server.Id, Topic = AppFixture.FirstName, Label = AppFixture.FirstLabel }, new() { ServerId = server.Id, Topic = AppFixture.SecondName, Label = AppFixture.SecondLabel }],
+        });
+        Assert.True(app.Model.StartEngine());
+        Assert.Equal("Ctrl+Alt+Shift+C no longer sends the clipboard", Assert.Single(app.Toasts).Title);
+        using (var view = Panel(app, messages: false))
+        {
+            Assert.Contains(Words(view.Content), words => words.StartsWith("Ctrl+Alt+Shift+C no longer sends the clipboard.", StringComparison.Ordinal));
+            Click(view.Content, "Dismiss");
+        }
+        using var after = Panel(app, messages: false);
+        Assert.Empty(Parts<PDBanner>(after.Content));
+        Assert.Null(app.Store.LoadConfig()!.Publish.UnplacedHotkey);
 
-        Until(() => app.Sent.Any(r => r.Method == HttpMethod.Post), "the panel to send the clipboard");
-        using var sent = JsonDocument.Parse(Assert.Single(app.Sent, r => r.Method == HttpMethod.Post).Body!);
-        Assert.Equal(AppFixture.SecondName, sent.RootElement.GetProperty("topic").GetString());
-        Assert.Equal("Sample clipboard text", sent.RootElement.GetProperty("message").GetString());
+        app.Model.Try(c => c.Publish.UnplacedHotkey = "Ctrl+Alt+Shift+C");
+        Assert.NotNull(app.Model.UnplacedShortcutNote);
+        app.Model.Try(c => c.Topics[1].SendClipboardHotkey = "Shift+Ctrl+Alt+C");
+        Assert.Null(app.Model.UnplacedShortcutNote);
+        Assert.Single(app.Toasts);
+    });
+
+    /// <summary>Explorer's Send to and <c>--send</c>: the last topic, else the only one, else the Publish window asks.</summary>
+    [Theory]
+    [InlineData(2, true)]
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    public void FilesFromExplorerGoToTheSendTopicOrPublishAsks(int topics, bool sentBefore) => Run(() =>
+    {
+        using var app = new AppFixture(topics, configure: c => c.Publish.LastTopicId = sentBefore ? c.Topics[1].Id : null);
+        var file = Path.Combine(app.Store.Directory, "example.txt");
+        File.WriteAllText(file, "An example");
+        app.Model.HandleStart(new(StartAction.Send, false, [file], null, null));
+        if (topics == 2 && !sentBefore)
+        {
+            Pump();
+            var publish = Assert.Single(Application.Current.Windows.OfType<PublishWindow>(), w => w.IsVisible);
+            Assert.Contains("example.txt", Words((DependencyObject)publish.Content));
+            Assert.DoesNotContain(app.Sent, r => r.Method == HttpMethod.Put);
+            return;
+        }
+        Until(() => app.Sent.Any(r => r.Method == HttpMethod.Put), "the file to be sent");
+        Assert.StartsWith("/" + (sentBefore ? AppFixture.SecondName : AppFixture.FirstName), Assert.Single(app.Sent, r => r.Method == HttpMethod.Put).Uri.AbsolutePath);
     });
 
     [Fact]

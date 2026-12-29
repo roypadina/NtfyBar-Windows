@@ -100,7 +100,7 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
 
     internal AppConfig? DecodeConfig(byte[]? bytes)
     {
-        PlainSecretFound = false;
+        PlainSecretFound = SendShortcutMoved = _secretUnread = false;
         if (bytes is null) return new AppConfig();
         AppConfig config;
         try
@@ -133,11 +133,21 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
             s.Auth.Pass = Reveal(s.Auth.Pass, s.Url);
             s.Auth.Token = Reveal(s.Auth.Token, s.Url);
         }
-        return config;
+        // Here, so that no way of reading and saving the file can bypass it.
+        if (Migration.MoveSendShortcut(config) is not { } moved) return config;
+        SendShortcutMoved = true;
+        return moved;
     }
 
     /// <summary>The last <see cref="LoadConfig"/> met a password or token that is not yet encrypted with its address: save it again soon.</summary>
     public bool PlainSecretFound { get; private set; }
+
+    /// <summary>The last read met the old app-wide Send Clipboard shortcut, see <see cref="Migration.MoveSendShortcut"/>.</summary>
+    internal bool SendShortcutMoved { get; private set; }
+
+    /// <summary>What was read should be saved again without the user, unless that would lose a sign-in that cannot be read now.</summary>
+    internal bool ShouldSaveAgain => (PlainSecretFound || SendShortcutMoved) && !_secretUnread;
+    private bool _secretUnread;
 
     public void SaveConfig(AppConfig config, bool preserveInvalid = false) =>
         SaveConfigRevision(config, preserveInvalid, beforeCommit: null);
@@ -498,11 +508,13 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
             var end = plain.IndexOf('\n');
             if (end >= 0 && plain[..end] == Origin(url)) return plain[(end + 1)..];
             _log.Error("a server address changed outside Settings; enter its sign-in again in Settings");
+            _secretUnread = true;
             return "";
         }
         catch (Exception e) when (e is FormatException or CryptographicException)
         {
             _log.Error($"a stored secret could not be decrypted ({e.GetType().Name}); re-enter it in Settings");
+            _secretUnread = true;
             return "";
         }
     }

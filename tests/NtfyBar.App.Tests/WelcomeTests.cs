@@ -62,20 +62,15 @@ public class WelcomeTests
         Assert.Equal(ServerAuth.WithBasic("demo-user", "wrong-password").HeaderValue, request.Headers["Authorization"]);
     });
 
-    /// <summary>Connect saves the server and topic, honoring the share switch, and shows the ready page.</summary>
-    [Theory]
-    [InlineData(true, "Clipboard")]
-    [InlineData(false, "Messages")]
-    public void SuccessfulSetupSavesClipboardChoices(bool shared, string label) => Run(() =>
+    /// <summary>Connect saves the server and a topic that starts like one added in Settings, and shows the ready page.</summary>
+    [Fact]
+    public void SuccessfulSetupSavesAPlainTopic() => Run(() =>
     {
         using var app = new AppFixture(topics: null);
         using var view = Setup(app);
         Assert.Contains("Welcome to NtfyBar", Words(view.Content));
         Assert.Equal(Visibility.Collapsed, Find<ButtonBase>(view.Content, "Save Anyway").Visibility);
         Fill(view.Content);
-        var share = Find<CheckBox>(view.Content, "Share the clipboard");
-        Assert.True(share.IsChecked);
-        share.IsChecked = shared;
         Connect(view.Content);
         Find<ButtonBase>(view.Content, "Done");
         var config = app.Store.LoadConfig()!;
@@ -84,11 +79,9 @@ public class WelcomeTests
         Assert.Equal(AppFixture.Address, server.Url);
         Assert.Equal(server.Id, topic.ServerId);
         Assert.Equal(Topic, topic.Topic);
-        Assert.Equal(label, topic.Label);
-        Assert.Equal(shared, topic.CopyToClipboard);
-        Assert.Equal(shared, topic.DownloadAttachments);
-        Assert.Equal(shared, topic.CopyAttachment);
-        Assert.Equal(topic.Id, config.Publish.LastTopicId);
+        Assert.Equal("Messages", topic.Label);
+        Assert.False(topic.CopyToClipboard || topic.DownloadAttachments || topic.CopyAttachment);
+        Assert.Null(config.Publish.LastTopicId);
     });
 
     /// <summary>Running setup again for the same topic reuses both records.</summary>

@@ -78,6 +78,7 @@ internal static class Program
         ("panel-offline", () => Panel(Model(answer: HttpStatusCode.BadGateway)), W, H, null),
         ("panel-refused", () => Panel(Model(answer: HttpStatusCode.Unauthorized)), W, H, null),
         ("panel-paused", () => Panel(Model(Quiet), p => p.Show(topic: Topics[1])), W, H, null),
+        ("panel-shortcut", () => Panel(Model(c => c.Publish.UnplacedHotkey = "Ctrl+Alt+Shift+C")), W, H, null),
         ("panel-hebrew", () => Panel(Model(hebrew: true)), W, H, null),
         ("tray-menu", () => Menu(Model()), 420, 0, null),
         .. SettingsPictures.Pages(change => Model(change)),

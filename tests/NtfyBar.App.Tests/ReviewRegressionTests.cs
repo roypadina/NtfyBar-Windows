@@ -381,23 +381,6 @@ public class ReviewRegressionTests
     });
 
     [Fact]
-    public void ShortcutCollisionNamesBothFields() => Run(() =>
-    {
-        using var app = new AppFixture(configure: c =>
-        {
-            c.Publish.Hotkey = "Ctrl+Alt+C";
-            c.Topics[0].SendClipboardHotkey = "Alt+Ctrl+C";
-        }, registerKey: (string _, Action _, out string? error) => { error = null; return null; });
-        app.Model.ApplyHotKey(quiet: true);
-        using var topics = new HiddenView(new SettingsWindow(app.Model, "Topics"), 940, 700);
-        var topicShortcut = Assert.Single(Parts<PadinaDesign.PDShortcut>(topics.Content),
-            row => row.Problem.Contains("Send Clipboard shortcut", StringComparison.Ordinal));
-        Assert.Contains("General", topicShortcut.Problem);
-        using var general = new HiddenView(new SettingsWindow(app.Model, "General"), 940, 700);
-        Assert.Contains(AppFixture.FirstLabel, Assert.Single(Parts<PadinaDesign.PDShortcut>(general.Content)).Problem);
-    });
-
-    [Fact]
     public void ADelayedFileCopyCannotReplaceNewerText() => Run(() =>
     {
         using var app = new AppFixture();

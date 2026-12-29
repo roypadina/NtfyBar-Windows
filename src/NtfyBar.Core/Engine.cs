@@ -106,6 +106,8 @@ public sealed partial class Engine : IDisposable
 
     public ConfigStore Store => _store;
     /// <summary>The file name kept when unreadable history was set aside.</summary>
+    /// <summary>This start found the old Send Clipboard shortcut and no topic for it.</summary>
+    public bool SendShortcutUnplaced { get; private set; }
     public string? DamagedHistory => _store.DamagedHistory;
     public PluginManager? Plugins { get; }
     public RecentList History { get; } = new(Retention.MaxCount, perTopic: true);
@@ -173,7 +175,8 @@ public sealed partial class Engine : IDisposable
             var loadedRules = ReadSettings(_store.RulesPath, _store.DecodeRules, out _rulesBytes);
             if (loaded is not null) Config = loaded;
             _validConfig = loaded is not null;
-            if (loaded is not null && _store.PlainSecretFound) ProtectSecrets(loaded);
+            SendShortcutUnplaced = _store.SendShortcutMoved && loaded?.Publish.UnplacedHotkey is not null;
+            if (loaded is not null && _store.ShouldSaveAgain) SaveLoaded(loaded);
             MigrationNotes = [];
             _pluginsStopping = false;
             Plugins?.Reload(force: true);
@@ -239,7 +242,8 @@ public sealed partial class Engine : IDisposable
         catch (Exception ex) when (IsStorageError(ex)) { _log.Warn($"Legacy config migration interrupted ({ex.GetType().Name})"); }
     }
 
-    private void ProtectSecrets(AppConfig config)
+    /// <summary>A readable password is encrypted now, or the old Send Clipboard shortcut has its topic.</summary>
+    private void SaveLoaded(AppConfig config)
     {
         try
         {
@@ -247,7 +251,7 @@ public sealed partial class Engine : IDisposable
         }
         catch (Exception e) when (IsStorageError(e))
         {
-            _log.Warn($"config.json holds a readable password and could not be saved again: {e.GetType().Name}");
+            _log.Warn($"config.json holds a readable password or an old shortcut and could not be saved again: {e.GetType().Name}");
         }
     }
 
@@ -286,8 +290,8 @@ public sealed partial class Engine : IDisposable
         var rulesOk = ReloadSettings(_store.RulesPath, _store.DecodeRules, force, ref _rulesBytes, rules => SetRules(rules));
         var configOk = ReloadSettings(_store.ConfigPath, _store.DecodeConfig, force, ref _configBytes, config =>
         {
+            if (_store.ShouldSaveAgain) SaveLoaded(config); // Before the app hears of it and saves something newer.
             ApplyLoadedConfig(config);
-            if (_store.PlainSecretFound) ProtectSecrets(config);
         }, reloadMissing: false);
         return rulesOk && configOk;
     }
@@ -628,7 +632,7 @@ public sealed partial class Engine : IDisposable
             : Task.FromResult(new PublishResult(PublishStatus.InvalidTarget));
 
     /// <summary>
-    /// One user-initiated send (Send Clipboard, Publish…, Send To): files are checked first (count,
+    /// One user-initiated send (a topic's Send clipboard shortcut, Publish…, Send To): files are checked first (count,
     /// size, readable), then the text goes (skipped when blank), then the picture, then each file;
     /// stops at the first failure. Success remembers the topic as
     /// <see cref="PublishSettings.LastTopicId"/>.

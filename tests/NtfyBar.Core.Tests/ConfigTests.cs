@@ -14,7 +14,7 @@ public class ConfigTests
         Assert.Empty(c.Topics);
         Assert.Equal("ntfybar-win", c.Publish.DeviceTag);
         Assert.Equal(Environment.MachineName, c.Publish.Title);
-        Assert.Equal("Ctrl+Alt+Shift+C", c.Publish.Hotkey);
+        Assert.Null(c.Publish.Hotkey);
         Assert.Null(c.Publish.LastTopicId);
         Assert.Equal(AppConfig.DefaultDownloadDir, c.DownloadDir);
         Assert.True(c.LaunchAtLogin);
@@ -50,7 +50,7 @@ public class ConfigTests
         Assert.True(t.CopyToClipboard, "the field next to a broken one survives");
         Assert.Equal("ntfybar-win", c.Publish.DeviceTag);
         Assert.Equal("Desk", c.Publish.Title);
-        Assert.Equal("Win+V", c.Publish.Hotkey);
+        Assert.Equal("Win+V", t.SendClipboardHotkey);
         Assert.Equal(AppConfig.DefaultDownloadDir, c.DownloadDir);
         Assert.True(c.LaunchAtLogin);
     }
@@ -84,7 +84,7 @@ public class ConfigTests
             CopyToClipboard = true, DownloadAttachments = true, CopyAttachment = true, ProcessMissed = true,
         };
         c.Topics.Add(topic);
-        c.Publish = new PublishSettings { DeviceTag = "ntfybar-test", Title = "Test PC", LastTopicId = topic.Id, Hotkey = "Ctrl+Alt+V" };
+        c.Publish = new PublishSettings { DeviceTag = "ntfybar-test", Title = "Test PC", LastTopicId = topic.Id, UnplacedHotkey = "Ctrl+Alt+V" };
         store.SaveConfig(c);
 
         var back = store.LoadConfig()!;
@@ -95,7 +95,7 @@ public class ConfigTests
         Assert.Equal((topic.Id, topic.ServerId, "example-topic", "Clipboard", false, true, true, true, true, true),
             (t.Id, t.ServerId, t.Topic, t.Label, t.Notify, t.Enabled, t.CopyToClipboard, t.DownloadAttachments, t.CopyAttachment, t.ProcessMissed));
         Assert.Equal(("ntfybar-test", "Test PC", topic.Id, "Ctrl+Alt+V"),
-            (back.Publish.DeviceTag, back.Publish.Title, back.Publish.LastTopicId, back.Publish.Hotkey));
+            (back.Publish.DeviceTag, back.Publish.Title, back.Publish.LastTopicId, back.Publish.UnplacedHotkey));
         Assert.Equal(dir.File("dl"), back.DownloadDir);
         Assert.True(back.LaunchAtLogin);
     }

@@ -5,6 +5,22 @@ public static class Migration
 {
     public sealed record Outcome(AppConfig Config, RulesFile Rules, IReadOnlyList<string> Notes);
     private sealed record Plan(Dictionary<int, AlertBand> Bands, (PopupLevel Level, PopupPosition Position)? Style, PluginCard? Card);
+
+    /// <summary>
+    /// Moves the app-wide Send Clipboard shortcut of the test versions to the topic it sent to. Null when there is none.
+    /// One that did not work, because it was no shortcut or a topic had the same, is only dropped.
+    /// </summary>
+    public static AppConfig? MoveSendShortcut(AppConfig config)
+    {
+        if (config.Publish.Hotkey is not { } text) return null;
+        var output = config.Clone();
+        output.Publish.Hotkey = null;
+        if (output.Topics.Count == 0 || !Hotkey.TryParse(text, out var hotkey) || new HotkeyPlan(output).Bindings.Any(b => b.Hotkey == hotkey)) return output;
+        if (output.SendTopic is { } topic && topic.Hotkey(HotkeyAction.SendClipboard) is null) topic.SendClipboardHotkey = hotkey.Text;
+        else output.Publish.UnplacedHotkey = hotkey.Text;
+        return output;
+    }
+
     private static readonly HashSet<string> PopupKeys = ["timeoutSec", "level", "position", "buttonLabel", "buttonURL"];
 
     public static Outcome ToV2(AppConfig config, RulesFile rules, IReadOnlySet<string>? cardProviders = null)

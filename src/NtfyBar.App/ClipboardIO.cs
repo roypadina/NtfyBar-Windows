@@ -7,7 +7,7 @@ using NtfyBar.Core;
 
 namespace NtfyBar.App;
 
-/// <summary>What Send Clipboard found: exactly one of files / PNG / text is set, per <see cref="Payload"/>.</summary>
+/// <summary>What is on the clipboard: exactly one of files / PNG / text is set, per <see cref="Payload"/>.</summary>
 internal sealed record ClipboardContent(ClipboardPayload Payload, IReadOnlyList<string> Files, byte[]? Png, string? Text);
 
 /// <summary>

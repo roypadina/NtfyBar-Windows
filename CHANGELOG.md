@@ -4,7 +4,7 @@
 
 ### Added
 
-- Share text, pictures and files with other devices through an ntfy topic.
+- See messages from your ntfy topics as notifications or pop-ups that stay until you act. A topic can also copy its messages to the clipboard, save attachments or run a command.
 - Set up a server and topic in Welcome, with an option to save if the connection check fails.
 - Click the tray bell to open a searchable panel with topic and unread filters.
 - Keep encrypted message history across restarts with retention limits per topic.
@@ -15,10 +15,10 @@
 - Set up multiple servers with no sign-in, a username and password, or an access token.
 - Preview a draft topic plan locally and check read access from the Servers page.
 - Copy text or open links and files from Windows notification buttons.
-- Send from the clipboard with a global shortcut, or send files through Explorer or `--send`.
+- Send a message or files from Publish, the clipboard with a topic's own shortcut, or files through Explorer or `--send`.
 - Install and uninstall NtfyBar from Windows. Uninstall asks whether to delete everything NtfyBar saved, logs included, or to keep it. Received files always stay.
 - Check for updates from the tray or Settings, with optional automatic installation when the PC is idle.
-- Open the NtfyBar Guide for a tour of the panel, topics, clipboard sharing, sending and History.
+- Open the NtfyBar Guide for a tour of the panel, topics, pop-ups, shortcuts, rules and History.
 - Report a bug or request a feature from NtfyBar, with optional app and system details.
 - Review anonymous usage reports or turn them off in Settings.
 - Enable JavaScript plugins in Settings, install them from a marketplace or local folder, and choose plugin conditions, actions and popup cards. Five plugins come bundled, including Alert Card and ACK Button. Plugin scripts run in a Windows AppContainer without access to your files or the network.

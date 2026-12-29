@@ -52,7 +52,6 @@ internal sealed partial class SettingsWindow
             PopupStyles(() => Engine.Config, change => _model.Update(change), _host is { } host ? host.PreviewPopup : null),
             QuietHoursGroup(),
             new PDGroup("Sending",
-                ClipboardShortcut(),
                 new PDField("Sender name", c.Publish.Title, s => _model.Try(x => x.Publish.Title = s.Trim()), "none", "The title over what this PC sends.", 200),
                 tag),
             new PDGroup("Received files",
@@ -270,31 +269,6 @@ internal sealed partial class SettingsWindow
             status.Text = words;
             result.Visibility = Visibility.Visible;
         }
-    }
-
-    internal PDShortcut ClipboardShortcut()
-    {
-        var c = Engine.Config;
-        var last = c.Publish.LastTopicId is { } id && c.Topic(id) is { Enabled: true } saved
-            ? saved : c.Topics.Where(t => t.Enabled).ToArray() is [var only] ? only : null;
-        var target = last is not null ? $"“{last.DisplayLabel}”, where you sent last" : "the topic you last sent to";
-        string LiveProblem() => new HotkeyPlan(Engine.Config, includeDisabled: true).GlobalSendProblem ?? _host?.HotKeyProblem ?? "";
-        PDShortcut? shortcut = null;
-        shortcut = new PDShortcut("Send Clipboard shortcut", c.Publish.Hotkey, keys =>
-        {
-            var problem = _model.Update(x =>
-            {
-                x.Publish.Hotkey = keys;
-                if (new HotkeyPlan(x, includeDisabled: true).GlobalSendProblem is { } conflict) throw new IOException(conflict);
-            });
-            _host?.ApplyHotKey(quiet: true);
-            shortcut!.Problem = problem.Length > 0 ? problem : LiveProblem();
-        }, recording =>
-        {
-            if (recording) _host?.SuspendHotKey(); else { _host?.ApplyHotKey(quiet: true); shortcut!.Problem = LiveProblem(); }
-        }, $"Sends what you copied last, from any app, to {target}.") { Problem = LiveProblem(), IsEnabled = _host is not null };
-
-        return shortcut;
     }
 
     private void PickFolder()

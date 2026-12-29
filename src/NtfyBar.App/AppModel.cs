@@ -79,6 +79,12 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         ? new("NtfyBar started a new message history", $"The old file is damaged. It is kept as {name} in NtfyBar's folder.")
         : null;
 
+    /// <summary>A notification at the start that found it, and in the panel until a topic has the shortcut or the user dismisses it.</summary>
+    internal NotificationText? UnplacedShortcutNote => Engine.Config.Publish.UnplacedHotkey is { } keys
+        && !new HotkeyPlan(Engine.Config).Bindings.Any(b => b.Hotkey.Text == keys)
+        ? new($"{keys} no longer sends the clipboard", "Choose a topic for it in Settings › Topics › Shortcuts.")
+        : null;
+
     /// <summary>Messages, settings or the connection changed.</summary>
     public event Action? Changed;
 
@@ -119,7 +125,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         if (!_configOk && !options.Quiet)
             PostToast("NtfyBar: config.json is not valid", "Open Settings to save a new configuration.", [new("Settings", SettingsAction)]);
         TrySystem("Start with Windows", () => Shell.FollowAutostart(Engine.Config.LaunchAtLogin), quiet: options.Quiet);
-        ApplyHotKey(quiet: options.Quiet);
+        ApplyHotKey();
         Tell();
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
@@ -139,6 +145,8 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     {
         var valid = Engine.Start();
         if (valid) RestoreDrafts();
+        if (Engine.SendShortcutUnplaced && UnplacedShortcutNote is { } note)
+            PostToast(note.Title, note.Body, [new("Settings", SettingsAction)]);
         return valid;
     }
 
@@ -250,7 +258,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
             RestoreDrafts();
         }
         ScheduleResume();
-        if (_started && !_ending && !_recordingHotKey) RegisterHotkeys(new HotkeyPlan(Engine.Config), quiet: true);
+        if (_started && !_ending && !_recordingHotKey) RegisterHotkeys(new HotkeyPlan(Engine.Config));
         Tell();
     }
 
@@ -318,19 +326,17 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     internal delegate IDisposable? RegisterHotkey(string spec, Action pressed, out string? error);
     internal RegisterHotkey RegisterKey { get; init; } = HotKey.TryRegister;
 
-    public string HotKeyProblem { get; private set; } = "";
     public IReadOnlyDictionary<HotkeySlot, string> HotKeyProblems { get; private set; } = new Dictionary<HotkeySlot, string>();
 
-    public void ApplyHotKey(bool quiet = false)
+    public void ApplyHotKey()
     {
         _recordingHotKey = false;
-        RegisterHotkeys(new HotkeyPlan(Engine.Config), quiet, force: true);
+        RegisterHotkeys(new HotkeyPlan(Engine.Config), force: true);
     }
 
-    private void RegisterHotkeys(HotkeyPlan plan, bool quiet, bool force = false)
+    private void RegisterHotkeys(HotkeyPlan plan, bool force = false)
     {
-        if (!force && _appliedHotkeys is { } previous && plan.GlobalSend == previous.GlobalSend
-            && plan.GlobalSendProblem == previous.GlobalSendProblem && plan.Bindings.SequenceEqual(previous.Bindings)
+        if (!force && _appliedHotkeys is { } previous && plan.Bindings.SequenceEqual(previous.Bindings)
             && plan.Problems.SequenceEqual(previous.Problems)) return;
         ClearHotKeys();
         _appliedHotkeys = plan;
@@ -342,21 +348,6 @@ internal sealed class AppModel : IDisposable, ISettingsHost
             else if (error is not null) problems[binding.Slot] = error;
         }
         HotKeyProblems = problems;
-
-        HotKeyProblem = plan.GlobalSendProblem ?? "";
-        if (plan.GlobalSend is { } spec)
-        {
-            var key = RegisterKey(spec, () =>
-            {
-                if (_ending) return;
-                Kit.Usage.Count("hotkeys");
-                SendClipboard();
-            }, out var error);
-            if (key is not null) _hotKeys.Add(key);
-            HotKeyProblem = error ?? "";
-        }
-        if (!quiet && HotKeyProblem.Length > 0)
-            PostToast("The Send Clipboard shortcut does not work", $"{HotKeyProblem} Pick another one in Settings.", [new("Settings", SettingsAction)]);
     }
 
     private async void HotkeyPressed(HotkeySlot slot)
@@ -417,7 +408,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     public void SuspendTopicHotKeys(bool suspended)
     {
         if (suspended) SuspendHotKey();
-        else ApplyHotKey(quiet: true);
+        else ApplyHotKey();
     }
 
     public void PreviewPopup(PopupUrgency urgency) => Popups.ShowPreview(urgency, Engine.Config.AlertStyleFor(urgency));
@@ -705,21 +696,10 @@ internal sealed class AppModel : IDisposable, ISettingsHost
 
     // ---- Sending ----
 
-    public TopicConfig? LastTopic =>
-        Engine.Config.Publish.LastTopicId is { } id && Engine.Config.Topic(id) is { Enabled: true } t ? t : Engine.Config.Topics.Where(t => t.Enabled).ToList() is [var only] ? only : null;
-
-    /// <summary>Menu and global send shortcut: send to the last topic, or open Publish.</summary>
-    public void SendClipboard() => SendClipboard(LastTopic);
-
-    private async void SendClipboard(TopicConfig? topic)
+    /// <summary>A topic's Send clipboard shortcut.</summary>
+    private async void SendClipboard(TopicConfig topic)
     {
-        if (_ending) return;
         Log.Info("send clipboard");
-        if (topic is null)
-        {
-            ShowPublish([]);
-            return;
-        }
         var clip = ReadClipboard();
         if (clip is null) Say("Couldn't send: another app is holding the clipboard. Try again.", false);
         else if (clip.Payload == ClipboardPayload.Empty) Say("Couldn't send: the clipboard is empty", false);
@@ -727,12 +707,12 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         else await SendAsync(topic.Id, clip.Text, clip.Png, clip.Files);
     }
 
-    /// <summary><c>--send &lt;files&gt;</c> (Explorer Send To) publishes to the last topic; none yet → Publish with the files filled in.</summary>
+    /// <summary><c>--send &lt;files&gt;</c> (Explorer Send To) publishes to <see cref="AppConfig.SendTopic"/>; none → Publish with the files filled in.</summary>
     private async void SendTo(IReadOnlyList<string> files)
     {
         if (files.Count == 0) return;
         Log.Info($"Send To with {files.Count} file(s)");
-        if (_publish?.IsSending == true || LastTopic is not { } topic) ShowPublish(files);
+        if (_publish?.IsSending == true || Engine.Config.SendTopic is not { } topic) ShowPublish(files);
         else if (files.Any(Directory.Exists)) Say("Couldn't send: folders can't be sent. Zip it first.", false);
         else await SendAsync(topic.Id, null, null, files);
     }
@@ -947,7 +927,6 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         if (Engine.OverallStatus is { IsTerminal: true }) yield return new("Check Settings…", () => ShowSettings("Servers"), Glyph: PDGlyph.Warning);
         yield return null;
         if (_panel is null) yield return new("Recent Messages", ShowPanel, Glyph: PDGlyph.Bell);
-        yield return new(LastTopic is { } topic ? $"Send Clipboard to “{topic.DisplayLabel}”" : "Send Clipboard…", SendClipboard, Engine.Config.Publish.Hotkey, PDGlyph.Clipboard, Enabled: Engine.Config.Topics.Any(t => t.Enabled));
         yield return new("Publish…", () => ShowPublish([]), Glyph: PDGlyph.Send, Enabled: Engine.Config.Topics.Any(t => t.Enabled));
         var recent = Engine.Recent;
         if (recent.Count > 0) yield return new("Recent", Items: [.. recent.Select(RecentMenu)]);

@@ -183,27 +183,18 @@ public class MessageJoinTests
         {
             c.Topics[0].CopyLatestHotkey = "Ctrl+Alt+K";
             c.Topics[1].SendClipboardHotkey = "Alt+Ctrl+K";
-            c.Publish.Hotkey = "Ctrl+Alt+M";
         }, registerKey: Register);
         var item = Item(app.Config.Topics[0], "copy-me", 1);
         app.Model.Engine.History.Insert(item);
-        app.Model.ApplyHotKey(quiet: true);
-        Assert.Equal(["Ctrl+Alt+K", "Ctrl+Alt+M"], specs);
+        app.Model.ApplyHotKey();
+        Assert.Equal(["Ctrl+Alt+K"], specs);
         Assert.Contains("Workshop", app.Model.HotKeyProblems[new(app.Config.Topics[1].Id, HotkeyAction.SendClipboard)]);
         active[0]();
         Assert.Equal(item.Body, Assert.Single(app.Clipboard));
         app.Model.SuspendHotKey();
         Assert.Empty(active);
-        app.Model.ApplyHotKey(quiet: true);
-        Assert.Equal(2, active.Count);
-
-        specs.Clear();
-        app.Model.Update(c => c.Publish.Hotkey = "Alt+Ctrl+K");
-        app.Model.ApplyHotKey(quiet: true);
-        // Neither side wins: a key that does something else than one of its two fields says is worse than none.
-        Assert.Empty(specs);
-        Assert.Contains("Workshop", app.Model.HotKeyProblem);
-        Assert.Contains("General", app.Model.HotKeyProblems[new(app.Config.Topics[0].Id, HotkeyAction.CopyLatest)]);
+        app.Model.ApplyHotKey();
+        Assert.Single(active);
     });
 
     [Fact]
@@ -227,7 +218,7 @@ public class MessageJoinTests
         var topic = app.Config.Topics[1];
         var latest = Item(topic, "garden-message", 1);
         app.Model.Engine.History.Load([Item(app.Config.Topics[0], "other-message", 0), latest]);
-        app.Model.ApplyHotKey(quiet: true);
+        app.Model.ApplyHotKey();
 
         actions["Ctrl+Alt+R"]();
         actions["Ctrl+Alt+R"]();

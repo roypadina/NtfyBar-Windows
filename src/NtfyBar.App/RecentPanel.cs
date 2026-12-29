@@ -114,6 +114,10 @@ internal sealed class RecentPanel : DockPanel
         if (StatusSummary.Paused(Engine.Config, now) is { } paused)
             _bar.Children.Add(new PDBanner($"{paused}. Messages still come in here.", PDGlyph.BellOff, PDRole.Waiting,
                 new PDButton("Resume", () => _model.Pause(null), "Show notifications and popups again", small: true)));
+        if (_model.UnplacedShortcutNote is { } note)
+            _bar.Children.Add(new PDBanner($"{note.Title}. {note.Body}", PDGlyph.Clipboard, PDRole.Turn,
+                H(4, new PDButton("Open Settings", () => _model.ShowSettings("Topics", "Shortcuts"), "Settings › Topics › Shortcuts", small: true),
+                    PDButton.OnlyIcon(PDGlyph.Close, "Dismiss", () => _model.Try(c => c.Publish.UnplacedHotkey = null), size: 12))));
         var status = StatusSummary.Connection(Engine.Config, Engine.StreamStates);
         if (status.Problem == StatusSummary.Problem.Settings)
             _bar.Children.Add(new PDBanner(status.Text, action: new PDButton("Open Settings", () => _model.ShowSettings("Servers"), "Settings › Servers", small: true)));
@@ -414,9 +418,6 @@ internal sealed class RecentPanel : DockPanel
         _footer.Content = H(7,
             new PDButton("History", () => _model.ShowHistory(), "Open the window with every message", small: true),
             new PDButton("Publish", () => _model.ShowPublish([]), "Send a message to a topic", small: true) { IsEnabled = canSend },
-            new PDButton("Send Clipboard", _model.SendClipboard,
-                _model.LastTopic is { } topic ? $"Send what you copied last to “{topic.DisplayLabel}”" : "Send what you copied last",
-                small: true, glyph: PDGlyph.Clipboard) { IsEnabled = canSend },
             new PDButton("Settings", () => _model.ShowSettings(), "Open Settings (Ctrl+,)", small: true));
     }
 

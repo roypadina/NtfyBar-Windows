@@ -47,7 +47,7 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
                     Post(NotificationText.CatchUp(label, count), silent: true, AppModel.HistoryAction);
                     break;
                 case Effect.FloodNotification(_, var label) when !preview:
-                    Post(NotificationText.Flood(label), activation: AppModel.HistoryAction);
+                    Post(NotificationText.Flood(label), silent: true, AppModel.HistoryAction);
                     break;
                 case Effect.Copy copy when !preview:
                     model.CopyAutomatically(copy.ArrivalOrder, () => model.CopyText(copy.Text));
@@ -102,10 +102,19 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
     /// <summary>The app plays its own sound, or ntfy means none: min and low priority are silent.</summary>
     private static bool Quiet(RecentItem item, bool ownSound = false) => ownSound || item.Priority <= 2;
 
+    private static List<ToastButtonSpec> Buttons(RecentItem item, string open, string copy)
+    {
+        List<ToastButtonSpec> buttons = [];
+        var key = AppModel.ToastKey(item);
+        if (item.Message.Kind is ClipKind.Image or ClipKind.File || item.Link is not null) buttons.Add(new("Open", open, key));
+        if (item.Message.Kind is ClipKind.Text or ClipKind.TextAttachment && (item.Body.Length > 0 || item.Title is { Length: > 0 })) buttons.Add(new("Copy", copy, key));
+        return buttons;
+    }
+
     private void Post(NotificationText text, bool silent = false, string? activation = null, RecentItem? item = null)
     {
         if (model.CanPerformEffects)
-            model.PostToast(text.Title, Body(text), silent: silent, activation: activation, activationValue: item is null ? null : AppModel.ToastKey(item));
+            model.PostToast(text.Title, Body(text), item is null ? null : Buttons(item, AppModel.OutputLinkAction, AppModel.OutputCopyAction), silent: silent, activation: activation, activationValue: item is null ? null : AppModel.ToastKey(item));
     }
 
     private static string Body(NotificationText text) =>
@@ -135,10 +144,7 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
             Deliver(note.Title, $"{AppModel.AttachmentName(item)}: attachment expired on the server", null, item, silent: silent);
             return;
         }
-        List<ToastButtonSpec> buttons = [];
-        if (item.Link is not null) buttons.Add(new("Open", AppModel.LinkAction, key));
-        if (item.Body.Length > 0 || item.Title is { Length: > 0 }) buttons.Add(new("Copy", AppModel.CopyAction, key));
-        Deliver(note.Title, Body(note), buttons, item, silent: silent);
+        Deliver(note.Title, Body(note), Buttons(item, AppModel.LinkAction, AppModel.CopyAction), item, silent: silent);
     }
 
     private async Task Attachment(RecentItem item, double? after, bool notify, bool silent)

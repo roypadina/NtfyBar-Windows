@@ -40,10 +40,11 @@ public class MessageJoinTests
         var popup = Assert.Single(app.Popups.Visible).Value;
         Assert.Equal(AlertStyle.Hairline, popup.Style);
 
-        performer.Perform([new Effect.Notify(other, "Garden"), new Effect.SummaryNotification(other.TopicId, "Garden", 3)]);
+        performer.Perform([new Effect.Notify(other, "Garden"), new Effect.SummaryNotification(other.TopicId, "Garden", 3), new Effect.FloodNotification(other.TopicId, "Garden")]);
         Assert.False(app.Toasts[1].Silent);
         Assert.Equal("3 messages while away · Garden", app.Toasts[2].Title);
-        Assert.Equal(AppModel.HistoryAction, app.Toasts[2].Activation);
+        Assert.All(app.Toasts.Skip(2), notice => Assert.Equal((AppModel.HistoryAction, true), (notice.Activation, notice.Silent)));
+        Assert.Equal(4, app.Toasts.Count);
     });
 
     /// <summary>As on the Mac: the message is read, and its link opens, else its popup.</summary>
@@ -61,6 +62,7 @@ public class MessageJoinTests
 
         app.Model.ActivateToast(Clicked(Assert.Single(app.Toasts)));
         Assert.True(item.Read);
+        Assert.Equal(1, app.Model.Kit.ActionsTaken);
         Assert.Equal(opensLink ? [click!] : [], app.Browsed);
         if (opensLink) Assert.Empty(app.Popups.Visible);
         else Assert.Equal((item.TopicId, item.Id), (Assert.Single(app.Popups.Visible).Value.Content.TopicId, app.Popups.Visible.Values.Single().Content.MessageId));
@@ -76,16 +78,23 @@ public class MessageJoinTests
         var command = new FakeCommand();
         var settings = new CommandSettings("an invented command");
         using var app = new AppFixture(configure: c => c.Topics[0].Command = settings, commandRunner: command);
-        var item = Item(app.Config.Topics[0], "asked", 1, 2);
+        const string link = "https://status.example/7";
+        var plain = Item(app.Config.Topics[0], "asked", 1, 2);
+        var item = new RecentItem(plain.Message with { Message = plain.Ntfy with { Click = link } });
         app.Model.Engine.History.Load([item]);
         new EffectPerformer(app.Model, app.Popups).Perform([new Effect.RunCommand(settings, item, "Workshop", new(Title: "Result", Body: "{output}"))]);
         command.Result.SetResult(new(0, false, "4921", ""));
         Until(() => app.Toasts.Count == 1, "the command's result");
         var toast = app.Toasts[0];
         Assert.Equal(("Result", "4921", true, AppModel.OutputAction), (toast.Title, toast.Body, toast.Silent, toast.Activation));
-        app.Model.ActivateToast(Clicked(toast));
+        Assert.Equal(["Open", "Copy"], toast.Buttons!.Select(b => b.Label));
+        foreach (var button in toast.Buttons!) app.Model.ActivateToast($"action={button.Action};value={button.Value}");
+        Assert.Equal([item.Body], app.Clipboard);
+        Assert.Equal([link], app.Browsed);
         Assert.True(item.Read);
-        Assert.Equal(item.Id, Assert.Single(app.Popups.Visible).Value.Content.MessageId);
+        app.Model.ActivateToast(Clicked(toast));
+        Assert.Equal([link, link], app.Browsed);
+        Assert.Equal(0, app.Model.Kit.ActionsTaken);
     });
 
     /// <summary>What Windows hands back for a click on the notification itself.</summary>

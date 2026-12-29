@@ -16,8 +16,10 @@ namespace NtfyBar.App;
 /// </summary>
 internal sealed class AppModel : IDisposable, ISettingsHost
 {
-    // What a notification's button or a click on it does. Value: a message (copy, fetch, link, message, output) or a saved file path (open, reveal).
-    internal const string CopyAction = "copy", MessageAction = "message", OutputAction = "output", FetchAction = "fetch", LinkAction = "link", OpenAction = "open", RevealAction = "reveal", SettingsAction = "settings", HistoryAction = "history";
+    // What a notification's button or a click on it does. Value: a message (copy, fetch, link, message) or a saved file path (open, reveal).
+    internal const string CopyAction = "copy", MessageAction = "message", FetchAction = "fetch", LinkAction = "link", OpenAction = "open", RevealAction = "reveal", SettingsAction = "settings", HistoryAction = "history";
+    // The same on a command's result. As on the Mac they are no moment for the support card.
+    internal const string OutputAction = "output", OutputCopyAction = "output-copy", OutputLinkAction = "output-link";
 
     private readonly ConfigStore _store;
     private readonly EffectPerformer _performer;
@@ -187,7 +189,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
                 if (_configOk && Engine.Config.Topics.Count == 0) ShowWelcome();
                 else ShowPanel();
                 break;
-            case StartAction.Send: SendTo(request.Files); break;
+            case StartAction.Send: SendTo(request.Files, request.Topic); break;
             case StartAction.Toast:
                 if (activation is null) ShowPanel();
                 else ActivateToast(activation);
@@ -518,28 +520,28 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     // ---- What one can do with a message ----
 
     /// <summary>Its text, or its file (downloaded first when needed). True when it is on the clipboard.</summary>
-    public async Task<bool> CopyAsync(RecentItem item)
+    public async Task<bool> CopyAsync(RecentItem item, bool handled = true)
     {
         bool copied;
         if (item.Message.Kind is ClipKind.Text or ClipKind.TextAttachment)
             copied = await FetchTextAsync(item) is { } text && !_ending && CopyText(text.Length > 0 ? text : item.Message.Message.Title ?? "");
         else copied = await FetchFileAsync(item) is { } path && !_ending && CopyFile(path, item.Message.Kind == ClipKind.Image);
-        if (copied) Kit.Handled(item.Message);
+        if (copied && handled) Kit.Handled(item.Message);
         return copied;
     }
 
     /// <summary>Its page, or its file.</summary>
-    public async void Open(RecentItem item)
+    public async void Open(RecentItem item, bool handled = true)
     {
         Engine.MarkRead(item);
         if (item.Message.Kind is ClipKind.Image or ClipKind.File)
         {
-            if (await FetchFileAsync(item) is { } path && !_ending && OpenFile(path)) Kit.Handled(item.Message);
+            if (await FetchFileAsync(item) is { } path && !_ending && OpenFile(path) && handled) Kit.Handled(item.Message);
         }
         else if (item.Link is { } link)
         {
-            if (Browse(link)) Kit.Handled(item.Message);
-            else Say(NoBrowser, false);
+            if (!Browse(link)) Say(NoBrowser, false);
+            else if (handled) Kit.Handled(item.Message);
         }
     }
 
@@ -566,14 +568,15 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         Log.Info($"notification clicked: {action ?? "(body)"}");
         switch (action)
         {
-            case CopyAction or FetchAction or LinkAction or MessageAction or OutputAction:
+            case CopyAction or FetchAction or LinkAction or MessageAction or OutputAction or OutputCopyAction or OutputLinkAction:
+                var output = action is OutputAction or OutputCopyAction or OutputLinkAction;
                 if (FindToastMessage(value) is not { } item) PostToast("That message is gone", "It was deleted, or many newer ones came since.");
-                else if (action == CopyAction)
+                else if (action is CopyAction or OutputCopyAction)
                 {
-                    if (await CopyAsync(item)) Engine.MarkRead(item);
+                    if (await CopyAsync(item, handled: !output)) Engine.MarkRead(item);
                 }
-                else if (action is MessageAction or OutputAction) FollowNotification(item, output: action == OutputAction);
-                else Open(item);
+                else if (action is MessageAction or OutputAction) FollowNotification(item, handled: !output);
+                else Open(item, handled: !output);
                 break;
             case OpenAction or RevealAction when File.Exists(value):
                 if (Engine.History.Items.FirstOrDefault(item => item.Path == value) is { } saved)
@@ -598,11 +601,11 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         }
     }
 
-    /// <summary>A click on a message's notification, as on the Mac: its link, else its popup. <paramref name="output"/>: the notification showed a command's result.</summary>
-    private void FollowNotification(RecentItem item, bool output)
+    /// <summary>A click on a message's notification, as on the Mac: its link, else its popup.</summary>
+    private void FollowNotification(RecentItem item, bool handled)
     {
         Engine.MarkRead(item);
-        if (!output) Kit.Handled(item.Message);
+        if (handled) Kit.Handled(item.Message);
         if (SafeOpen.Url(item.Ntfy.Click) is not { } link) ShowRecent(item);
         else if (!Browse(link.AbsoluteUri)) Say(NoBrowser, false);
     }
@@ -719,12 +722,20 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         else await SendAsync(topic.Id, clip.Text, clip.Png, clip.Files);
     }
 
-    /// <summary><c>--send &lt;files&gt;</c> (Explorer Send To) publishes to <see cref="AppConfig.SendTopic"/>; none → Publish with the files filled in.</summary>
-    private async void SendTo(IReadOnlyList<string> files)
+    /// <summary>Explorer's Send to and <c>--send</c> open Publish with the files. Only a topic named with <c>--topic</c> gets them at once.</summary>
+    private async void SendTo(IReadOnlyList<string> files, string? name)
     {
         if (files.Count == 0) return;
         Log.Info($"Send To with {files.Count} file(s)");
-        if (_publish?.IsSending == true || Engine.Config.SendTopic is not { } topic) ShowPublish(files);
+        var topics = name is null ? [] : Engine.Config.TopicsCalled(name);
+        if (topics is not [var topic])
+        {
+            ShowPublish(files);
+            if (name is not null)
+                PostToast("Nothing was sent", // Without the name: on a public server it is all that protects a topic.
+                    !Engine.Config.Topics.Any(t => t.Enabled) ? "No topic is on. Add one or turn one on in Settings."
+                    : topics.Count == 0 ? "No topic with that name is on. Choose one in Publish." : "More than one topic has that name. Choose one in Publish.");
+        }
         else if (files.Any(Directory.Exists)) Say("Couldn't send: folders can't be sent. Zip it first.", false);
         else await SendAsync(topic.Id, null, null, files);
     }

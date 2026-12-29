@@ -36,7 +36,35 @@ public class KitLogicTests
             JsonSerializer.Deserialize<StartOptions>(wire)!.Files);
     }
 
+    [Fact]
+    public void ANamedTopicComesBeforeTheFiles()
+    {
+        var options = StartOptions.Read(["--topic", " Notes ", "--send", "a.txt", "--topic"]);
+        Assert.Equal((StartAction.Send, "Notes"), (options.Action, options.Topic));
+        Assert.Equal([Path.GetFullPath("a.txt"), Path.GetFullPath("--topic")], options.Files);
+        Assert.Equal("Notes", JsonSerializer.Deserialize<StartOptions>(JsonSerializer.Serialize(options))!.Topic);
+        Assert.Null(StartOptions.Read(["--send", "a.txt"]).Topic);
+        Assert.Equal([Path.GetFullPath("a.txt")], StartOptions.Read(["--topic", "--send", "--send", "a.txt"]).Files);
+    }
+
+    [Fact]
+    public void ATopicIsFoundByItsLabelOrNameWhileItIsOn()
+    {
+        var config = new AppConfig
+        {
+            Topics = [new() { Topic = "notes-1", Label = "Notes" }, new() { Topic = "builds", Label = "CI" }, new() { Topic = "old", Label = "Old", Enabled = false }, new() { Topic = "two", Label = "ci" }],
+        };
+        Assert.Equal("notes-1", Assert.Single(config.TopicsCalled("notes")).Topic);
+        Assert.Equal("builds", Assert.Single(config.TopicsCalled("builds")).Topic);
+        Assert.Empty(config.TopicsCalled("Builds"));
+        Assert.Empty(config.TopicsCalled("Old"));
+        Assert.Equal(2, config.TopicsCalled("CI").Count);
+    }
+
     [Theory]
+    [InlineData("--topic")]
+    [InlineData("--topic Notes")]
+    [InlineData("--topic Notes --quit")]
     [InlineData("--updated-from")]
     [InlineData("--update-failed nonsense")]
     [InlineData("--quit --cleanup")]

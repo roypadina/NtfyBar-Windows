@@ -42,7 +42,7 @@ public class AppLogicTests
         Assert.Null(CommandLine.SendFiles([]));
         Assert.Null(CommandLine.SendFiles(["-ToastActivated"]));
         Assert.Empty(CommandLine.SendFiles(["--send"])!);
-        Assert.Equal([a, b], CommandLine.SendFiles(["-ToastActivated", "--send", "a.txt", b, "", b.ToUpperInvariant(), "-x"])!);
+        Assert.Equal([a, b, Path.GetFullPath("-x.txt")], CommandLine.SendFiles(["-ToastActivated", "--send", "a.txt", b, "", b.ToUpperInvariant(), "-x.txt"])!);
     }
 
     [Theory]

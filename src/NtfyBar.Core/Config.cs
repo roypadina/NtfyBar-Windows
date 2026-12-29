@@ -59,7 +59,11 @@ public sealed class AppConfig : ExtensibleConfig
     /// <summary>Deep copy for editing (Settings form): change the copy, then pass it to <see cref="Engine.UpdateConfig"/>.</summary>
     public AppConfig Clone() => FromJson(JsonSerializer.SerializeToElement(this, Json.ConfigOptions));
 
-    /// <summary>Where files from Explorer or <c>--send</c> go: the topic of the last send while it is on, else the only one that is on.</summary>
+    /// <summary>The topics that are on and have this label or name.</summary>
+    public IReadOnlyList<TopicConfig> TopicsCalled(string name) =>
+        [.. Topics.Where(t => t.Enabled && (t.Topic == name || t.DisplayLabel.Equals(name, StringComparison.CurrentCultureIgnoreCase)))];
+
+    /// <summary>The topic Publish starts with: the one of the last send while it is on, else the only one that is on.</summary>
     [JsonIgnore]
     public TopicConfig? SendTopic => Publish.LastTopicId is { } id && Topic(id) is { Enabled: true } last ? last
         : Topics.Where(t => t.Enabled).Take(2).ToArray() is [var only] ? only : null;

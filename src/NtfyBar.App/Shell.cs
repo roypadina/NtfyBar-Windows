@@ -69,7 +69,7 @@ internal static class Shell
                 link.TargetPath = ExePath;
                 link.Arguments = CommandLine.Send;
                 link.IconLocation = ExePath + ",0";
-                link.Description = "Send the files to your ntfy topic with NtfyBar";
+                link.Description = "Open Publish in NtfyBar with the files";
                 link.Save();
             }
             finally

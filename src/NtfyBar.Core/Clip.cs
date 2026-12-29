@@ -23,7 +23,7 @@ public enum Handling
     OwnEcho,
 }
 
-/// <summary>The shared-clipboard rules (docs/PROTOCOL.md): what a message is and whether to act on it.</summary>
+/// <summary>The message format's rules (docs/PROTOCOL.md): what a message is and whether to act on it.</summary>
 public static class Clip
 {
     public const long MaxTextAttachmentBytes = 1024 * 1024;

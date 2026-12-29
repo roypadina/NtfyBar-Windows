@@ -1,7 +1,7 @@
-# Shared clipboard wire protocol
+# Message format
 
-How every sender (the NtfyBar apps for Windows and macOS, clipboard managers, phone shortcuts) puts
-clipboard content on an [ntfy](https://ntfy.sh) topic, and how every receiver reads it. One protocol,
+How the NtfyBar apps for Windows and macOS put text, pictures and files on an [ntfy](https://ntfy.sh)
+topic, and how they read them. Other senders can do the same. One format,
 so each receiver has one code path. Examples use `https://ntfy.example` and `example-topic`.
 
 ## 1. Sending
@@ -53,7 +53,7 @@ Classify each message:
 Copying, downloading and notifying follow the topic settings.
 
 `attachment.txt` is what the server names a long text it received without a file name (for
-example from the phone's Share sheet); `clip.txt` is what senders of this protocol use.
+example from the phone's Share sheet); `clip.txt` is what senders of this format use.
 
 Downloads: only `http`/`https` URLs; send the server's credentials only when the attachment URL has
 the same scheme, host and port as the server; sanitize the file name for the local file system;

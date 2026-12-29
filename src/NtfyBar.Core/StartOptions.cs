@@ -5,6 +5,8 @@ public enum StartAction { Open, Background, Quit, Cleanup, InstallUpdate, Send, 
 /// <summary>The request that can be made here or handed to the running copy.</summary>
 public sealed record StartOptions(StartAction Action, bool Background, string[] Files, string? UpdatedFrom, string? UpdateFailed)
 {
+    /// <summary>The label or name of the topic that <c>--send</c> sends to; null: Publish asks.</summary>
+    public string? Topic { get; init; }
     public bool Quiet => Background || Action != StartAction.Open;
 
     public static StartOptions Read(string[] args)
@@ -12,7 +14,8 @@ public sealed record StartOptions(StartAction Action, bool Background, string[] 
         if (args is [PluginHost.Argument]) return new(StartAction.PluginHost, true, [], null, null);
         var action = StartAction.Open;
         var background = false;
-        string? updatedFrom = null, updateFailed = null;
+        string? updatedFrom = null, updateFailed = null, topic = null;
+        string[] files = [];
         for (var i = 0; i < args.Length; i++)
         {
             switch (args[i])
@@ -25,8 +28,12 @@ public sealed record StartOptions(StartAction Action, bool Background, string[] 
                 case "-Embedding" or "/Embedding": break; // COM may append this to a toast launch.
                 case "--updated-from": updatedFrom = VersionAfter(ref i); break;
                 case "--update-failed": updateFailed = VersionAfter(ref i); break;
+                case CommandLine.Topic:
+                    topic = ++i < args.Length && !string.IsNullOrWhiteSpace(args[i]) ? args[i].Trim() : throw new ArgumentException("--topic needs a topic.");
+                    break;
                 case CommandLine.Send:
                     Set(StartAction.Send);
+                    files = [.. CommandLine.SendFiles(args[i..])!];
                     i = args.Length; // Explorer appends its file arguments, always last.
                     break;
                 default: throw new ArgumentException("Unknown start option.");
@@ -34,8 +41,9 @@ public sealed record StartOptions(StartAction Action, bool Background, string[] 
         }
         if (updatedFrom is not null && updateFailed is not null)
             throw new ArgumentException("Only one update outcome can be given.");
+        if (topic is not null && action != StartAction.Send) throw new ArgumentException("--topic belongs before --send.");
         if (background && action == StartAction.Open) action = StartAction.Background;
-        return new(action, background, action == StartAction.Send ? [.. CommandLine.SendFiles(args)!] : [], updatedFrom, updateFailed);
+        return new(action, background, files, updatedFrom, updateFailed) { Topic = topic };
 
         void Set(StartAction next)
         {

@@ -168,6 +168,8 @@ internal sealed class KitParts : IDisposable
 
     private static string Format(int value) => value.ToString("N0", CultureInfo.CurrentCulture);
 
+    internal long ActionsTaken => store.Number(Actions) ?? 0;
+
     private void Add(string key) => store.Set(key, Math.Min(int.MaxValue, (store.Number(key) ?? 0) + 1));
 
     private void TryCard()
@@ -187,7 +189,7 @@ internal sealed class KitParts : IDisposable
         Cards.MaybeShow(new(now, installed, App.Version, delivered, delivered, Calm: true)
         {
             SupportUsesNeeded = 100,
-        }, () => Receipt(delivered, (int)(store.Number(Actions) ?? 0), installed));
+        }, () => Receipt(delivered, (int)ActionsTaken, installed));
     }
 
     private void SendUsage() => _ = Usage.SendIfDueAsync(DateTimeOffset.UtcNow, store.Date(Installed));

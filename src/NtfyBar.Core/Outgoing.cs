@@ -23,11 +23,13 @@ public static class CommandLine
 {
     /// <summary>Explorer Send To runs <c>NtfyBar.exe --send &lt;file&gt; …</c>.</summary>
     public const string Send = "--send";
+    /// <summary><c>--topic &lt;label or name&gt; --send &lt;file&gt; …</c> sends at once; without it Publish opens with the files.</summary>
+    public const string Topic = "--topic";
 
     /// <summary>
     /// The files after <see cref="Send"/>, as full paths (resolved against this process's folder, so a
     /// forwarded relative path still means the same file), without duplicates; null when there is no
-    /// <see cref="Send"/>. Other switches (e.g. a toast's <c>-ToastActivated</c>) are skipped.
+    /// <see cref="Send"/>. A name after it that starts with a dash is a file too.
     /// </summary>
     public static List<string>? SendFiles(IEnumerable<string> args)
     {
@@ -35,7 +37,7 @@ public static class CommandLine
         var i = list.IndexOf(Send);
         if (i < 0) return null;
         return list.Skip(i + 1)
-            .Where(a => !string.IsNullOrWhiteSpace(a) && !a.StartsWith('-'))
+            .Where(a => !string.IsNullOrWhiteSpace(a))
             .Select(Path.GetFullPath)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();

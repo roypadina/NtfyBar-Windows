@@ -15,7 +15,7 @@
 - Set up multiple servers with no sign-in, a username and password, or an access token.
 - Preview a draft topic plan locally and check read access from the Servers page.
 - Copy text or open links and files from Windows notification buttons. Click the notification itself to open its message's link, or its pop-up.
-- Send a message or files from Publish, the clipboard with a topic's own shortcut, or files through Explorer or `--send`.
+- Send a message or files from Publish, the clipboard with a topic's own shortcut, or files at once with `--topic` and `--send`. Explorer's Send to opens Publish with the files filled in.
 - Install and uninstall NtfyBar from Windows. Uninstall asks whether to delete everything NtfyBar saved, logs included, or to keep it. Received files always stay.
 - Check for updates from the tray or Settings, with optional automatic installation when the PC is idle.
 - Open the NtfyBar Guide for a tour of the panel, topics, pop-ups, shortcuts, rules and History.
@@ -32,7 +32,7 @@
 - The panel's header shrinks to one line as the list scrolls, so more messages fit.
 - Escape clears the search first, then closes the panel.
 - Recognized tags appear as symbols in the panel and notifications. An open message lists all its other tags.
-- Messages with low or min priority make no sound unless you chose one for the topic or in a rule.
+- Messages with low or min priority make no sound unless you chose one for the topic or in a rule. The notices about many messages at once are silent too.
 
 ### Fixed
 

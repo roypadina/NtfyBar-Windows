@@ -1,0 +1,45 @@
+name: Agents
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  refusal:
+    name: Refuses outside Windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: ./tests/Agents/refusal.ps1
+
+  agents:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Refuses without a made-up home
+        shell: pwsh
+        run: ./tests/Agents/refusal.ps1
+      - name: Run the published command in four shells
+        shell: pwsh
+        run: |
+          $scratch = Join-Path ([IO.Path]::GetTempPath()) "ntfybar-agents-$([guid]::NewGuid().ToString('N'))"
+          $env:NTFYBAR_HOME = Join-Path $scratch 'home'
+          [void][IO.Directory]::CreateDirectory($env:NTFYBAR_HOME)
+          try { ./tests/Agents/agents.ps1 }
+          finally { Remove-Item -LiteralPath $scratch -Recurse -Force }

@@ -122,6 +122,11 @@ internal sealed partial class SettingsWindow : PDWindow
         if (!dirty && _pages.Open is "Topics" or "Servers" or "Rules") _pages.Refresh();
     }
 
+    internal void RefreshCommandGeneral()
+    {
+        if (_pages.Open == "General") _pages.Refresh();
+    }
+
     private void RefreshPlugins()
     {
         if (_pages.Open == "Plugins") _pages.Refresh();

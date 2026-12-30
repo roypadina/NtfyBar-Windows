@@ -320,7 +320,7 @@ public sealed partial class Engine : IDisposable
         }
     }
 
-    private void ApplyLoadedConfig(AppConfig config)
+    private void ApplyLoadedConfig(AppConfig config, bool updateRulesForRemovedTopics = true)
     {
         var repaired = !_validConfig;
         if (repaired)
@@ -329,7 +329,7 @@ public sealed partial class Engine : IDisposable
             _receiving = _lifetime is not null && !_intakeClosed;
         }
         _validConfig = true;
-        ApplyConfig(config, resumeDispatch: repaired);
+        ApplyConfig(config, resumeDispatch: repaired, updateRulesForRemovedTopics: updateRulesForRemovedTopics);
     }
 
     public void UpdateRules(RulesFile rules, bool repairInvalid = false) =>
@@ -356,7 +356,7 @@ public sealed partial class Engine : IDisposable
         if (notify) RulesChanged?.Invoke();
     }
 
-    private void ApplyConfig(AppConfig config, bool resumeDispatch = false)
+    private void ApplyConfig(AppConfig config, bool resumeDispatch = false, bool updateRulesForRemovedTopics = true)
     {
         var removed = Config.Topics.Where(t => config.Topic(t.Id) is null).Select(t => t.Id).ToArray();
         var previous = Config;
@@ -373,7 +373,7 @@ public sealed partial class Engine : IDisposable
         {
             History.RemoveTopic(id);
             Dispatcher.Forget(id);
-            changed |= RulesFile.DetachTopic(id, rules.Rules);
+            if (updateRulesForRemovedTopics) changed |= RulesFile.DetachTopic(id, rules.Rules);
         }
         if (changed)
         {
@@ -639,7 +639,8 @@ public sealed partial class Engine : IDisposable
     /// </summary>
     /// <param name="onSent">Reports cumulative progress before the next part is sent.</param>
     public async Task<SendOutcome> SendAsync(Guid topicId, string? text, byte[]? png, IReadOnlyList<string> files,
-        string? title = null, IReadOnlyList<string>? tags = null, int priority = 3, CancellationToken ct = default, Action<SendProgress>? onSent = null)
+        string? title = null, IReadOnlyList<string>? tags = null, int priority = 3, CancellationToken ct = default,
+        Action<SendProgress>? onSent = null, bool excludeDataFiles = false)
     {
         text = text?.ReplaceLineEndings("\n");  // protocol: LF on the wire, so the byte thresholds count LF
         var hasText = !string.IsNullOrWhiteSpace(text);
@@ -651,7 +652,15 @@ public sealed partial class Engine : IDisposable
                 (progress.Count > 0 ? $" ({progress.Count} of {total} went out)" : "")) { Progress = progress };
 
         if (png?.LongLength > Publisher.MaxFileBytes) return Failed(new PublishResult(PublishStatus.TooLarge));
-        if (files.Count > 0 && Publisher.CheckFiles(files) is { } refused) return Failed(refused);
+        Func<string, FileStream?>? openFile = null;
+        if (files.Count > 0 && excludeDataFiles)
+        {
+            if (!CommandFiles(files, _store.Directory))
+                return new SendOutcome(false, "Use readable files outside NtfyBar's data folder.");
+            var data = CliPaths.Real(_store.Directory) ?? Path.GetFullPath(_store.Directory);
+            openFile = path => CliPaths.OpenOutside(path, data);
+        }
+        if (files.Count > 0 && openFile is null && Publisher.CheckFiles(files) is { } refused) return Failed(refused);
         if (Resolve(topicId, title, tags, priority) is not { } target) return Failed(new PublishResult(PublishStatus.InvalidTarget));
         PublishOptions Options() => target.Options with { Priority = Config.QuietHours.Cap(Math.Clamp(priority, 1, 5), _clock()) };
 
@@ -675,7 +684,7 @@ public sealed partial class Engine : IDisposable
             {
                 progress = progress with { FilesSent = progress.FilesSent + 1 };
                 onSent?.Invoke(progress);
-            });
+            }, openFile);
             if (results.FirstOrDefault(r => !r.Ok) is { } bad) return Failed(bad);
         }
         RememberTopic(topicId);
@@ -885,7 +894,11 @@ public sealed partial class Engine : IDisposable
             var overflow = handling != Handling.OwnEcho && DispatchQueueFull(topic.Id);
             if (overflow) handling = Handling.Missed;
             var incoming = new IncomingMessage(serverId, topic, message, Clip.Classify(message, now), handling, isCatchUp, now);
-            var item = new RecentItem(incoming) { ArrivalOrder = ++_arrivalOrder, ServerAddress = ServerAddress(serverId) };
+            var item = new RecentItem(incoming)
+            {
+                ArrivalOrder = ++_arrivalOrder, ServerAddress = ServerAddress(serverId),
+                CommandAddress = Config.Server(serverId)?.CommandAddress,
+            };
             var inserted = History.Insert(item);
             if (!_cursors.TryGetValue(serverId, out var cursor)) _cursors[serverId] = cursor = new();
             cursor.Advance(message);

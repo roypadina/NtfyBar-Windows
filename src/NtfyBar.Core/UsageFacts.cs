@@ -13,6 +13,9 @@ public static class UsageFacts
         var values = new Dictionary<string, string>
         {
             ["topics"] = Bucket(topics.Count),
+            ["commandsProtected"] = config.Commands.AllowProtected ? "yes" : "no",
+            ["commandsRead"] = topics.Any(config.CommandsMayRead) ? "yes" : "no",
+            ["commandsSend"] = topics.Any(config.CommandsMaySend) ? "yes" : "no",
             ["topicsOn"] = Bucket(topics.Count(t => t.Enabled)),
             ["servers"] = Bucket(config.Servers.Count),
             ["selfHosted"] = Flag(config.Servers.Any(s => !string.Equals(s.BaseUri?.Host, "ntfy.sh", StringComparison.OrdinalIgnoreCase))),

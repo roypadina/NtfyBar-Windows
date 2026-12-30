@@ -210,10 +210,10 @@ public sealed class CliTests
         topic.CommandsReadFor = state.Config.CommandIdentity(topic);
         var work = Assert.IsType<CliOutcome.Work>(Run(["messages", "list", "--json"], state)).Value;
         string Read() => Cli.Finish(work, new CliWorkResult.Messages([CliMessage.FromRecent(message)]), state, Context(), true).Out;
-        Assert.Contains("Example message", Read(), StringComparison.Ordinal);
-        message.ServerAddress = null;
         Assert.DoesNotContain("Example message", Read(), StringComparison.Ordinal);
-        message.ServerAddress = "https://ntfy.example/old-path";
+        message.CommandAddress = "https://ntfy.example";
+        Assert.Contains("Example message", Read(), StringComparison.Ordinal);
+        message.CommandAddress = "https://ntfy.example/old-path";
         Assert.DoesNotContain("Example message", Read(), StringComparison.Ordinal);
     }
 

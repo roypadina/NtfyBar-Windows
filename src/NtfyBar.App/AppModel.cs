@@ -14,7 +14,7 @@ namespace NtfyBar.App;
 /// Connects the engine to Windows effects, history views and user actions.
 /// Engine events, notification clicks and a second launch's arguments arrive on the UI thread.
 /// </summary>
-internal sealed class AppModel : IDisposable, ISettingsHost
+internal sealed partial class AppModel : IDisposable, ISettingsHost
 {
     // What a notification's button or a click on it does. Value: a message (copy, fetch, link, message) or a saved file path (open, reveal).
     internal const string CopyAction = "copy", MessageAction = "message", FetchAction = "fetch", LinkAction = "link", OpenAction = "open", RevealAction = "reveal", SettingsAction = "settings", ServersAction = "servers", HistoryAction = "history";
@@ -92,7 +92,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     public event Action? Changed;
 
     public AppModel(ConfigStore store, ILog log, IPopups popups, HttpMessageHandler? handler = null, KitApp? pictureApp = null,
-        ICommandRunner? commandRunner = null)
+        ICommandRunner? commandRunner = null, bool testHome = false)
     {
         (_store, Log) = (store, log);
         Engine = new Engine(store, log, handler, commandRunner: commandRunner, pluginProcess: (id, source, preview) =>
@@ -112,7 +112,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         Engine.DamagedHistoryChanged += Tell;
         Engine.StatusChanged += OnStatusChanged;
         Engine.OnEffects += effects => _performer.Perform(effects);
-        Kit = new(this, handler is not null || pictureApp is not null, pictureApp);
+        Kit = new(this, testHome || handler is not null || pictureApp is not null, pictureApp);
     }
 
     public async Task Start(StartOptions options, Action stopTaking)
@@ -127,8 +127,12 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         ScheduleResume();
         if (!_configOk && !options.Quiet)
             PostToast("NtfyBar: config.json is not valid", "Open Settings to save a new configuration.", [new("Settings", SettingsAction)]);
-        TrySystem("Start with Windows", () => Shell.FollowAutostart(Engine.Config.LaunchAtLogin), quiet: options.Quiet);
-        ApplyHotKey();
+        if (!Kit.IsPreview)
+        {
+            if (_configOk) TrySystem("Start with Windows", () => Kit.MigrateAutostart(Engine.Config.LaunchAtLogin), quiet: options.Quiet);
+            TrySystem("the command line PATH", Kit.AddCommandPath, quiet: true);
+            ApplyHotKey();
+        }
         Tell();
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
@@ -190,7 +194,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
                 if (_configOk && Engine.Config.Topics.Count == 0) ShowWelcome();
                 else ShowPanel();
                 break;
-            case StartAction.Send: SendTo(request.Files, request.Topic); break;
+            case StartAction.Send: await SendFromExplorer(request); break;
             case StartAction.Toast:
                 if (activation is null) ShowPanel();
                 else ActivateToast(activation);
@@ -263,7 +267,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
             RestoreDrafts();
         }
         ScheduleResume();
-        if (_started && !_ending && !_recordingHotKey) RegisterHotkeys(new HotkeyPlan(Engine.Config));
+        if (_started && !Kit.IsPreview && !_ending && !_recordingHotKey) RegisterHotkeys(new HotkeyPlan(Engine.Config));
         Tell();
     }
 
@@ -309,8 +313,9 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         if (Update(change, repairInvalid) is { Length: > 0 } problem) PostToast("Settings not saved", problem);
     }
 
-    public bool SetAutostart(bool on) => TrySystem("Start with Windows", () => Shell.SetAutostart(on));
-    public bool SetSendTo(bool on) => TrySystem("the Send To menu", () => Kit.SetSendTo(on));
+    public bool CommandOnPath => !Kit.IsPreview && UserPath.CommandOnPath;
+    public bool SetAutostart(bool on) => !Kit.IsPreview && TrySystem("Start with Windows", () => Kit.SetAutostart(on));
+    public bool SetSendTo(bool on) => !Kit.IsPreview && TrySystem("the Send To menu", () => Kit.SetSendTo(on));
 
     private bool TrySystem(string what, Action action, bool quiet = false)
     {
@@ -742,23 +747,6 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     }
 
     /// <summary>Explorer's Send to and <c>--send</c> open Publish with the files. Only a topic named with <c>--topic</c> gets them at once.</summary>
-    private async void SendTo(IReadOnlyList<string> files, string? name)
-    {
-        if (files.Count == 0) return;
-        Log.Info($"Send To with {files.Count} file(s)");
-        var topics = name is null ? [] : Engine.Config.TopicsCalled(name);
-        if (topics is not [var topic])
-        {
-            ShowPublish(files);
-            if (name is not null)
-                PostToast("Nothing was sent", // Without the name: on a public server it is all that protects a topic.
-                    !Engine.Config.Topics.Any(t => t.Enabled) ? "No topic is on. Add one or turn one on in Settings."
-                    : topics.Count == 0 ? "No topic with that name is on. Choose one in Publish." : "More than one topic has that name. Choose one in Publish.");
-        }
-        else if (files.Any(Directory.Exists)) Say("Couldn't send: folders can't be sent. Zip it first.", false);
-        else await SendAsync(topic.Id, null, null, files);
-    }
-
     private async Task SendAsync(Guid topic, string? text, byte[]? png, IReadOnlyList<string> files)
     {
         if (files.Count > 0 || png is not null) Say("Sending…", null);
@@ -768,14 +756,14 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     }
 
     public Task<SendOutcome> PublishAsync(Guid topic, string? text, byte[]? png, IReadOnlyList<string> files,
-        string? title = null, IReadOnlyList<string>? tags = null, int priority = 3, Action<SendProgress>? onSent = null)
+        string? title = null, IReadOnlyList<string>? tags = null, int priority = 3, Action<SendProgress>? onSent = null, bool excludeDataFiles = false)
     {
         return Track(_sends, Send());
 
         async Task<SendOutcome> Send()
         {
             if (_ending) return new(false, "NtfyBar is closing.");
-            var result = await Engine.SendAsync(topic, text, png, files.ToArray(), title, tags, priority, _quit.Token, onSent);
+            var result = await Engine.SendAsync(topic, text, png, files.ToArray(), title, tags, priority, _quit.Token, onSent, excludeDataFiles);
             if (result.Ok) Kit.Usage.Count("published");
             return result;
         }

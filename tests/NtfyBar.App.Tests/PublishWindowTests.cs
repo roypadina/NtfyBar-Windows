@@ -89,8 +89,7 @@ public class PublishWindowTests
         var root = view.Content;
         var message = Find<TextBox>(root, "Message");
         message.Text = "Send this once.";
-        var path = Path.Combine(app.Store.Directory, "notes.txt");
-        File.WriteAllText(path, "A made-up attachment");
+        var path = app.FileToSend("notes.txt");
         window.AddFiles([path]);
 
         Click(root, "Send");

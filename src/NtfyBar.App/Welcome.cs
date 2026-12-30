@@ -128,7 +128,7 @@ internal static class Welcome
     {
         UIElement Point(string glyph, string title, string text) => PD.Fill(V(1, Text(title, PDFont.Title), Text(text, PDFont.Body, PDColor.SecondaryInk, wrap: true)), left: new PDSign(PDRole.News, glyph, 34).Margin(0, 2, 14));
         PDToggle? start = null;
-        start = new PDToggle("Start with Windows", Shell.ShowsAutostart(model.Engine.Config), on => { if (model.SetAutostart(on)) model.Try(c => c.LaunchAtLogin = on); else start!.On = !on; }, "So messages reach this PC without opening the app.");
+        start = new PDToggle("Start with Windows", !model.Kit.IsPreview && Shell.StartsWithWindows, on => { if (!model.SetAutostart(on)) start!.On = !on; }, "So messages reach this PC without opening the app.");
         return new PDSetupSheet(model.Engine.Config.Topics.LastOrDefault() is { } topic ? $"“{topic.DisplayLabel}” is set up" : "NtfyBar is ready", "Messages sent to it show up here.",
             V(18,
                 Point(PDGlyph.Bell, "The bell is by the clock", "Click it for your messages, right-click it for the menu. Not there? Click the small arrow beside the clock and drag the bell onto the taskbar."),

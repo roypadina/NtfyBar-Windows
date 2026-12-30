@@ -82,35 +82,39 @@ public class RecentPanelTests
         Assert.Single(app.Toasts);
     });
 
-    /// <summary>Explorer's Send to and <c>--send</c> open Publish, also when only one topic is there or one was used before. A named topic gets the files at once.</summary>
     [Theory]
-    [InlineData(2, null, null)]
-    [InlineData(1, null, null)]
-    [InlineData(2, "workshop", null)]
-    [InlineData(2, "Shed", "No topic with that name is on. Choose one in Publish.")]
-    [InlineData(3, "garden", "More than one topic has that name. Choose one in Publish.")]
-    public void FilesGoToANamedTopicOrPublishAsks(int topics, string? name, string? problem) => Run(() =>
+    [InlineData(null, false, false)]
+    [InlineData("Workshop files", false, false)]
+    [InlineData("Workshop files", true, true)]
+    [InlineData(AppFixture.FirstName, true, false)]
+    public void ExplorerFilesRequirePermissionToSend(string? name, bool allowSend, bool sends) => Run(() =>
     {
-        using var app = new AppFixture(Math.Min(topics, 2), configure: c =>
+        using var app = new AppFixture(configure: c =>
         {
             c.Publish.LastTopicId = c.Topics[^1].Id;
-            if (topics > 2) c.Topics.Add(new() { ServerId = c.Servers[0].Id, Topic = "second-garden", Label = AppFixture.SecondLabel });
+            c.Topics[0].Label = "Workshop files";
+            if (allowSend) c.Topics[0].CommandsSendFor = c.CommandIdentity(c.Topics[0]);
         });
-        var file = Path.Combine(app.Store.Directory, "example.txt");
-        File.WriteAllText(file, "An example");
+        var file = app.FileToSend("example.txt");
         app.Model.HandleStart(new(StartAction.Send, false, [file], null, null) { Topic = name });
-        if (name is null || problem is not null)
+        if (sends)
         {
-            Pump();
+            Until(() => app.Sent.Any(r => r.Method == HttpMethod.Put) && app.Model.BusyWith is null, "the file to be sent");
+            Assert.StartsWith("/" + AppFixture.FirstName, Assert.Single(app.Sent, r => r.Method == HttpMethod.Put).Uri.AbsolutePath);
+            Assert.DoesNotContain(Application.Current.Windows.OfType<PublishWindow>(), w => w.IsVisible);
+        }
+        else if (name == AppFixture.FirstName)
+        {
+            Assert.Contains("No topic with that id or label", Assert.Single(app.Toasts).Body);
+            Assert.DoesNotContain(Application.Current.Windows.OfType<PublishWindow>(), w => w.IsVisible);
+        }
+        else
+        {
             var publish = Assert.Single(Application.Current.Windows.OfType<PublishWindow>(), w => w.IsVisible);
             Assert.Contains("example.txt", Words((DependencyObject)publish.Content));
-            Assert.Equal(problem is null ? [] : [problem], app.Toasts.Select(t => t.Body!));
-            Assert.DoesNotContain(app.Sent, r => r.Method == HttpMethod.Put);
-            return;
+            Assert.Empty(app.Toasts);
         }
-        Until(() => app.Sent.Any(r => r.Method == HttpMethod.Put) && app.Model.BusyWith is null, "the file to be sent");
-        Assert.StartsWith("/" + AppFixture.FirstName, Assert.Single(app.Sent, r => r.Method == HttpMethod.Put).Uri.AbsolutePath);
-        Assert.DoesNotContain(Application.Current.Windows.OfType<PublishWindow>(), w => w.IsVisible);
+        if (!sends) Assert.DoesNotContain(app.Sent, r => r.Method == HttpMethod.Put);
     });
 
     [Fact]

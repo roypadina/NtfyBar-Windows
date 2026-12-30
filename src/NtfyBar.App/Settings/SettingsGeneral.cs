@@ -18,11 +18,11 @@ internal sealed partial class SettingsWindow
     {
         var c = Engine.Config;
         PDToggle? start = null, sendTo = null;
-        start = new PDToggle("Start with Windows", Shell.ShowsAutostart(c), on =>
+        start = new PDToggle("Start with Windows", _model.Kit.IsPreview ? c.LaunchAtLogin : Shell.StartsWithWindows, on =>
         {
-            if (_host?.SetAutostart(on) == true) _model.Try(x => x.LaunchAtLogin = on); else start!.On = !on;
+            if (_host?.SetAutostart(on) != true) start!.On = !on;
         }, "Runs by the clock, so messages reach this PC without opening the app.") { IsEnabled = _host is not null };
-        sendTo = new PDToggle("Show in File Explorer's Send to menu", Shell.SendToExists, on => { if (_host?.SetSendTo(on) != true) sendTo!.On = !on; }, "Right-click a file, Show more options, Send to, NtfyBar.") { IsEnabled = _host is not null };
+        sendTo = new PDToggle("Show in File Explorer's Send to menu", !_model.Kit.IsPreview && Shell.SendToExists, on => { if (_host?.SetSendTo(on) != true) sendTo!.On = !on; }, "Right-click a file, Show more options, Send to, NtfyBar.") { IsEnabled = _host is not null };
 
         var allowed = _allowed = _host?.NotificationsAllowed;
         var kit = _host?.Kit;
@@ -35,6 +35,13 @@ internal sealed partial class SettingsWindow
             tag!.Problem = ok ? "" : "One word, no commas. Not saved yet.";
             if (ok) _model.Try(x => x.Publish.DeviceTag = s);
         }, "ntfybar-win", "One word that marks what comes from this PC. Every device needs its own.", 200, mono: true);
+
+        PDToggle allowCommands = null!;
+        allowCommands = new PDToggle("Let commands change protected settings", c.Commands.AllowProtected, on =>
+        {
+            _model.Try(x => x.Commands.AllowProtected = on);
+            allowCommands.On = Engine.Config.Commands.AllowProtected;
+        }, "Allows commands to silence alerts, shorten history, and change automation you set up.");
 
         var folder = Text(c.DownloadDir, PDFont.Meta, PDColor.SecondaryInk).Tip(c.DownloadDir);
         folder.MaxWidth = 250;
@@ -58,6 +65,8 @@ internal sealed partial class SettingsWindow
                 new PDLine("Save them to", "", H(8, folder,
                     new PDButton("Change…", PickFolder, "Choose where received files and pictures go", small: true),
                     new PDButton("Open", () => Shell.OpenFolder(Engine.Config.DownloadDir), "Open the folder", small: true)))),
+            new PDGroup("Command line", allowCommands,
+                new PDLine("ntfybar", _host?.CommandOnPath == true ? "Works in new terminals" : "Not on PATH")),
             kit is null ? null : UsageSettings.Group(kit.Usage, UsageFacts.Never),
             kit is null ? null : new PDGroup("Guide", new PDBlock(KitButtons(kit.GuideEntries()))),
             kit is null ? null : UpdateSettings.Group(kit.Updater),

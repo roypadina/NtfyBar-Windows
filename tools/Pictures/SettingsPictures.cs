@@ -75,6 +75,7 @@ internal static class SettingsPictures
     private sealed class PictureHost(AppModel model, bool allowed) : ISettingsHost
     {
         public KitParts Kit => model.Kit;
+        public bool CommandOnPath => true;
         public bool? NotificationsAllowed => allowed;
         public IReadOnlyDictionary<HotkeySlot, string> HotKeyProblems { get; } = new Dictionary<HotkeySlot, string>();
         public void SuspendTopicHotKeys(bool suspended) { }

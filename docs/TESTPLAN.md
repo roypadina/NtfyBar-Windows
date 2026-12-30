@@ -35,7 +35,7 @@ Allow 20 minutes after setup. Use a fresh test profile, an unpacked x64 build, a
 
 11. Copy text and press the topic's **Send clipboard to this topic** shortcut. Expect it on the second client and a read entry marked sent in the PC panel.
 12. In **Publish**, enter a title, comma-separated tags and a message, choose a priority, and drop in a small file. Press **Ctrl+Enter**. Expect the second client to receive the message first and the file separately. Expect the message and file list to clear on success.
-13. Enable the Explorer entry in **Settings > General**. Send one file through **Show more options > Send to > NtfyBar**. From PowerShell in the app folder, run `.\NtfyBar.exe --send "test file.txt"` with the path to the other file. Expect Publish with both files, nothing sent, and one tray icon. Click **Send**. Then run `.\NtfyBar.exe --topic "<label>" --send "test file.txt"` and expect the file on the second client without a window.
+13. Enable **Send to** in **Settings › General**, then use **Show more options › Send to › NtfyBar** in Explorer. Expect Publish with the file ready for review. Leave that draft open and run `ntfybar compose --topic "<label>" --text "another draft"`. Expect a busy refusal and the original draft intact. Finish the draft, then run `ntfybar --topic "<label>" --send "test file.txt"` with permission off. Expect Publish to open, exit 1 and no message sent. After granting **Commands may send to it** and saving the topic, repeat and expect the file on the second client with exit 0.
 
 - In a partial-send test, let the text and one file go out, then refuse the next file. Expect only the refused file and any later files in Publish. Allow the upload and retry. Check that the receiver gets each part once.
 

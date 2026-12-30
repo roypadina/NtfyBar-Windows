@@ -6,6 +6,7 @@ namespace NtfyBar.App;
 internal interface ISettingsHost
 {
     KitParts? Kit => null;
+    bool CommandOnPath => false;
     bool? NotificationsAllowed => null;
     bool SetAutostart(bool on) => false;
     bool SetSendTo(bool on) => false;

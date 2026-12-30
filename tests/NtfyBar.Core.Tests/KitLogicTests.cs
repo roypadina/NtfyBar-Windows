@@ -106,9 +106,14 @@ public class KitLogicTests
             PausedUntil = now.AddMinutes(10),
             Publish = new() { Title = "Made-up PC" },
         };
+        var topic = config.Topics[0];
+        topic.ServerId = config.Servers[0].Id;
+        topic.CommandsReadFor = config.CommandIdentity(topic);
+        config.Commands.AllowProtected = true;
         var facts = UsageFacts.Settings(config, false, true, now);
         var expected = new Dictionary<string, string>
         {
+            ["commandsProtected"] = "yes", ["commandsRead"] = "yes", ["commandsSend"] = "no",
             ["topics"] = "1-2", ["topicsOn"] = "1-2", ["servers"] = "1-2", ["selfHosted"] = "true",
             ["serverAuth"] = "true", ["hotkeys"] = "1-2", ["hotkeySend"] = "true", ["clipboardCopy"] = "true",
             ["attachments"] = "true", ["catchUp"] = "true", ["paused"] = "true", ["topicsMuted"] = "true",

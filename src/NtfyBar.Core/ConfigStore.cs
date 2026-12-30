@@ -151,6 +151,7 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
     /// <summary>What was read should be saved again without the user, unless that would lose a sign-in that cannot be read now.</summary>
     internal bool ShouldSaveAgain => (PlainSecretFound || SendShortcutMoved) && !_secretUnread;
     private bool _secretUnread;
+    internal bool UnreadableSecret => _secretUnread;
 
     public void SaveConfig(AppConfig config, bool preserveInvalid = false) =>
         SaveConfigRevision(config, preserveInvalid, beforeCommit: null);

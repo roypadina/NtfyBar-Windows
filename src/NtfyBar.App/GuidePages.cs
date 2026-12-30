@@ -24,6 +24,9 @@ internal static class GuidePages
             "In Settings › Topics › Shortcuts, a topic can have Copy latest message, Run command on latest message and Send clipboard to this topic. Click Record Shortcut, then press the keys.",
             "The three shortcuts in a topic’s settings.", ShortcutsArt),
         SettingsGuide.Rules(),
+        Page("command-line", "Use NtfyBar from a terminal",
+            "Run ntfybar --help for the commands. General › Command line shows whether it works in new terminals and lets you allow protected changes. In Topics › Command line, choose which topics commands can read or send to. Use compose to review a message in Publish before sending.",
+            "The Command line permission switches in Settings.", CommandLineArt),
         Page("history", "Your messages are in History",
             "The bell's panel shows the newest messages, and its History button opens the window with all of them. Pick a topic or search titles and messages, and double-click a message to see its popup again.",
             "The History window with three messages from the Home, Builds and Alerts topics.", HistoryArt),
@@ -80,6 +83,14 @@ internal static class GuidePages
             new PDToggle("Enabled", true, _ => { })) { Width = 312 };
         return Fit(Frame(H(10, topics, subscription)));
     }
+
+    private static FrameworkElement CommandLineArt() => Fit(Frame(V(8,
+        new PDGroup("Command line",
+            new PDToggle("Let commands change protected settings", false, _ => { }),
+            new PDLine("ntfybar", "Works in new terminals")),
+        new PDGroup("Command line",
+            new PDToggle("Commands may read its messages", false, _ => { }),
+            new PDToggle("Commands may send to it", true, _ => { })))));
 
     private static FrameworkElement ShortcutsArt() => Fit(Frame(new PDGroup("Shortcuts",
         new PDShortcut(HotkeyAction.CopyLatest.Title(), "Ctrl+Alt+L", _ => { }),

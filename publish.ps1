@@ -22,6 +22,8 @@ Push-Location $PSScriptRoot
 try {
     dotnet publish src/NtfyBar.App/NtfyBar.App.csproj @build @Properties -p:PublishSingleFile=false -o $Out
     if ($LASTEXITCODE -ne 0) { throw 'App publish failed.' }
+    dotnet publish src/NtfyBar.Cli/NtfyBar.Cli.csproj @build @Properties -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o (Join-Path $Out 'bin')
+    if ($LASTEXITCODE -ne 0) { throw 'Command publish failed.' }
 } finally {
     Pop-Location
     if ([IO.Directory]::Exists($work)) { [IO.Directory]::Delete($work, $true) }

@@ -34,6 +34,7 @@ public sealed class RecentItem(IncomingMessage message)
     internal long Order { get; set; }
     public long ArrivalOrder { get; internal set; }
     internal string? ServerAddress { get; set; }
+    internal string? CommandAddress { get; set; }
     /// <summary>Text to copy: the message for <see cref="ClipKind.Text"/>; the downloaded text for <see cref="ClipKind.TextAttachment"/> (null until fetched).</summary>
     public string? Text { get; set; } = message.Kind == ClipKind.Text ? message.Message.Message ?? "" : null;
     /// <summary>Saved file of an image or file attachment, once downloaded.</summary>
@@ -89,15 +90,15 @@ public sealed class RecentItem(IncomingMessage message)
 }
 
 /// <summary>A <see cref="RecentItem"/> in <c>recent.dat</c>: the topic by its id, so a new label shows on old messages too.</summary>
-internal sealed record StoredRecent(Guid ServerId, Guid TopicId, NtfyMessage Message, ClipKind Kind, Handling Handling, bool IsCatchUp, DateTimeOffset ReceivedAt, string? Text, string? Path, bool Read, string? Raw = null, long ArrivalOrder = 0, string? ServerAddress = null)
+internal sealed record StoredRecent(Guid ServerId, Guid TopicId, NtfyMessage Message, ClipKind Kind, Handling Handling, bool IsCatchUp, DateTimeOffset ReceivedAt, string? Text, string? Path, bool Read, string? Raw = null, long ArrivalOrder = 0, string? ServerAddress = null, string? CommandAddress = null)
 {
     public static StoredRecent From(RecentItem i) => new(i.Message.ServerId, i.Message.Topic.Id, i.Message.Message, i.Message.Kind, i.Message.Handling, i.Message.IsCatchUp, i.Message.ReceivedAt,
-        i.Message.Kind == ClipKind.TextAttachment ? i.Text : null, i.Path, i.Read, i.StoredRaw, i.ArrivalOrder, i.ServerAddress);
+        i.Message.Kind == ClipKind.TextAttachment ? i.Text : null, i.Path, i.Read, i.StoredRaw, i.ArrivalOrder, i.ServerAddress, i.CommandAddress);
 
     public RecentItem? ToItem(AppConfig config)
     {
         if (config.Topic(TopicId) is not { } topic || Message is null) return null;
-        var item = new RecentItem(new IncomingMessage(ServerId, topic, Message with { RawJson = Raw }, Kind, Handling, IsCatchUp, ReceivedAt)) { Path = Path, Read = Read, ServerAddress = ServerAddress };
+        var item = new RecentItem(new IncomingMessage(ServerId, topic, Message with { RawJson = Raw }, Kind, Handling, IsCatchUp, ReceivedAt)) { Path = Path, Read = Read, ServerAddress = ServerAddress, CommandAddress = CommandAddress };
         item.ArrivalOrder = ArrivalOrder;
         if (Text is not null) item.Text = Text;
         return item;

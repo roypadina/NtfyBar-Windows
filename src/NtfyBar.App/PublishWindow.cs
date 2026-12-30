@@ -27,6 +27,8 @@ internal sealed class PublishWindow : PDWindow
 
     internal bool HasDraft => _message.Text.Length > 0 || _files.Count > 0 || _nextFiles.Count > 0
         || _titleEdited || _tags != _sentTags || _priority != _sentPriority;
+    internal bool HoldsCommandDraft => _message.Text.Length > 0 || _files.Count > 0 || _nextFiles.Count > 0 ||
+        _title != _model.Engine.Config.Publish.Title || _tags.Length > 0 || _priority != 3;
     internal bool IsSending => _sending;
     internal PublishDraft? Draft => HasDraft ? new(_message.Text, [.. _files, .. _nextFiles], _title, _tags, _priority, _topic) : null;
 
@@ -105,6 +107,21 @@ internal sealed class PublishWindow : PDWindow
         _send.IsEnabled = CanSend;
     }
 
+    internal void SetCommandDraft(PublishDraft draft)
+    {
+        (_topic, _title, _tags, _priority) = (draft.TopicId, draft.Title, draft.Tags, draft.Priority);
+        _titleEdited = _title != _model.Engine.Config.Publish.Title;
+        _message.Text = draft.Message;
+        _files.AddRange(draft.Files);
+        RefreshTopics();
+        Files();
+    }
+
+    internal void RefreshDefaultTitle()
+    {
+        if (!_titleEdited) RefreshTopics();
+    }
+
     /// <summary>For pictures.</summary>
     internal void Fill(string message) => _message.Text = message;
 
@@ -126,7 +143,7 @@ internal sealed class PublishWindow : PDWindow
     private void PickFiles()
     {
         var dialog = new OpenFileDialog { Multiselect = true, Title = "Files to send" };
-        if (FileWindow.Show(dialog, this)) AddFiles(dialog.FileNames);
+        if (FileWindow.Show(dialog, this, saves: false)) AddFiles(dialog.FileNames);
     }
 
     private void Files()
@@ -138,7 +155,8 @@ internal sealed class PublishWindow : PDWindow
         Update();
     }
 
-    private bool CanSend => !_sending && _topic is not null && (_files.Count > 0 || !string.IsNullOrWhiteSpace(_message.Text));
+    private bool CanSend => !_sending && _topic is { } topic && _model.Engine.Config.Topic(topic) is { Enabled: true }
+        && (_files.Count > 0 || !string.IsNullOrWhiteSpace(_message.Text));
 
     private void Update()
     {
@@ -163,7 +181,7 @@ internal sealed class PublishWindow : PDWindow
         var filesRemoved = 0;
         var textRemoved = false;
         SendOutcome r;
-        try { r = await _model.PublishAsync(topic, draft, null, files, draftTitle.Trim(), tags, priority, Sent); }
+        try { r = await _model.PublishAsync(topic, draft, null, files, draftTitle.Trim(), tags, priority, Sent, excludeDataFiles: true); }
         finally
         {
             _sending = false;

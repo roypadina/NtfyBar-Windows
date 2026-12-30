@@ -61,9 +61,20 @@ internal sealed class AppFixture : IDisposable
         Assert.True(Model.Engine.Start());
     }
 
+    private DirectoryInfo? _files;
+
+    public string FileToSend(string name)
+    {
+        _files ??= Directory.CreateTempSubdirectory("ntfybar-send-tests-");
+        var path = Path.Combine(_files.FullName, name);
+        File.WriteAllText(path, "Example file");
+        return path;
+    }
+
     public void Dispose()
     {
         Model.Dispose();
+        _files?.Delete(recursive: true);
         Directory.Delete(Store.Directory, recursive: true);
     }
 }

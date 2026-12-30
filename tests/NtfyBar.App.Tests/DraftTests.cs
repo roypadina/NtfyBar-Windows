@@ -17,7 +17,7 @@ public class DraftTests
     {
         using var app = new AppFixture();
         Assert.True(app.Model.StartEngine());
-        var file = MakeFile(app, "example.txt");
+        var file = app.FileToSend("example.txt");
         app.Model.ShowPublish([file]);
         var window = Visible<PublishWindow>();
         Find<TextBox>(window, "Message").Text = "A message to finish";
@@ -208,7 +208,7 @@ public class DraftTests
         else
         {
             var send = app.Model.PublishAsync(app.Config.Topics[0].Id, null, null,
-                [MakeFile(app, "first.txt"), MakeFile(app, "second.txt")]);
+                [app.FileToSend("first.txt"), app.FileToSend("second.txt")]);
             Until(() => server.WaitingForSecondFile, "a send to hold quit");
             app.Model.Quit();
             app.Model.EndSession();
@@ -228,7 +228,7 @@ public class DraftTests
         window.Close();
         Assert.False(window.IsVisible);
         Assert.Null(app.Model.BusyWith);
-        var file = MakeFile(app, "added.txt");
+        var file = app.FileToSend("added.txt");
         window.AddFiles([file]);
         var newTopic = new TopicConfig { ServerId = app.Config.Servers[0].Id, Topic = "example", Label = "Example" };
         Assert.Equal("", app.Model.Update(c =>
@@ -256,9 +256,9 @@ public class DraftTests
         using var server = new HoldSecondFile();
         using var app = new AppFixture(handler: server);
         Assert.True(app.Model.StartEngine());
-        var sent = MakeFile(app, "sent.txt");
-        var remaining = MakeFile(app, "remaining.txt");
-        var added = MakeFile(app, "added.txt");
+        var sent = app.FileToSend("sent.txt");
+        var remaining = app.FileToSend("remaining.txt");
+        var added = app.FileToSend("added.txt");
         app.Model.ShowPublish([sent, remaining]);
         var window = Visible<PublishWindow>();
         var message = Find<TextBox>(window, "Message");
@@ -286,9 +286,9 @@ public class DraftTests
         using var server = new HoldSecondFile();
         using var app = new AppFixture(handler: server);
         Assert.True(app.Model.StartEngine());
-        var remaining = MakeFile(app, "remaining.txt");
-        var added = MakeFile(app, "added.txt");
-        app.Model.ShowPublish([MakeFile(app, "sent.txt"), remaining]);
+        var remaining = app.FileToSend("remaining.txt");
+        var added = app.FileToSend("added.txt");
+        app.Model.ShowPublish([app.FileToSend("sent.txt"), remaining]);
         var window = Visible<PublishWindow>();
         Click(window, "Send");
         Until(() => server.WaitingForSecondFile, "second upload to start");
@@ -452,13 +452,6 @@ public class DraftTests
         var model = new AppModel(app.Store, NullLog.Instance, new FakePopups(), new MadeUpServer());
         Assert.True(model.StartEngine());
         return model;
-    }
-
-    private static string MakeFile(AppFixture app, string name)
-    {
-        var path = Path.Combine(app.Store.Directory, name);
-        File.WriteAllText(path, "Example file");
-        return path;
     }
 
     private sealed class HoldSecondFile : HttpMessageHandler

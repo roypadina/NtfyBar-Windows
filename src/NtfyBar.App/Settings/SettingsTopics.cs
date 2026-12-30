@@ -99,6 +99,9 @@ internal sealed partial class SettingsWindow
         var draft = edit.Draft;
         var shortcuts = new Dictionary<HotkeyAction, PDShortcut>();
         PDField name = null!, label = null!;
+        PDToggle read = null!, send = null!;
+        var permissionsChanged = Text("Command permissions turn off when the topic name or server changes.",
+            PDFont.Caption, PDColor.SecondaryInk, wrap: true);
         PDButton test = null!;
         PDPicker<Guid> server = null!;
         PDSaveBar bar = null!;
@@ -113,18 +116,26 @@ internal sealed partial class SettingsWindow
             test, new PDButton("Save", Save, "Save this topic (Enter)", PDButtonKind.Filled) { IsDefault = true });
         if (edit.Dirty) bar.Say("Not saved yet");
 
-        void EditName(string value) { draft.Topic = value; name.Problem = ""; Touch(); }
+
+        void EditName(string value) { draft.Topic = value; name.Problem = ""; Touch(); RefreshPermissions(); }
         void EditLabel(string value) { draft.Label = value; label.Problem = ""; Touch(); fillList(); }
         void RandomName() => name.Box.Text = TopicConfig.RandomName();
         void Touch() { edit.Dirty = true; bar.Say("Not saved yet"); }
         void Refresh() { Touch(); _pages.Refresh(); }
 
-        server = new PDPicker<Guid>("Server", Engine.Config.Servers.Select(s => (s.Id, Host(s))), draft.ServerId, value => { draft.ServerId = value; Touch(); });
+        server = new PDPicker<Guid>("Server", Engine.Config.Servers.Select(s => (s.Id, Host(s))), draft.ServerId,
+            value => { draft.ServerId = value; Touch(); RefreshPermissions(); });
+        read = new PDToggle("Commands may read its messages", false,
+            on => { draft.CommandsReadFor = on ? PermissionIdentity() : null; Touch(); RefreshPermissions(); });
+        send = new PDToggle("Commands may send to it", false,
+            on => { draft.CommandsSendFor = on ? PermissionIdentity() : null; Touch(); RefreshPermissions(); });
+        RefreshPermissions();
         var rules = edit.IsNew ? [] : RulesTouching(id).ToArray();
         var pane = new PDPane(
         [
             new PDGroup("Subscription", "Anyone who knows a topic name on a public server can read and send to it. Pick a long random one — and keep it out of screenshots.", null,
                 label, server, name, new PDToggle("Enabled", draft.Enabled, value => { draft.Enabled = value; Refresh(); }), TopicMute(id)),
+            new PDGroup("Command line", read, send, new PDBlock(permissionsChanged)),
             .. TopicPlanGroups(edit, Touch, Refresh, () => Ask(this, "Replace the five rows?",
                 "Priorities 3, 2 and 1 will use the Default row; 5 and 4 will use the Urgent row. Nothing is saved until you click Save.", "Replace")),
             draft.PopsUpSomewhere ? TopicPopup(draft, Touch, Refresh) : null,
@@ -142,6 +153,23 @@ internal sealed partial class SettingsWindow
                     n => $"{n} days", n => { draft.Retention = draft.Retention with { Days = n }; Touch(); }))
         ]);
         return Fill(pane, bottom: bar);
+
+        string? PermissionIdentity()
+        {
+            var normalized = draft.Copy();
+            normalized.Topic = normalized.Topic.Trim();
+            return Engine.Config.CommandIdentity(normalized);
+        }
+
+        void RefreshPermissions()
+        {
+            var identity = PermissionIdentity();
+            read.IsEnabled = send.IsEnabled = identity is not null;
+            read.On = identity is not null && draft.CommandsReadFor == identity;
+            send.On = identity is not null && draft.CommandsSendFor == identity;
+            permissionsChanged.Visibility = (draft.CommandsReadFor is not null && !read.On) ||
+                (draft.CommandsSendFor is not null && !send.On) ? Visibility.Visible : Visibility.Collapsed;
+        }
 
         void Save()
         {
@@ -186,12 +214,9 @@ internal sealed partial class SettingsWindow
                     shortcuts[conflict.Key.Action].Problem = words;
                     throw new IOException(words);
                 }
-                if (latest is null)
-                {
-                    merged.CommandsReadFor = null;
-                    merged.CommandsSendFor = null;
-                    c.Topics.Add(merged);
-                }
+                if (!c.CommandsMayRead(merged)) merged.CommandsReadFor = null;
+                if (!c.CommandsMaySend(merged)) merged.CommandsSendFor = null;
+                if (latest is null) c.Topics.Add(merged);
                 else
                 {
                     (merged.MutedUntil, merged.InPanel) = (latest.MutedUntil, latest.InPanel);

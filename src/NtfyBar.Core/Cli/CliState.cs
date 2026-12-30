@@ -164,7 +164,7 @@ public sealed record CliMessageQuery(IReadOnlyList<Guid> TopicIds, DateTimeOffse
 public sealed record CliMessage(Guid TopicId, string? Server, NtfyMessage Ntfy, bool Unread, bool Sent = false)
 {
     public static CliMessage FromRecent(RecentItem item) =>
-        new(item.TopicId, item.ServerAddress is { } stored ? ServerConfig.CommandAddressFor(stored) : null,
+        new(item.TopicId, item.CommandAddress,
             item.Ntfy, !item.Read, item.Sent);
 }
 
@@ -172,7 +172,7 @@ public abstract record CliWorkResult
 {
     private CliWorkResult() { }
     public sealed record Test(ConnectionResult Result) : CliWorkResult;
-    public sealed record Send(int Sent, bool Uncertain = false) : CliWorkResult;
+    public sealed record Send(int Sent, bool Uncertain = false, CliWorkRefusal? Reason = null) : CliWorkResult;
     public sealed record Compose(bool Opened) : CliWorkResult;
     public sealed record Messages(IReadOnlyList<CliMessage> Rows, bool More = false) : CliWorkResult;
     public sealed record Refused(CliWorkRefusal Reason) : CliWorkResult;

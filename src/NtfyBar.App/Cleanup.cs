@@ -12,7 +12,7 @@ internal static class Cleanup
         var result = 0;
         foreach (var remove in new Action[] { () => Shell.SetAutostart(false),
             () => RemoveSendTo(ConfigStore.DefaultDirectory, Shell.SendToShortcut),
-            PluginAppContainer.RemoveAll, ToastNotificationManagerCompat.Uninstall })
+            KitParts.RemoveCommandPath, PluginAppContainer.RemoveAll, ToastNotificationManagerCompat.Uninstall })
         {
             try { remove(); }
             catch (Exception e) when (e is not OutOfMemoryException) { result = 1; }

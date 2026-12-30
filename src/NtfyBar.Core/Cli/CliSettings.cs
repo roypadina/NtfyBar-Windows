@@ -6,6 +6,17 @@ namespace NtfyBar.Core;
 
 public static partial class Cli
 {
+    public static CliAnswer Failure(CliProblem problem, bool json) => CliOutput.Error(problem, json);
+
+    public static CliAnswer FinishSystem(CliOutcome.System change, JsonElement reported, CliCommand command, CliState state)
+    {
+        if (Equal(change.Value, reported)) return change.Reply;
+        var redactor = state.Redactor();
+        var failure = CliOutput.Error(new("failed", "The system didn't change this setting."), command.Json, redactor);
+        return CliOutput.Done(Value(new Dictionary<string, JsonElement> { ["system." + change.Key] = reported.Or(Null) }),
+            command.Json, redactor, exit: failure.Exit) with { Err = failure.Err };
+    }
+
     private static CliOutcome Settings(CliCommand command, string? input, CliState state, CliContext context)
     {
         var stored = CliCatalog.Settings;

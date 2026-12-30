@@ -70,18 +70,25 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
     private readonly ILog _log = log ?? NullLog.Instance;
 
     public Task<PublishResult> PublishTextAsync(ServerConfig server, string topic, string text, PublishOptions o, CancellationToken ct = default)
+        => PublishTextAsync(server, topic, text, o, ct, logFailure: true);
+
+    internal Task<PublishResult> PublishTextAsync(ServerConfig server, string topic, string text, PublishOptions o,
+        CancellationToken ct, bool logFailure)
     {
         if (Target(server, topic) is not { } baseUri) return Task.FromResult(new PublishResult(PublishStatus.InvalidTarget));
         var bytes = Encoding.UTF8.GetBytes(text);
         if (bytes.Length > MaxJsonTextBytes)
             // Explicit filename = always an attachment, byte-exact (the text path trims whitespace).
-            return PutAsync(server, baseUri, topic, new ByteArrayContent(bytes), "clip.txt", Preview(text), o, UploadTimeout, ct);
+            return PutAsync(server, baseUri, topic, new ByteArrayContent(bytes), "clip.txt", Preview(text), o, UploadTimeout, ct, logFailure: logFailure);
 
         return PublishAsync(server, topic, new PublishRequest(Guid.Empty, text, o.Title, o.Priority,
-            AllTags(o), CopyButton: bytes.Length <= MaxCopyActionBytes), ct);
+            AllTags(o), CopyButton: bytes.Length <= MaxCopyActionBytes), ct, logFailure);
     }
 
     public Task<PublishResult> PublishAsync(ServerConfig server, string topic, PublishRequest request, CancellationToken ct = default)
+        => PublishAsync(server, topic, request, ct, logFailure: true);
+
+    private Task<PublishResult> PublishAsync(ServerConfig server, string topic, PublishRequest request, CancellationToken ct, bool logFailure)
     {
         if (Target(server, topic) is not { } baseUri) return Task.FromResult(new PublishResult(PublishStatus.InvalidTarget));
         var options = new PublishOptions("", request.Title, request.Tags, request.Priority);
@@ -89,7 +96,7 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
         {
             if (file.Data.LongLength > MaxFileBytes) return Task.FromResult(new PublishResult(PublishStatus.TooLarge));
             return PutAsync(server, baseUri, topic, new ByteArrayContent(file.Data), file.Name, request.Message, options, UploadTimeout,
-                ct, request.Click, request.Delay);
+                ct, request.Click, request.Delay, logFailure);
         }
 
         var body = new Dictionary<string, object> { ["topic"] = topic, ["message"] = request.Message, ["priority"] = request.Priority };
@@ -101,8 +108,14 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
             body["actions"] = new[] { new Dictionary<string, string> { ["action"] = "copy", ["label"] = "Copy", ["value"] = request.Message } };
         var content = new StringContent(JsonSerializer.Serialize(body, Json.Compact), Encoding.UTF8, "application/json");
         var post = new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri.AbsoluteUri.TrimEnd('/') + "/")) { Content = content };
-        return SendAsync(server, post, topic, request.Title, request.Message, AllTags(options), request.Delay is not null, TextTimeout, ct);
+        return SendAsync(server, post, topic, request.Title, request.Message, AllTags(options), request.Delay is not null, TextTimeout, ct, logFailure);
     }
+
+    internal Task<PublishResult> PublishCommandFileAsync(ServerConfig server, string topic, Stream file, string name,
+        PublishOptions options, CancellationToken ct) =>
+        Target(server, topic) is { } uri
+            ? PutAsync(server, uri, topic, new StreamContent(file), name, name, options, UploadTimeout, ct, logFailure: false)
+            : Task.FromResult(new PublishResult(PublishStatus.InvalidTarget));
 
     /// <summary>An in-memory file, e.g. a clipboard image as <c>clip.png</c>.</summary>
     public Task<PublishResult> PublishBytesAsync(ServerConfig server, string topic, byte[] data, string fileName, PublishOptions o, CancellationToken ct = default)
@@ -120,10 +133,10 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
         => PublishFilesAsync(server, topic, paths, o, ct, null);
 
     internal async Task<IReadOnlyList<PublishResult>> PublishFilesAsync(ServerConfig server, string topic, IReadOnlyList<string> paths,
-        PublishOptions o, CancellationToken ct, Action? onSent)
+        PublishOptions o, CancellationToken ct, Action? onSent, Func<string, FileStream?>? open = null)
     {
         if (Target(server, topic) is not { } baseUri) return [new PublishResult(PublishStatus.InvalidTarget)];
-        if (CheckFiles(paths) is { } refused) return [refused];
+        if (open is null && CheckFiles(paths) is { } refused) return [refused];
 
         var results = new List<PublishResult>();
         foreach (var path in paths)
@@ -131,7 +144,12 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
             PublishResult r;
             try
             {
-                await using var file = File.OpenRead(path);
+                await using var file = open is null ? File.OpenRead(path) : open(path);
+                if (file is null)
+                {
+                    results.Add(new(PublishStatus.FileError));
+                    break;
+                }
                 var name = Path.GetFileName(path);
                 r = await PutAsync(server, baseUri, topic, new StreamContent(file), name, name, o, UploadTimeout, ct);
             }
@@ -180,7 +198,7 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
     private static Uri? Target(ServerConfig server, string topic) => TopicConfig.IsValidTopicName(topic) ? server.BaseUri : null;
 
     private Task<PublishResult> PutAsync(ServerConfig server, Uri baseUri, string topic, HttpContent body, string fileName, string message,
-        PublishOptions o, TimeSpan timeout, CancellationToken ct, string? click = null, int? delay = null)
+        PublishOptions o, TimeSpan timeout, CancellationToken ct, string? click = null, int? delay = null, bool logFailure = true)
     {
         var query = new List<(string Key, string Value)> { ("filename", fileName) };
         if (!string.IsNullOrEmpty(o.Title)) query.Add(("title", o.Title));
@@ -192,11 +210,11 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
         body.Headers.ContentType ??= new MediaTypeHeaderValue("application/octet-stream");
         var request = new HttpRequestMessage(HttpMethod.Put, new Uri(url)) { Content = body };
         request.Headers.TryAddWithoutValidation("X-Priority", o.Priority.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        return SendAsync(server, request, topic, o.Title, message, AllTags(o), delay is not null, timeout, ct);
+        return SendAsync(server, request, topic, o.Title, message, AllTags(o), delay is not null, timeout, ct, logFailure);
     }
 
     private async Task<PublishResult> SendAsync(ServerConfig server, HttpRequestMessage request, string topic,
-        string? title, string text, IReadOnlyList<string> tags, bool scheduled, TimeSpan timeout, CancellationToken ct)
+        string? title, string text, IReadOnlyList<string> tags, bool scheduled, TimeSpan timeout, CancellationToken ct, bool logFailure)
     {
         using var _ = request;
         if (server.Auth.HeaderValue is { } auth) request.Headers.TryAddWithoutValidation("Authorization", auth);
@@ -214,7 +232,7 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
             arrived = response.IsSuccessStatusCode ? true : (int)response.StatusCode < 500 ? false : null;
             if (!response.IsSuccessStatusCode)
             {
-                _log.Warn($"publish failed: HTTP {status}");
+                if (logFailure) _log.Warn($"publish failed: HTTP {status}");
                 return new PublishResult(status switch
                 {
                     401 or 403 => PublishStatus.NotAllowed,
@@ -227,20 +245,20 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
             catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException or InvalidOperationException)
             {
                 // A successful status confirms delivery even when the response body can't be read.
-                _log.Warn($"publish acknowledgement body unreadable ({ex.GetType().Name})");
+                if (logFailure) _log.Warn($"publish acknowledgement body unreadable ({ex.GetType().Name})");
             }
-            _log.Info("published message");
+            if (logFailure) _log.Info("published message");
             return new PublishResult(PublishStatus.Sent, id, status);
         }
         catch (HttpRequestException e)
         {
-            _log.Warn($"publish failed: {e.HttpRequestError}");
+            if (logFailure) _log.Warn($"publish failed: {e.HttpRequestError}");
             return new PublishResult(PublishStatus.Unreachable);
         }
         catch (OperationCanceledException)
         {
             if (ct.IsCancellationRequested) return new PublishResult(PublishStatus.Canceled);
-            _log.Warn("publish timed out");
+            if (logFailure) _log.Warn("publish timed out");
             return new PublishResult(PublishStatus.Unreachable);
         }
         finally

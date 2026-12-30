@@ -55,19 +55,20 @@ public static partial class Cli
         CliAnswer Done(JsonElement value, int exit = 0) => CliOutput.Done(value, json, redactor, exit: exit);
         CliAnswer Refuse(string code, string message) => CliOutput.Error(new(code, message), json, redactor);
 
+        CliAnswer Refused(CliWorkRefusal reason) => reason switch
+        {
+            CliWorkRefusal.Busy => Refuse("busy", "NtfyBar is busy. Try again."),
+            CliWorkRefusal.InvalidFiles => Refuse("invalid", "Use readable files outside NtfyBar's data folder."),
+            CliWorkRefusal.RateLimited => Refuse("failed", "You can send up to 10 messages a minute. Try again later."),
+            CliWorkRefusal.TopicChanged => Refuse("protected", "The topic or its permission changed. Check Settings › Topics."),
+            CliWorkRefusal.QuietHours => Refuse("protected", "Quiet hours changed. Check Settings › General."),
+            CliWorkRefusal.PublishBusy => Refuse("busy", "Publish already has a draft or is sending. Finish it first."),
+            _ => Refuse("failed", "The command failed.")
+        };
+
         switch (work, result)
         {
-            case (_, CliWorkResult.Refused(var reason)):
-                return reason switch
-                {
-                    CliWorkRefusal.Busy => Refuse("busy", "NtfyBar is busy. Try again."),
-                    CliWorkRefusal.InvalidFiles => Refuse("invalid", "Use readable files outside NtfyBar's data folder."),
-                    CliWorkRefusal.RateLimited => Refuse("failed", "You can send up to 10 messages a minute. Try again later."),
-                    CliWorkRefusal.TopicChanged => Refuse("protected", "The topic or its permission changed. Check Settings › Topics."),
-                    CliWorkRefusal.QuietHours => Refuse("protected", "Quiet hours changed. Check Settings › General."),
-                    CliWorkRefusal.PublishBusy => Refuse("busy", "Publish already has a draft or is sending. Finish it first."),
-                    _ => Refuse("failed", "The command failed.")
-                };
+            case (_, CliWorkResult.Refused(var reason)): return Refused(reason);
             case (CliWork.Test, CliWorkResult.Test(var tested)):
                 var label = tested.Check switch
                 {
@@ -76,12 +77,13 @@ public static partial class Cli
                     ConnectionCheck.Redirected => "redirected", ConnectionCheck.InvalidUrl => "not-an-address", _ => "error"
                 };
                 return Done(Value(new { ok = label == "ok", result = label }), label == "ok" ? 0 : 1);
-            case (CliWork.Send(var request), CliWorkResult.Send(var sent, var uncertain)):
+            case (CliWork.Send(var request), CliWorkResult.Send(var sent, var uncertain, var reason)):
                 var count = Math.Clamp(sent, 0, request.Count);
                 var topic = request.TopicId is { } id ? state.Config.Topic(id) : null;
-                return Done(Value(new { sent = count, of = request.Count, uncertain,
+                var sentAnswer = Done(Value(new { sent = count, of = request.Count, uncertain,
                     topic = request.TopicId is { } topicId ? Id(topicId) : null, label = topic?.Label }),
-                    count == request.Count && !uncertain ? 0 : 1);
+                    count == request.Count && !uncertain && reason is null ? 0 : 1);
+                return reason is { } why && sentAnswer.Out.Length > 0 ? sentAnswer with { Err = Refused(why).Err } : sentAnswer;
             case (CliWork.Compose(var request), CliWorkResult.Compose(var opened)):
                 if (!opened) return Refuse("busy", "Publish already has a draft or is sending. Finish it first.");
                 var value = Value(new { opened = true });

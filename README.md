@@ -47,7 +47,26 @@ Click the bell by the clock to open the panel. It may be behind the tray overflo
 
 Use **Publish** to pick an enabled topic and write a message or attach files. Add or drop files onto the window, then click **Send** or press **Ctrl+Enter**. The text goes first, followed by one message per file. If a send only partly succeeds, Publish keeps the unsent parts for retry. A message you have not sent is still there after you close the window, quit or update.
 
-In Explorer, select files and choose **Show more options > Send to > NtfyBar** after enabling the entry in General. In PowerShell, from the app folder, use `.\NtfyBar.exe --send "notes.txt" "photo.png"`. Both open Publish with the files filled in, and nothing goes out before you click **Send**. To send at once, name the topic by its label or name before the files: `.\NtfyBar.exe --topic "Notes" --send "notes.txt"`. If no single enabled topic has that name, Publish opens instead. `NtfyBar.exe` prints no text, and PowerShell does not wait for it. `Start-Process -Wait` waits until the running NtfyBar has taken the files, not until they are sent; if NtfyBar was not running, it waits until you quit NtfyBar. Zip folders first. Each send can include up to 20 files of up to 100 MiB each, subject to the server's limits.
+In Explorer, select files and choose **Show more options › Send to › NtfyBar** after enabling it in General. Publish opens with the files ready for review. Zip folders first. A send from Publish can include up to 20 files of up to 100 MiB each, subject to the server's limits.
+
+### Command line
+
+Open **Settings › General › Command line** to see whether `ntfybar` works in new terminals. An installed copy adds its `bin` folder to your user PATH on startup. You can also call `bin\ntfybar.exe` directly. Run `ntfybar --help` for the full list.
+
+```powershell
+ntfybar status --json
+ntfybar settings set bellOpens panel
+ntfybar topics mute Notes --for 2h
+ntfybar messages list --topic Notes --limit 10 --json
+ntfybar compose --topic Notes --text "Draft for review"
+ntfybar send --topic Notes --text "Build finished" -- "report.txt"
+```
+
+Use an ID, an ID prefix of at least four characters, or a label for a topic. Status and saved settings can be read with the app closed. Exit 0 means done, 1 means refused or failed, 2 means wrong usage, and 3 means the command needs the running app. Output goes to stdout and reasons go to stderr. Use `--json` for machine-readable results. To read from a file or standard input, use a UTF-8 file or `-` where supported. Supply tokens and passwords through the corresponding `--…-stdin` option.
+
+Only you can grant permission to read or send messages in **Settings › Topics › Command line**. In **Settings › General › Command line**, you can allow protected changes such as shortening history or silencing alerts. Only you can change a topic's private name, server or command, change a server's address, sign out, or remove topics and servers in Settings. Use **Settings › Rules** to enable rules with steps that run, open or send something and **Settings › Plugins** to install plugins or grant consent and permissions. Only you can turn on usage data, clear History, and press **Send** on a draft in Publish.
+
+`ntfybar --send "report.txt"` can start NtfyBar and open Publish. The older form `ntfybar --topic Notes --send "report.txt"` sends immediately only with permission for that topic. When it opens Publish for review, it returns exit 1. Commands cannot send folders or files in NtfyBar's data folder. A program that runs as you can still read and change NtfyBar's files itself.
 
 ## Files and privacy
 
@@ -65,7 +84,7 @@ The Windows and Mac apps use the same message format and can share message plans
 
 ## Uninstall
 
-Open **Windows Settings › Apps › Installed apps › NtfyBar › Uninstall**. Setup closes NtfyBar and removes its startup entry, Explorer Send to shortcut and notification registration. It also asks whether to delete everything NtfyBar has saved on this PC. **Yes** removes both NtfyBar folders above: settings, sign-ins, message history, plugins and logs. A file that another program has open goes at the next sign-in. **No** keeps them for a later installation. Files you received stay in your download folder either way.
+Open **Windows Settings › Apps › Installed apps › NtfyBar › Uninstall**. Setup closes NtfyBar and removes its startup entry, Explorer Send to shortcut, notification registration and command folder from PATH. It also asks whether to delete everything NtfyBar has saved on this PC. **Yes** removes both NtfyBar folders above: settings, sign-ins, message history, plugins and logs. A file that another program has open goes at the next sign-in. **No** keeps them for a later installation. Files you received stay in your download folder either way.
 
 ## Build, test and take pictures
 

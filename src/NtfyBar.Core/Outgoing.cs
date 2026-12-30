@@ -23,7 +23,7 @@ public static class CommandLine
 {
     /// <summary>Explorer Send To runs <c>NtfyBar.exe --send &lt;file&gt; …</c>.</summary>
     public const string Send = "--send";
-    /// <summary><c>--topic &lt;label or name&gt; --send &lt;file&gt; …</c> sends at once; without it Publish opens with the files.</summary>
+    /// <summary><c>--topic &lt;label or id&gt; --send &lt;file&gt; …</c> sends only with permission; without a topic Publish opens with the files.</summary>
     public const string Topic = "--topic";
 
     /// <summary>
@@ -38,7 +38,7 @@ public static class CommandLine
         if (i < 0) return null;
         return list.Skip(i + 1)
             .Where(a => !string.IsNullOrWhiteSpace(a))
-            .Select(Path.GetFullPath)
+            .Select(CliPaths.Absolute)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
     }

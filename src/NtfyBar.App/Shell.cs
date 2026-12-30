@@ -18,9 +18,6 @@ internal static class Shell
     internal static SignInStart SignIn => new("NtfyBar", ExePath, "--background");
     public static bool StartsWithWindows => SignIn.State == SignInState.On;
 
-    /// <summary>Also on while only Windows has it: a new config.json after a damaged one does not know what the old one said.</summary>
-    public static bool ShowsAutostart(AppConfig config) => config.LaunchAtLogin || StartsWithWindows;
-
     public static void FollowAutostart(bool configured)
     {
         var legacy = new SignInStart("NtfyBar", ExePath);

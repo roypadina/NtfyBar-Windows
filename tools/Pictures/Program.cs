@@ -150,7 +150,7 @@ internal static class Program
         var store = new ConfigStore(Path.Combine(Work, Guid.NewGuid().ToString("N")));
         var model = new AppModel(store, NullLog.Instance, new PicturePopups(), new MadeUpServer(answer), KitPictures.App(store.Directory)) { AskWindows = () => allowed };
         OpenModels.Add(model);
-        var c = new AppConfig { DownloadDir = @"C:\Users\Sam\Downloads\NtfyBar", Servers = [new ServerConfig { Url = "https://public-ntfy.example" }] };
+        var c = new AppConfig { DownloadDir = @"C:\Downloads\NtfyBar", Servers = [new ServerConfig { Url = "https://public-ntfy.example" }] };
         if (topics)
         {
             c.Servers = [new ServerConfig { Url = "https://ntfy.example", Auth = ServerAuth.WithBasic("sam", "made-up") }, new ServerConfig { Url = "https://public-ntfy.example" }];
@@ -183,7 +183,7 @@ internal static class Program
         var today = new DateTimeOffset(mac ? DateTime.Today.AddMinutes(54) : DateTime.Today.AddHours(19).AddMinutes(33));
         RecentItem Make(string id, int topic, double hoursAgo, string? title, string text, int priority = 3, bool read = false, ClipKind kind = ClipKind.Text, NtfyAttachment? file = null, Handling handling = Handling.Live, string? click = null, bool saved = false, string tag = "", bool markdown = false) =>
             new(new IncomingMessage(c.Topics[topic].ServerId, c.Topics[topic], new NtfyMessage { Id = id, Time = today.AddHours(-hoursAgo).ToUnixTimeSeconds(), Event = "message", Title = title, Message = text, Priority = priority, Attachment = file, Click = click, ContentType = markdown ? "text/markdown" : null, Tags = tag.Length > 0 ? [tag] : [] }, kind, handling, handling == Handling.Missed, today))
-            { Read = read || handling == Handling.OwnEcho, Path = saved ? @"C:\Users\Sam\Downloads\NtfyBar\" + file!.Name : null };
+            { Read = read || handling == Handling.OwnEcho, Path = saved ? @"C:\Downloads\NtfyBar\" + file!.Name : null };
         if (hebrew)
         {
             yield return Make("h1", 0, 0, null, "אפשר להביא חלב, לחם וביצים בדרך הביתה? תודה!");

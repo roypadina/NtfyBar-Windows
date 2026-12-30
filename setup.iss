@@ -9,4 +9,5 @@
 #define DataDir "{userappdata}\NtfyBar"
 #define LogDir "{localappdata}\NtfyBar"
 #define SettingsFiles "config.json;rules.json"
+#define FirstFolder "bin"
 #include "external\PadinaDesignSystem\windows\Setup\padina.iss"

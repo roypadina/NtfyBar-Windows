@@ -8,7 +8,6 @@ namespace NtfyBar.App;
 
 internal static class Program
 {
-    private const string InstanceName = "NtfyBar";
     private static readonly TimeSpan ToastPatience = TimeSpan.FromSeconds(3);
     private static DateTime _lastErrorToast = DateTime.MinValue;
 
@@ -20,19 +19,21 @@ internal static class Program
             var options = StartOptions.Read(args);
             if (options.Action == StartAction.PluginHost)
                 return PluginHost.Run(Console.OpenStandardInput(), Console.OpenStandardOutput());
-            return Run(options);
+            var home = CliProgram.Home(Environment.GetEnvironmentVariable(CliProgram.HomeVariable), debug: false);
+            return Run(options, home);
         }
-        catch (Exception e) when (e is ArgumentException or CryptographicException or IOException or TimeoutException or UnauthorizedAccessException)
+        catch (Exception e) when (e is ArgumentException or CryptographicException or IOException or TimeoutException or UnauthorizedAccessException or CliProblem)
         {
             return 1;
         }
     }
 
-    private static int Run(StartOptions options)
+    private static int Run(StartOptions options, string? home)
     {
         var ui = Dispatcher.CurrentDispatcher;
         var starts = new StartupQueue();
-        var messages = new StartMessage(Path.Combine(ConfigStore.DefaultDirectory, "StartRequests"));
+        var directory = home ?? ConfigStore.DefaultDirectory;
+        var messages = new StartMessage(Path.Combine(directory, "StartRequests"));
         var toast = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var toastStart = options.Action == StartAction.Toast;
         void Activated(string arguments)
@@ -43,7 +44,7 @@ internal static class Program
 
         // Windows may already be waiting for this process's COM factory. A second process can
         // receive the click that caused it to start, then pass the actual button arguments on.
-        if (toastStart) Toasts.Listen(Activated);
+        if (toastStart && home is null) Toasts.Listen(Activated);
 
         (SingleInstance? Instance, bool Accepted) Claim(StartRequest command, bool receiptRequired)
         {
@@ -53,7 +54,7 @@ internal static class Program
             try
             {
                 wire = messages.Prepare(command with { ReceiptId = receipt });
-                var instance = SingleInstance.Claim(InstanceName, wire, Receive);
+                var instance = SingleInstance.Claim(CliWindows.InstanceName(home), wire, Receive);
                 if (instance is null)
                 {
                     var accepted = receipt is not { } id || messages.WaitForReceipt(id, TimeSpan.FromSeconds(8));
@@ -107,19 +108,24 @@ internal static class Program
             using var retry = retried.Instance;
             if (retry is null) return retried.Accepted ? 0 : 1;
             messages.Sweep();
-            return RunOwner(retry, starts, request, toast.Task);
+            return RunOwner(retry, starts, request, toast.Task, directory, home is not null);
         }
-        if (options.Action == StartAction.Cleanup) return Cleanup.Run();
+        if (options.Action == StartAction.Cleanup) return home is null ? Cleanup.Run() : 1;
         if (options.Action == StartAction.Quit) return 0;
-        if (!toastStart) Toasts.Listen(Activated);
+        if (!toastStart && home is null) Toasts.Listen(Activated);
         messages.Sweep();
-        return RunOwner(first, starts, request, toast.Task);
+        return RunOwner(first, starts, request, toast.Task, directory, home is not null);
     }
 
-    private static int RunOwner(SingleInstance instance, StartupQueue starts, StartRequest request, Task<string> toast)
+    private static int RunOwner(SingleInstance instance, StartupQueue starts, StartRequest request, Task<string> toast,
+        string directory, bool testHome)
     {
-        var log = new FileLog(FileLog.DefaultDirectory);
-        Toasts.UseLog(log);
+        var log = new FileLog(testHome ? Path.Combine(directory, "logs") : FileLog.DefaultDirectory);
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        var ready = new TaskCompletionSource<AppModel>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var commands = OpenCommands();
+
+        if (!testHome) Toasts.UseLog(log);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Theme.Start(app);
         app.DispatcherUnhandledException += (_, e) =>
@@ -139,8 +145,9 @@ internal static class Program
             try
             {
                 var popups = new Popups((content, button) => model!.PerformPopup(content, button), () => model!.ShowHistory());
-                model = new AppModel(new ConfigStore(protector: new DpapiProtector(), log: log), log, popups);
+                model = new AppModel(new ConfigStore(directory, new DpapiProtector(), log), log, popups, testHome: testHome);
                 await model.Start(request.Options, instance.StopTaking);
+                ready.SetResult(model);
                 starts.Ready(model);
                 if (request.Options.Action == StartAction.Toast && !toast.IsCompleted)
                 {
@@ -161,6 +168,21 @@ internal static class Program
             model?.Dispose();
         };
         return app.Run();
+
+        CliPipeHost? OpenCommands()
+        {
+            try
+            {
+                return new CliPipeHost(CliWindows.PipeName(directory), (command, input, stop) =>
+                    dispatcher.InvokeAsync(() => ready.Task.Result.RunCommand(command, input, stop),
+                        DispatcherPriority.Normal, stop).Task.Unwrap(), () => ready.Task.IsCompletedSuccessfully);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                log.Warn($"command pipe could not start ({e.GetType().Name})");
+                return null;
+            }
+        }
     }
 
     /// <summary>A UI-thread exception: logged, at most one toast a minute, the app keeps running (never a dialog loop).</summary>

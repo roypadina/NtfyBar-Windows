@@ -41,7 +41,39 @@ internal sealed class KitParts : IDisposable
         calm.Tick += (_, _) => TryCard();
     }
 
+    private const string AutostartMigrated = "autostartMigrated", CommandPath = "commandPath";
+
+    internal bool IsPreview => preview;
     public KitApp App { get; }
+
+    internal void MigrateAutostart(bool configured)
+    {
+        if (store.Flag(AutostartMigrated) == true) return;
+        Shell.FollowAutostart(configured);
+        store.Set(AutostartMigrated, true);
+    }
+
+    internal void SetAutostart(bool on)
+    {
+        Shell.SetAutostart(on);
+        if (store.Flag(AutostartMigrated) != true) store.Set(AutostartMigrated, true);
+    }
+
+    internal void AddCommandPath()
+    {
+        if (UserPath.InstalledBin is not { } bin || store.Text(CommandPath) == bin ||
+            !File.Exists(Path.Combine(bin, "ntfybar.exe"))) return;
+        UserPath.Add(bin);
+        store.Set(CommandPath, bin);
+    }
+
+    internal static void RemoveCommandPath()
+    {
+        if (UserPath.InstalledBin is not { } bin) return;
+        UserPath.Remove(bin);
+        KitStore.For(AppFor(ConfigStore.DefaultDirectory)).Remove(CommandPath);
+    }
+
     internal static KitApp AppFor(string dataFolder) =>
         KitApp.From(typeof(KitParts).Assembly, "NtfyBar", Slug, Repository, dataFolder);
     public Updater Updater { get; }
@@ -70,8 +102,8 @@ internal sealed class KitParts : IDisposable
 
     public async Task Begin(StartOptions options, bool ranBefore)
     {
-        if (!preview)
-            Shell.RestoreSendTo(store, Shell.SendToShortcut, model.Log);
+        if (preview) return;
+        Shell.RestoreSendTo(store, Shell.SendToShortcut, model.Log);
         var now = DateTimeOffset.UtcNow;
         if (store.Date(Installed) is null) store.Set(Installed, now);
         if (!options.Quiet) updateWindow = new(Updater);

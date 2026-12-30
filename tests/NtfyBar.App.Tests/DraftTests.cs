@@ -241,9 +241,14 @@ public class DraftTests
         Assert.Same(window, Visible<PublishWindow>());
         Assert.Equal("A hidden draft", Find<TextBox>(window, "Message").Text);
         Assert.Contains("added.txt", Words(window));
-        Assert.Equal(newTopic.Id, window.Draft!.TopicId);
+        // Written for a topic that is off now: it waits for a choice and never moves to another one by itself.
+        Assert.Equal(app.Config.Topics[1].Id, window.Draft!.TopicId);
+        Assert.False(Find<Button>(window, "Send").IsEnabled);
         var picker = Find<ComboBox>(window, "Topic");
-        Assert.Equal([AppFixture.FirstLabel, "Example"], picker.Items.OfType<ComboBoxItem>().Select(i => (string)i.Content));
+        Assert.Equal(["Choose a topic", AppFixture.FirstLabel, "Example"], picker.Items.OfType<ComboBoxItem>().Select(i => (string)i.Content));
+        Select(window, "Topic", "Example");
+        Assert.Equal(newTopic.Id, window.Draft!.TopicId);
+        Assert.True(Find<Button>(window, "Send").IsEnabled);
         var closed = false;
         window.Closed += (_, _) => closed = true;
         app.Model.EndSession();

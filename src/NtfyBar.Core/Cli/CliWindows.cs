@@ -45,6 +45,15 @@ public static class CliWindows
             Marshal.GetLastPInvokeError() == pipeLocal;
     }
 
+    /// <summary>The app of this user. <c>CurrentUserOnly</c> compares with the caller's default owner instead, which is another one in
+    /// Git Bash and in a shell started as administrator.</summary>
+    internal static bool IsOurs(NamedPipeClientStream pipe)
+    {
+        using var user = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
+        return pipe.GetAccessControl().GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier owner &&
+            (owner == user.User || owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid));
+    }
+
     [DllImport("kernel32.dll", EntryPoint = "GetNamedPipeClientComputerNameW", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetNamedPipeClientComputerName(SafePipeHandle pipe, StringBuilder name, int size);

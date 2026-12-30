@@ -322,8 +322,9 @@ public static class CliPipeClient
         try
         {
             using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut,
-                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, System.Security.Principal.TokenImpersonationLevel.Identification);
+                PipeOptions.Asynchronous | (OperatingSystem.IsWindows() ? PipeOptions.None : PipeOptions.CurrentUserOnly), System.Security.Principal.TokenImpersonationLevel.Identification);
             await pipe.ConnectAsync(stop.Token).ConfigureAwait(false);
+            if (OperatingSystem.IsWindows() && !CliWindows.IsOurs(pipe)) return new(false);
             connected = true;
             // Learn which start owns the pipe before sending anything that might do work.
             var hello = JsonSerializer.Deserialize<CliWire.Hello>(await CliWire.Read(pipe, stop.Token).ConfigureAwait(false), CliWire.Json);

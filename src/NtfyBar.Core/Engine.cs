@@ -664,6 +664,7 @@ public sealed partial class Engine : IDisposable
                 (progress.Count > 0 ? $" ({progress.Count} of {total} went out)" : "")) { Progress = progress };
 
         if (png?.LongLength > Publisher.MaxFileBytes) return Failed(new PublishResult(PublishStatus.TooLarge));
+        if (files.Count > 0 && Publisher.CheckFiles(files) is { } refused) return Failed(refused);
         Func<string, FileStream?>? openFile = null;
         if (files.Count > 0 && excludeDataFiles)
         {
@@ -672,7 +673,6 @@ public sealed partial class Engine : IDisposable
             var data = CliPaths.Real(_store.Directory) ?? Path.GetFullPath(_store.Directory);
             openFile = path => CliPaths.OpenOutside(path, data);
         }
-        if (files.Count > 0 && openFile is null && Publisher.CheckFiles(files) is { } refused) return Failed(refused);
         if (Resolve(topicId, title, tags, priority) is not { } target) return Failed(new PublishResult(PublishStatus.InvalidTarget));
         PublishOptions Options() => target.Options with { Priority = Config.QuietHours.Cap(Math.Clamp(priority, 1, 5), _clock()) };
 

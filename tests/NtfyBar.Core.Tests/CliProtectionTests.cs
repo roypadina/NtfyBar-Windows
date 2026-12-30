@@ -234,6 +234,43 @@ public sealed class CliProtectionTests
             "a\u061c\u200b\u200e\u200f\u202e\u2060\u2069\ufeff\U000e0061\U000e0100b\u200c\u200d\ufe0f"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TopicLabelIsShortenedWhenCleanupRevealsTheName(bool json)
+    {
+        var state = Fixture();
+        state.Config.Topics[0].Topic = "private-topic";
+        state.Config.Topics[0].Label = "Example private-\u200btopic";
+        var answer = Assert.IsType<CliOutcome.Answer>(Run(json ? ["topics", "list", "--json"] : ["topics", "list"], state)).Value;
+
+        if (json)
+        {
+            using var document = JsonDocument.Parse(answer.Out);
+            Assert.Equal("Example pri…", document.RootElement[0].GetProperty("label").GetString());
+        }
+        else
+            Assert.Contains("label: Example pri…", answer.Out, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ErrorShortensTopicNameAfterCleanup(bool json)
+    {
+        var state = Fixture();
+        state.Config.Topics[0].Topic = "private-topic";
+        var answer = CliOutput.Error(new("invalid", "Example private-\u200btopic"), json, state.Redactor());
+
+        if (json)
+        {
+            using var document = JsonDocument.Parse(answer.Err);
+            Assert.Equal("Example pri…", document.RootElement.GetProperty("error").GetProperty("message").GetString());
+        }
+        else
+            Assert.Equal("ntfybar: Example pri…\n", answer.Err);
+    }
+
     [Fact]
     public void RedactionPreservesStructuralFieldsAndUsesOnlyAsciiFold()
     {
@@ -263,10 +300,10 @@ public sealed class CliProtectionTests
         topic.Label = "Card";
         topic.Enabled = false;
         topic.Popup.Card = new() { ProviderId = Plugin + ".card", Params = new() { ["future"] = Element("""[{"x":1.25}]""") } };
-        var rule = new Rule("Backup check")
+        var rule = new Rule("Back\u200bup check")
         {
             Extra = new() { ["foreignRule"] = Element("""{"nested":[1,2]}""") },
-            Conditions = [new("builtin.titleContains", new() { ["needle"] = Element("\"BACKUP failed\"") })
+            Conditions = [new("builtin.titleContains", new() { ["needle"] = Element(""" "BACK\u200bUP failed" """) })
             {
                 Extra = new() { ["foreignStep"] = Element("""{"example":true}""") }
             }],
@@ -277,7 +314,8 @@ public sealed class CliProtectionTests
         var shown = Assert.IsType<CliOutcome.Answer>(Run(["rules", "show", rule.Id.ToString(), "--json"], state)).Value;
         Assert.Contains("\"name\": \"… check\"", shown.Out, StringComparison.Ordinal);
         Assert.Contains("\"providerId\": \"builtin.notify\"", shown.Out, StringComparison.Ordinal);
-        Assert.DoesNotContain("BACKUP failed", shown.Out, StringComparison.Ordinal);
+        using var shownRule = JsonDocument.Parse(shown.Out);
+        Assert.Equal("needle", shownRule.RootElement.GetProperty("conditions")[0].GetProperty("hidden")[0].GetString());
         var same = Assert.IsType<CliOutcome.Answer>(Run(["rules", "replace", rule.Id.ToString(), "-", "--json"], state, shown.Out));
         Assert.Equal(0, same.Value.Exit);
         Assert.Equal(bytes, JsonSerializer.SerializeToUtf8Bytes(state.Rules, Json.ConfigOptions));

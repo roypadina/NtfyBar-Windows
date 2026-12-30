@@ -67,6 +67,36 @@ public class ClipTests
         Assert.False(guard.IsOwnEcho(server, Msg.Make(id: "id1"), "ntfybar-win"));
     }
 
+    [Theory]
+    [InlineData("ntfybar-win", null)]
+    [InlineData(null, "another-device")]
+    public void EchoGuardRequiresTagsToAgree(string? sentTag, string? otherTag)
+    {
+        var guard = new EchoGuard(() => Now);
+        var server = Guid.NewGuid();
+        guard.Begin(server, "example-topic", null, "hello", sentTag is null ? [] : [sentTag]);
+
+        Assert.False(guard.IsOwnEcho(server, Msg.Make(id: "theirs", tags: otherTag is null ? [] : [otherTag]), null));
+        Assert.True(guard.IsOwnEcho(server, Msg.Make(id: "ours", tags: sentTag is null ? [] : [sentTag]), null));
+    }
+
+    [Theory]
+    [InlineData(-3601, false)]
+    [InlineData(-3600, false)]
+    [InlineData(-3599, true)]
+    [InlineData(3599, true)]
+    [InlineData(3600, false)]
+    public void RecentSendCanMatchOnlyWithinAnHourOfTheMessage(int offset, bool expected)
+    {
+        var guard = new EchoGuard(() => Now);
+        var server = Guid.NewGuid();
+        guard.Begin(server, "example-topic", null, "hello", []);
+
+        Assert.Equal(expected, guard.IsOwnEcho(server, Msg.Make(id: "candidate", time: Now.ToUnixTimeSeconds() + offset), null));
+        if (!expected)
+            Assert.True(guard.IsOwnEcho(server, Msg.Make(id: "ours"), null));
+    }
+
     [Fact]
     public void EchoGuardMatchesFirstTagOnly()
     {

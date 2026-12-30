@@ -146,11 +146,15 @@ public sealed class EchoGuard
 
     /// <summary>The same words from another device carry its tag, not ours.</summary>
     private static bool SameTags(string[] ours, IReadOnlyList<string> theirs) =>
-        theirs.Count == 0 || ours.Length > 0 && ours.All(theirs.Select(t => Hash(t)).Contains);
+        ours.Length == 0 ? theirs.Count == 0 : ours.All(theirs.Select(t => Hash(t)).Contains);
 
     /// <summary>Just sent, or by the server's clock from the time of the send. The same words an hour later are a new message.</summary>
-    private bool SameTime(DateTimeOffset sent, DateTimeOffset message) => _clock() - sent < TimeSpan.FromMinutes(2)
-        || message - sent >= TimeSpan.FromMinutes(-2) && message - sent <= TimeSpan.FromMinutes(10);
+    private bool SameTime(DateTimeOffset sent, DateTimeOffset message)
+    {
+        var difference = message - sent;
+        return (_clock() - sent < TimeSpan.FromMinutes(2) && difference.Duration() < TimeSpan.FromHours(1))
+            || (difference >= TimeSpan.FromMinutes(-2) && difference <= TimeSpan.FromMinutes(10));
+    }
 
     private static SentMessage Known(SentMessage own, string id) => own with { Id = id, Words = null, Tags = [] };
 

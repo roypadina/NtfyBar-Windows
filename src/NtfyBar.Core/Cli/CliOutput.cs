@@ -243,7 +243,7 @@ internal static class CliOutput
     internal static CliAnswer Done(JsonElement value, bool json, CliRedactor? redactor = null,
         Func<JsonElement, string>? text = null, int exit = 0)
     {
-        var safe = redactor?.Value(value) ?? value;
+        var safe = redactor?.Value(value, multiline: json) ?? value;
         var output = json ? WriteJson(safe, true) : (text ?? Text)(safe);
         var answer = new CliAnswer(output.Length == 0 ? "" : output + "\n", Exit: exit);
         if (Encoding.UTF8.GetByteCount(answer.Out) > 4_000_000)
@@ -257,6 +257,7 @@ internal static class CliOutput
     internal static CliAnswer Error(CliProblem problem, bool json, CliRedactor? redactor = null)
     {
         var message = Clean(redactor?.Text(problem.Message) ?? problem.Message);
+        message = redactor?.Text(message) ?? message;
         var body = json ? WriteJson(CliJson.Value(new { error = new { code = problem.Code, message } }), false)
             : "ntfybar: " + message;
         return Encoding.UTF8.GetByteCount(body) > 1_000_000
@@ -285,7 +286,7 @@ internal sealed class CliRedactor
             keys.Any(key => Cli.AsciiLower(replacements[secret]).Contains(key, StringComparison.Ordinal)) ? "…" : replacements[secret])).ToArray();
     }
 
-    internal string Text(string value)
+    private string ReplaceTopics(string value)
     {
         if (_pairs.Length == 0) return value;
         var folded = Cli.AsciiLower(value);
@@ -310,6 +311,18 @@ internal sealed class CliRedactor
         return output.ToString();
     }
 
+    internal string Text(string value, bool multiline = true)
+    {
+        var redacted = ReplaceTopics(value);
+        if (_pairs.Length == 0) return redacted;
+
+        var cleaned = CliOutput.Clean(redacted, multiline);
+        if (cleaned == redacted) return redacted;
+        var shortened = ReplaceTopics(cleaned);
+        // Keep the original whitespace and formatting unless cleaning exposed a topic name.
+        return shortened == cleaned ? redacted : shortened;
+    }
+
     internal bool ChangesParam(JsonElement value) => value.ValueKind switch
     {
         JsonValueKind.Object => value.EnumerateObject().Any(p => Text(p.Name) != p.Name || ChangesParam(p.Value)),
@@ -331,24 +344,24 @@ internal sealed class CliRedactor
         return CliCatalog.StructuralSettings.Contains(parts.Length == 3 && parts[0] == "topics" ? parts[2] : key);
     }
 
-    internal JsonElement Value(JsonElement node, bool settingDescription = false)
+    internal JsonElement Value(JsonElement node, bool settingDescription = false, bool multiline = true)
     {
-        if (node.ValueKind == JsonValueKind.Array) return CliJson.Value(node.EnumerateArray().Select(item => Value(item)));
-        if (node.ValueKind == JsonValueKind.String) return CliJson.Value(Text(node.GetString()!));
+        if (node.ValueKind == JsonValueKind.Array) return CliJson.Value(node.EnumerateArray().Select(item => Value(item, multiline: multiline)));
+        if (node.ValueKind == JsonValueKind.String) return CliJson.Value(Text(node.GetString()!, multiline));
         if (node.ValueKind != JsonValueKind.Object) return node;
         var changeKey = node.Field("key").GetStringOrNull();
         return CliJson.Value(node.EnumerateObject().ToDictionary(p => p.Name, p =>
         {
             var (key, entry) = (p.Name, p.Value);
             if (key == "untrusted" || key == "params" && entry.ValueKind == JsonValueKind.Object)
-                return CliJson.MapText(entry, Text);
+                return CliJson.MapText(entry, text => Text(text, key == "untrusted" || multiline));
             if (Structural.Contains(key) || key == "allowed" && entry.ValueKind == JsonValueKind.Array
                 || settingDescription && key is "default" or "value"
                 || key is "old" or "new" && changeKey is not null && (Structural.Contains(changeKey) || StructuralSetting(changeKey)))
                 return entry;
             return StructuralSetting(key)
-                ? entry.ValueKind == JsonValueKind.Object ? Value(entry, settingDescription: true) : entry
-                : Value(entry);
+                ? entry.ValueKind == JsonValueKind.Object ? Value(entry, settingDescription: true, multiline: multiline) : entry
+                : Value(entry, multiline: multiline);
         }));
     }
 }

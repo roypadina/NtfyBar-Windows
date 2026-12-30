@@ -214,10 +214,10 @@ public class PublisherTests
     [InlineData("work", false)]
     [InlineData("ntfybar-win,work", true)]
     [InlineData("work,ntfybar-win,added", true)]
-    [InlineData("", true)]
+    [InlineData("", false)]
     public async Task SameWordsWithAnotherDevicesTagAreNotOurs(string tags, bool ours)
     {
-        var echo = new EchoGuard();
+        var echo = new EchoGuard(() => CoreCases.Now);
         bool? taken = null;
         var client = new HttpClient(new FakeHandler(_ =>
         {

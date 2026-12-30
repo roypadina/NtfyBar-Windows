@@ -157,7 +157,7 @@ public class ReviewRegressionTests
     {
         var server = new ServerConfig { Id = Guid.Empty, Url = "https://relay.example" };
         using var client = new HttpClient(new FakeHandler(_ => FakeHandler.Status(200, "")));
-        var guard = new EchoGuard();
+        var guard = new EchoGuard(() => CoreCases.Now);
         var publisher = new Publisher(client, guard);
         Assert.True((await publisher.PublishAsync(server, "example-topic", new(Guid.NewGuid(), "hello"))).Ok);
         var message = NtfyMessage.Parse(Msg.Line("echo", CoreCases.T, message: "hello"))!;

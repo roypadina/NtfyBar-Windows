@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Untagged messages no longer disappear when they match a tagged message you just sent.
+- Old cached messages no longer get mistaken for a message you just sent with the same text.
+- Command output shortens private topic names even when invisible characters hide them in labels or text.
+
 ## [1.17.1] - 2026-12-30
 
 The first public version, a beta. NtfyBar shows the messages of your ntfy topics by the clock on Windows. Scripts and servers send them with one HTTP request. Each topic decides what happens: a notification, a pop-up that stays until you act, a copy to the clipboard, a saved file, a command, or nothing.

@@ -113,7 +113,8 @@ internal static class CliPaths
                 return folder.Equals(real, Comparison) || Within(folder, real);
             })) return null;
 
-            for (var current = folder; Path.GetDirectoryName(current) is { } parent; current = parent)
+            // Only what lies below the profile or the drive: where the profile itself is says nothing about the folder.
+            for (var current = folder; !current.Equals(home, Comparison) && Path.GetDirectoryName(current) is { } parent; current = parent)
                 if (Path.GetFileName(current).StartsWith('.') ||
                     (File.GetAttributes(current) & (FileAttributes.Hidden | FileAttributes.System)) != 0) return null;
             return folder;

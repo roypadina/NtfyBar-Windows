@@ -10,6 +10,16 @@ public abstract class ExtensibleConfig
     public Dictionary<string, JsonElement>? Extra { get; set; }
 }
 
+public sealed class CommandLineSettings : ExtensibleConfig
+{
+    public bool AllowProtected { get; set; }
+
+    internal static CommandLineSettings FromJson(JsonElement o) => new()
+    {
+        AllowProtected = o.Get("allowProtected", false), Extra = o.Unknown("allowProtected"),
+    };
+}
+
 public enum AlertShow { Nothing, Notification, Popup, Both }
 public enum PopupLevel { Floating, OverFullScreen }
 public enum PopupPosition { TopCenter, TopRight }
@@ -82,6 +92,8 @@ public sealed class PopupStyle : ExtensibleConfig
     public bool ShowOpen { get; set; } = true;
     public PluginCard? Card { get; set; }
 
+    internal PopupStyle CopyForCli() => (PopupStyle)MemberwiseClone();
+
     /// <summary>The Windows default when creating a topic. Legacy records without a position still decode at the top.</summary>
     public static PopupStyle ForNewTopic() => new() { Position = PopupSettings.DefaultPosition };
 
@@ -137,6 +149,8 @@ public sealed class QuietHours : ExtensibleConfig
     public string End { get; set; } = "09:00";
     public int MaxPriority { get; set; } = 4;
 
+    internal QuietHours CopyForCli() => (QuietHours)MemberwiseClone();
+
     public int Cap(int priority, DateTimeOffset at, TimeZoneInfo? zone = null) =>
         Enabled && Contains(at, zone) ? Math.Min(priority, Math.Clamp(MaxPriority, 1, 5)) : priority;
 
@@ -154,7 +168,8 @@ public sealed class QuietHours : ExtensibleConfig
     {
         minutes = 0;
         var parts = value.Split(':');
-        if (parts.Length != 2 || !int.TryParse(parts[0], out var hour) || !int.TryParse(parts[1], out var minute)
+        if (parts.Length != 2 || !int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var hour)
+            || !int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var minute)
             || hour is < 0 or > 23 || minute is < 0 or > 59) return false;
         minutes = hour * 60 + minute;
         return true;
@@ -192,6 +207,13 @@ public sealed class PluginSettings : ExtensibleConfig
     public List<string> LocalFolders { get; set; } = [];
     public List<string> Marketplaces { get; set; } = [OfficialMarketplace];
     public Dictionary<string, string> InstalledFrom { get; set; } = [];
+
+    internal PluginSettings CopyForCli()
+    {
+        var copy = (PluginSettings)MemberwiseClone();
+        copy.DisabledIds = [.. DisabledIds];
+        return copy;
+    }
 
     internal static PluginSettings FromJson(JsonElement o) => new()
     {

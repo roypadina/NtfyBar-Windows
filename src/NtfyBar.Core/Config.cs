@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -12,16 +13,29 @@ namespace NtfyBar.Core;
 /// </summary>
 public sealed class AppConfig : ExtensibleConfig
 {
-    public List<ServerConfig> Servers { get; set; } = [new ServerConfig()];
+    public AppConfig() : this([new ServerConfig()], new PublishSettings()) { }
+
+    private AppConfig(List<ServerConfig> servers, PublishSettings publish) => (Servers, Publish) = (servers, publish);
+
+    public List<ServerConfig> Servers { get; set; }
     public List<TopicConfig> Topics { get; set; } = [];
-    public PublishSettings Publish { get; set; } = new();
+    public PublishSettings Publish { get; set; }
     /// <summary>Where received files go. Default <c>%USERPROFILE%\Downloads\NtfyBar</c>.</summary>
-    public string DownloadDir { get; set; } = DefaultDownloadDir;
+    [JsonIgnore]
+    public string DownloadDir
+    {
+        get => StoredDownloadDir ?? DefaultDownloadDir;
+        set => StoredDownloadDir = string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
+    [JsonInclude, JsonPropertyName("downloadDir")]
+    internal string? StoredDownloadDir { get; set; }
     /// <summary>Off until the user turns it on. A file without the key is from someone who had it on.</summary>
     public bool LaunchAtLogin { get; set; }
     public bool DidRegisterLoginItem { get; set; }
     public QuietHours QuietHours { get; set; } = new();
     public PluginSettings Plugins { get; set; } = new();
+    public CommandLineSettings Commands { get; set; } = new();
     public Dictionary<string, JsonElement> AlertStyles { get; set; } = [];
     public GroupRows GroupRows { get; set; }
     public BellOpens BellOpens { get; set; }
@@ -51,6 +65,28 @@ public sealed class AppConfig : ExtensibleConfig
 
     public ServerConfig? Server(Guid id) => Servers.FirstOrDefault(s => s.Id == id);
     public TopicConfig? Topic(Guid id) => Topics.FirstOrDefault(t => t.Id == id);
+
+    public string? CommandIdentity(TopicConfig topic) =>
+        TopicConfig.IsValidTopicName(topic.Topic) && Server(topic.ServerId)?.CommandAddress is { } address
+            ? Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(address + "\n" + topic.Topic))) : null;
+
+    public bool CommandsMayRead(TopicConfig topic) =>
+        topic.CommandsReadFor is { } identity && identity == CommandIdentity(topic);
+
+    public bool CommandsMaySend(TopicConfig topic) =>
+        topic.CommandsSendFor is { } identity && identity == CommandIdentity(topic);
+
+    internal AppConfig CopyForCli()
+    {
+        var copy = (AppConfig)MemberwiseClone();
+        copy.Servers = [.. Servers];
+        copy.Topics = [.. Topics];
+        copy.QuietHours = QuietHours.CopyForCli();
+        copy.Publish = Publish.CopyForCli();
+        copy.Plugins = Plugins.CopyForCli();
+        copy.AlertStyles = new(AlertStyles, StringComparer.Ordinal);
+        return copy;
+    }
 
     internal TopicConfig? EnabledTarget(Guid id) => Topic(id) is { Enabled: true } topic && TopicConfig.IsValidTopicName(topic.Topic)
         && Server(topic.ServerId) is { BaseUri: not null } server && server.Extra?.GetValueOrDefault("enabled").ValueKind != JsonValueKind.False
@@ -86,22 +122,21 @@ public sealed class AppConfig : ExtensibleConfig
         }, []);
         if (servers.Select(s => s.Id).Distinct().Count() != servers.Count || topics.Select(t => t.Id).Distinct().Count() != topics.Count)
             throw new JsonException("Server and topic ids must be unique");
-        return new AppConfig
+        return new AppConfig(servers, PublishSettings.FromJson(o.Field("publish")))
         {
-            Servers = servers,
             Topics = topics,
-            Publish = PublishSettings.FromJson(o.Field("publish")),
-            DownloadDir = string.IsNullOrWhiteSpace(dir) ? DefaultDownloadDir : dir,
+            DownloadDir = dir,
             LaunchAtLogin = o.Get("launchAtLogin", true),
             DidRegisterLoginItem = o.Get("didRegisterLoginItem", false),
             QuietHours = QuietHours.FromJson(o.Field("quietHours")),
             Plugins = PluginSettings.FromJson(o.Field("plugins")),
+            Commands = CommandLineSettings.FromJson(o.Field("commands")),
             AlertStyles = o.ReadMap("alertStyles", v => v.Clone()),
             GroupRows = o.GetEnum("groupRows", GroupRows.ClickToExpand),
             BellOpens = o.GetEnum("bellOpens", BellOpens.Panel),
             SchemaVersion = o.Get("schemaVersion", 1),
             Extra = o.Unknown("servers", "topics", "publish", "downloadDir", "launchAtLogin", "didRegisterLoginItem",
-                "quietHours", "plugins", "alertStyles", "groupRows", "bellOpens", "schemaVersion", "pausedUntil"),
+                "quietHours", "plugins", "commands", "alertStyles", "groupRows", "bellOpens", "schemaVersion", "pausedUntil"),
             PausedUntil = o.Get<DateTimeOffset?>("pausedUntil", null),
         };
     }
@@ -109,7 +144,9 @@ public sealed class AppConfig : ExtensibleConfig
 
 public sealed class ServerConfig : ExtensibleConfig
 {
-    public Guid Id { get; set; } = Guid.NewGuid();
+    public ServerConfig() : this(Guid.NewGuid()) { }
+    internal ServerConfig(Guid id) => Id = id;
+    public Guid Id { get; set; }
     public string Url { get; set; } = "https://ntfy.sh";
     public ServerAuth Auth { get; set; } = new();
 
@@ -120,6 +157,42 @@ public sealed class ServerConfig : ExtensibleConfig
     [JsonIgnore]
     public Uri? BaseUri => ValidatedUri(Url);
 
+    /// <summary>Address spelling used for CLI permissions and history identity.</summary>
+    [JsonIgnore]
+    public string? CommandAddress => CommandAddressFor(Url);
+
+    internal static string? CommandAddressFor(string text)
+    {
+        // Uri's normalized spelling adds a slash and drops an explicit default port.
+        // Keep the spelling Foundation used to bind existing command permissions.
+        var trimmed = text.Trim().TrimEnd('/');
+        var schemeEnd = trimmed.IndexOf("://", StringComparison.Ordinal);
+        if (schemeEnd < 0 || ValidatedUri(trimmed) is not { } uri) return null;
+        var authorityStart = schemeEnd + 3;
+        var pathStart = trimmed.IndexOf('/', authorityStart);
+        if (pathStart < 0) pathStart = trimmed.Length;
+        var authority = trimmed[authorityStart..pathStart];
+        if (authority.Length == 0 || authority.Any(c => c is '@' or '?' or '#' or '\\' || char.IsWhiteSpace(c))) return null;
+        var host = authority;
+        var colon = authority.IndexOf(':');
+        if (!authority.StartsWith('[') && colon >= 0) host = authority[..colon];
+        if (host.Any(c => !char.IsAscii(c))) authority = uri.IdnHost + authority[host.Length..];
+        var path = new StringBuilder();
+        var raw = trimmed.AsSpan(pathStart);
+        for (var i = 0; i < raw.Length;)
+        {
+            if (Rune.DecodeFromUtf16(raw[i..], out var scalar, out var consumed) != System.Buffers.OperationStatus.Done) return null;
+            var c = scalar.Value;
+            if (c < 128 && (char.IsAsciiLetterOrDigit((char)c) || "-._~!$&'()*+,;=:@/".Contains((char)c)
+                || c == '%' && i + 2 < raw.Length && char.IsAsciiHexDigit(raw[i + 1]) && char.IsAsciiHexDigit(raw[i + 2])))
+                path.Append((char)c);
+            else
+                path.Append(Uri.EscapeDataString(scalar.ToString()));
+            i += consumed;
+        }
+        return trimmed[..authorityStart] + authority + path;
+    }
+
     public static Uri? ValidatedUri(string? text)
     {
         var trimmed = (text ?? "").Trim().TrimEnd('/');
@@ -129,9 +202,10 @@ public sealed class ServerConfig : ExtensibleConfig
         return u;
     }
 
-    public static ServerConfig FromJson(JsonElement o) => new()
+    internal ServerConfig CopyForCli() => (ServerConfig)MemberwiseClone();
+
+    public static ServerConfig FromJson(JsonElement o) => new(o.Get<Guid?>("id", null) ?? Guid.NewGuid())
     {
-        Id = o.Get("id", Guid.NewGuid()),
         Url = o.Get("url", ""),
         Auth = ServerAuth.FromJson(o.Field("auth")),
         Extra = o.Unknown("id", "url", "auth"),
@@ -179,7 +253,9 @@ public sealed class ServerAuth : ExtensibleConfig
 
 public sealed partial class TopicConfig : ExtensibleConfig
 {
-    public Guid Id { get; set; } = Guid.NewGuid();
+    public TopicConfig() : this(Guid.NewGuid()) { }
+    internal TopicConfig(Guid id) => Id = id;
+    public Guid Id { get; set; }
     public Guid ServerId { get; set; }
     /// <summary>The raw topic name: a capability. Never log it.</summary>
     public string Topic { get; set; } = "";
@@ -208,6 +284,8 @@ public sealed partial class TopicConfig : ExtensibleConfig
     public string? RunLatestHotkey { get; set; }
     public string? SendClipboardHotkey { get; set; }
     public string? RunLatestCommand { get; set; }
+    public string? CommandsReadFor { get; set; }
+    public string? CommandsSendFor { get; set; }
     public bool InPanel { get; set; } = true;
 
     // Compatibility for the old Settings form. The five alert bands own the state.
@@ -264,6 +342,14 @@ public sealed partial class TopicConfig : ExtensibleConfig
 
     public TopicConfig Copy() => FromJson(JsonSerializer.SerializeToElement(this, Json.ConfigOptions));
 
+    internal TopicConfig CopyForCli()
+    {
+        var copy = (TopicConfig)MemberwiseClone();
+        copy.Alerts = new(Alerts, StringComparer.Ordinal);
+        copy.Popup = Popup.CopyForCli();
+        return copy;
+    }
+
     [JsonIgnore]
     public string DisplayLabel => Label.Length == 0 ? "Untitled topic" : Label;
 
@@ -294,9 +380,8 @@ public sealed partial class TopicConfig : ExtensibleConfig
                 bands.Remove(property.Name);
             }
         foreach (var priority in Priorities) bands.TryAdd(AlertBand.Key(priority), new());
-        return new TopicConfig
+        return new TopicConfig(o.Get<Guid?>("id", null) ?? Guid.NewGuid())
         {
-            Id = o.Get("id", Guid.NewGuid()),
             ServerId = o.Get("serverId", Guid.Empty),
             Topic = o.Get("topic", ""),
             Label = o.Get("label", ""),
@@ -309,9 +394,12 @@ public sealed partial class TopicConfig : ExtensibleConfig
             RunLatestHotkey = o.Get<string?>("runLatestHotkey", null),
             SendClipboardHotkey = o.Get<string?>("sendClipboardHotkey", null),
             RunLatestCommand = o.Get<string?>("runLatestCommand", null),
+            CommandsReadFor = o.Get<string?>("commandsReadFor", null),
+            CommandsSendFor = o.Get<string?>("commandsSendFor", null),
             Extra = o.Unknown("id", "serverId", "topic", "label", "enabled", "alerts", "popup", "command", "retention", "inPanel",
                 "copyLatestHotkey", "runLatestHotkey", "sendClipboardHotkey", "runLatestCommand", "copyToClipboard",
-                "downloadAttachments", "copyAttachment", "processMissed", "mutedUntil", "notify", "soundOverride"),
+                "downloadAttachments", "copyAttachment", "processMissed", "mutedUntil", "notify", "soundOverride",
+                "commandsReadFor", "commandsSendFor"),
             CopyToClipboard = o.Get("copyToClipboard", false),
             DownloadAttachments = o.Get("downloadAttachments", false),
             CopyAttachment = o.Get("copyAttachment", false),
@@ -332,6 +420,8 @@ public sealed class PublishSettings : ExtensibleConfig
     public string? Hotkey { get; set; }
     /// <summary>That shortcut when no topic could take it. The panel says so until the user answers.</summary>
     public string? UnplacedHotkey { get; set; }
+
+    internal PublishSettings CopyForCli() => (PublishSettings)MemberwiseClone();
 
     public static PublishSettings FromJson(JsonElement o)
     {

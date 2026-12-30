@@ -186,7 +186,12 @@ internal sealed partial class SettingsWindow
                     shortcuts[conflict.Key.Action].Problem = words;
                     throw new IOException(words);
                 }
-                if (latest is null) c.Topics.Add(merged);
+                if (latest is null)
+                {
+                    merged.CommandsReadFor = null;
+                    merged.CommandsSendFor = null;
+                    c.Topics.Add(merged);
+                }
                 else
                 {
                     (merged.MutedUntil, merged.InPanel) = (latest.MutedUntil, latest.InPanel);

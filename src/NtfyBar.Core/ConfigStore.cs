@@ -266,7 +266,7 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
         }
     }
 
-    private static JsonDocument ParseSettings(byte[] bytes)
+    internal static JsonDocument ParseSettings(byte[] bytes)
     {
         using var reader = new StreamReader(new MemoryStream(bytes), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
         return JsonDocument.Parse(reader.ReadToEnd());

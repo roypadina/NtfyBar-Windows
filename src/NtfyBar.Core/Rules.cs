@@ -7,11 +7,17 @@ using System.Text.RegularExpressions;
 
 namespace NtfyBar.Core;
 
-public sealed class RuleStep(string providerId = "", Dictionary<string, JsonElement>? parameters = null) : ExtensibleConfig
+public sealed class RuleStep : ExtensibleConfig
 {
-    public Guid Id { get; set; } = Guid.NewGuid();
-    public string ProviderId { get; set; } = providerId;
-    public Dictionary<string, JsonElement> Params { get; set; } = parameters ?? [];
+    public RuleStep(string providerId = "", Dictionary<string, JsonElement>? parameters = null)
+        : this(Guid.NewGuid(), providerId, parameters) { }
+
+    internal RuleStep(Guid id, string providerId, Dictionary<string, JsonElement>? parameters = null) =>
+        (Id, ProviderId, Params) = (id, providerId, parameters ?? []);
+
+    public Guid Id { get; set; }
+    public string ProviderId { get; set; }
+    public Dictionary<string, JsonElement> Params { get; set; }
 
     internal static RuleStep FromJson(JsonElement o) => new(o.Get("providerId", ""), ReadParams(o.Field("params")))
     {
@@ -28,10 +34,13 @@ public sealed class RuleStep(string providerId = "", Dictionary<string, JsonElem
 
 public enum MatchMode { All, Any }
 
-public sealed class Rule(string name = "Untitled rule") : ExtensibleConfig
+public sealed class Rule : ExtensibleConfig
 {
-    public Guid Id { get; set; } = Guid.NewGuid();
-    public string Name { get; set; } = name;
+    public Rule(string name = "Untitled rule") : this(Guid.NewGuid(), name) { }
+    internal Rule(Guid id, string name) => (Id, Name) = (id, name);
+
+    public Guid Id { get; set; }
+    public string Name { get; set; }
     private bool _enabled = true;
     private JsonElement? _invalidScope;
 
@@ -50,6 +59,8 @@ public sealed class Rule(string name = "Untitled rule") : ExtensibleConfig
     public List<RuleStep> Conditions { get; set; } = [];
     public List<RuleStep> Actions { get; set; } = [];
     public bool SkipTopicDefaults { get; set; }
+
+    internal Rule CopyForCli() => (Rule)MemberwiseClone();
 
     public static Rule FromJson(JsonElement o)
     {

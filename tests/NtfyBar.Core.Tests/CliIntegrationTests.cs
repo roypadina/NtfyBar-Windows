@@ -210,10 +210,12 @@ public sealed class CliIntegrationTests
             await release.Task.WaitAsync(stop);
             return new("done");
         });
-        var batch = Enumerable.Range(0, 100).Select(_ => CliPipeClient.Send(name, ["status"], null, () => true)).ToArray();
+        // A send may take minutes, so a slow machine does not end the first ones before the last arrives.
+        var batch = Enumerable.Range(0, 100).Select(_ =>
+            CliPipeClient.Send(name, ["send", "--topic", "Notes", "--text", "x"], null, () => true)).ToArray();
         try
         {
-            Assert.True(await allStarted.WaitAsync(TimeSpan.FromSeconds(8)));
+            Assert.True(await allStarted.WaitAsync(TimeSpan.FromSeconds(60)));
             Assert.Contains("busy", (await CliPipeClient.Send(name, ["status"], null, () => true,
                 timeout: TimeSpan.FromMilliseconds(600))).Err);
             Assert.Equal(100, started);

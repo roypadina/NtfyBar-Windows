@@ -32,6 +32,7 @@ jobs:
         run: dotnet test tests/NtfyBar.Core.Tests -c Release --no-build
 
       - name: Windows tests
+        if: ${{ !cancelled() }}  # also when a core test failed: one run then shows both
         timeout-minutes: 5
         run: dotnet test tests/NtfyBar.App.Tests -c Release --no-build
         env:

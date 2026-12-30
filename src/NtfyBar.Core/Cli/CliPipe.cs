@@ -81,6 +81,8 @@ public sealed class CliPipeHost : IDisposable
         _ready = ready ?? (() => true);
         var first = Create(first: true);
         _ = Serve(first, _closing.Token);
+        // Several commands at once: while one listener makes its next pipe, the others take the callers.
+        for (var i = 1; i < 4; i++) _ = Serve(null, _closing.Token);
 
         NamedPipeServerStream Create(bool first = false) => new(name, PipeDirection.InOut,
             NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte,

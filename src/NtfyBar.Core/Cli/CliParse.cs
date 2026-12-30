@@ -355,6 +355,6 @@ public static partial class Cli
             A program running as you can read and change NtfyBar's files itself.
             """,
         };
-        return new(Out: text + "\n");
+        return new(Out: text.ReplaceLineEndings("\n") + "\n");  // a checkout on Windows has its own line ends
     }
 }

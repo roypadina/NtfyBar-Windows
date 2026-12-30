@@ -7,7 +7,7 @@ function Assert-TestHome {
     $failure = 'REFUSED: NTFYBAR_HOME must be a made-up folder of this check.'
     if (-not $env:NTFYBAR_HOME -or -not [IO.Path]::IsPathFullyQualified($env:NTFYBAR_HOME)) { throw $failure }
     $fixtureHome = Get-Item -LiteralPath $env:NTFYBAR_HOME -ErrorAction SilentlyContinue
-    $root = Get-Item -LiteralPath ([IO.Path]::GetTempPath()) -ErrorAction SilentlyContinue
+    $root = Get-Item -LiteralPath ([IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath())) -ErrorAction SilentlyContinue
     if (-not $fixtureHome -or -not $root -or -not $fixtureHome.PSIsContainer -or $fixtureHome.Name -ne 'home' -or
         $fixtureHome.Parent.Name -notmatch '^ntfybar-agents-[0-9a-f]{32}$' -or $fixtureHome.Parent.Parent.FullName -ne $root.FullName -or
         $fixtureHome.FullName -ne $env:NTFYBAR_HOME) { throw $failure }

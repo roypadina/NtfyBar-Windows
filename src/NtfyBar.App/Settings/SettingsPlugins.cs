@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using Microsoft.Win32;
 using NtfyBar.Core;
 using PadinaDesign;
+using PadinaKit;
 using static PadinaDesign.PD;
 
 namespace NtfyBar.App;
@@ -145,7 +146,7 @@ internal sealed partial class SettingsWindow
                         new PDButton("Add Folder…", () =>
                         {
                             var picker = new OpenFolderDialog { Title = "Choose a folder with a plugin in it" };
-                            if (picker.ShowDialog(this) == true)
+                            if (FileWindow.Show(picker, this))
                                 Apply(() => manager.Change(p =>
                                 {
                                     if (!p.LocalFolders.Contains(picker.FolderName, StringComparer.OrdinalIgnoreCase))

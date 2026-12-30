@@ -5,6 +5,7 @@ using System.Windows.Media;
 using Microsoft.Win32;
 using NtfyBar.Core;
 using PadinaDesign;
+using PadinaKit;
 using static PadinaDesign.PD;
 
 namespace NtfyBar.App;
@@ -125,7 +126,7 @@ internal sealed class PublishWindow : PDWindow
     private void PickFiles()
     {
         var dialog = new OpenFileDialog { Multiselect = true, Title = "Files to send" };
-        if (dialog.ShowDialog(this) == true) AddFiles(dialog.FileNames);
+        if (FileWindow.Show(dialog, this)) AddFiles(dialog.FileNames);
     }
 
     private void Files()

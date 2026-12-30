@@ -275,7 +275,7 @@ internal sealed partial class SettingsWindow
     {
         var dialog = new OpenFolderDialog { Title = "Folder for received files" };
         if (Directory.Exists(Engine.Config.DownloadDir)) dialog.InitialDirectory = Engine.Config.DownloadDir;
-        if (dialog.ShowDialog(this) != true) return;
+        if (!FileWindow.Show(dialog, this, saves: true)) return;
         _model.Try(c => c.DownloadDir = dialog.FolderName);
         _pages.Refresh();
     }

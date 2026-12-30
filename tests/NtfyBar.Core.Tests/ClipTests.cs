@@ -97,6 +97,18 @@ public class ClipTests
             Assert.True(guard.IsOwnEcho(server, Msg.Make(id: "ours"), null));
     }
 
+    [Theory]
+    [InlineData("hello", "hello", new[] { "", " " }, new string[0])]
+    [InlineData("hello", "hello", new[] { "a, b" }, new[] { "a", "b" })]
+    [InlineData("one\\ntwo", "one\ntwo", new[] { "ntfybar-win" }, new[] { "ntfybar-win" })]
+    public void EchoGuardKnowsWhatTheServerMakesOfAMessage(string sent, string back, string[] tags, string[] tagsBack)
+    {
+        var guard = new EchoGuard(() => Now);
+        var server = Guid.NewGuid();
+        guard.Begin(server, "example-topic", null, sent, tags);
+        Assert.True(guard.IsOwnEcho(server, Msg.Make(id: "ours", message: back, tags: tagsBack), null));
+    }
+
     [Fact]
     public void EchoGuardMatchesFirstTagOnly()
     {

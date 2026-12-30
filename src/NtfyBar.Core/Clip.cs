@@ -92,7 +92,9 @@ public sealed class EchoGuard
         {
             Prune();
             if (_sent.Count >= Most) _sent.RemoveRange(0, _sent.Count - Most + 1);
-            var own = new SentMessage(_clock(), null, Words(server, topic, title, text), [.. tags.Select(t => Hash(t))]);
+            var own = new SentMessage(_clock(), null, Words(server, topic, title, text),
+                // As the server gives them back: split at commas, trimmed, no empty ones.
+                [.. tags.SelectMany(t => t.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Select(t => Hash(t))]);
             _sent.Add(own);
             Save();
             return own;
@@ -160,7 +162,7 @@ public sealed class EchoGuard
 
     // ntfy trims the message, so a clipboard text ending in "\n" must still match its echo.
     private static string Words(Guid server, string topic, string? title, string? text) =>
-        Hash($"{server}", topic, title?.Trim() ?? "", text?.Trim() ?? "");
+        Hash($"{server}", topic, title?.Trim() ?? "", text?.Replace("\\n", "\n").Trim() ?? "");  // it makes a line break of a written "\n"
 
     private static string Hash(params string[] parts) =>
         Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join('\u001f', parts))));

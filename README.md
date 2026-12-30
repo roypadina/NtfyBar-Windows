@@ -4,10 +4,15 @@ NtfyBar is a Windows tray app for [ntfy](https://ntfy.sh). Scripts and servers s
 
 ## Install and set up
 
-The first release is being prepared. The installer is unsigned for now. Windows may show “Windows protected your PC,”
-and Smart App Control may block it.
+This is a beta and the setup file is not signed yet. Windows may show “Windows protected your PC”. If you trust the
+download, choose **More info**, then **Run anyway**. Smart App Control can block the app completely. The SHA-256 of the
+file is in the release notes, and the source code is public. To check the download, run this in PowerShell and compare:
 
-1. When it is available, download and run `NtfyBar-Setup.exe` from [Releases](https://github.com/roypadina/NtfyBar-Windows/releases) on Windows 11. Setup installs for your account and includes the .NET runtime.
+```powershell
+(Get-FileHash "$HOME\Downloads\NtfyBar-Setup.exe").Hash.ToLower()
+```
+
+1. Download [**NtfyBar-Setup.exe**](https://github.com/roypadina/NtfyBar-Windows/releases/latest/download/NtfyBar-Setup.exe) and run it on 64-bit Windows 11. What is new is in the [release notes](https://github.com/roypadina/NtfyBar-Windows/releases/latest). Setup installs for your account, needs no administrator rights and includes the .NET runtime.
 2. Open NtfyBar from Start. In **Welcome**, enter the server address, sign-in if needed, and the name of a topic. On a public server, use a long random topic name and keep it private. A new topic shows notifications. **Settings › Topics** has the rest, such as **Copy the message to the clipboard** and **Download attachments**.
 3. Click **Connect** to check read access and save. If the server is unavailable, **Save Anyway** lets you keep the setup and try later. You can reopen Welcome from **About NtfyBar** or use **Add a Topic** in the empty panel.
 
@@ -108,6 +113,10 @@ To build a setup on Windows with PowerShell 7.2 or later:
 ```
 
 The **Windows app** workflow creates the setup and tests a signed update. For a release build, its `WINDOWS_UPDATE_PUBLIC_KEY` repository variable supplies the public verification key and the signing process runs separately.
+
+## Support
+
+[Support the project on Ko-fi](https://ko-fi.com/roypadina).
 
 ## License
 

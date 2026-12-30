@@ -50,6 +50,17 @@ public sealed class OutsideEditTests
         }
     }
 
+    /// <summary>The app looks at both files every second. That must never be why a script cannot write, or the app cannot read.</summary>
+    [Fact]
+    public void ReadingDoesNotGetInAWritersWay()
+    {
+        using var dir = new TempDir();
+        var path = dir.File("config.json");
+        File.WriteAllText(path, "{}");
+        using var writer = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.Read);
+        Assert.Equal("{}"u8.ToArray(), ConfigStore.ReadSettingsBytes(path));
+    }
+
     private static async Task Until(Func<bool> done)
     {
         for (var i = 0; i < 200 && !done(); i++) await Task.Delay(25);

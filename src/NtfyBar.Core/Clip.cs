@@ -55,82 +55,132 @@ public static class Clip
     }
 }
 
+/// <summary>One message that this PC sent. Hashes only: neither its words nor its topic are on disk.</summary>
+/// <param name="Id">Server, topic and message id, once the id is known.</param>
+/// <param name="Words">Until then: server, topic, title and text. Each tag is hashed on its own.</param>
+internal sealed record SentMessage(DateTimeOffset At, string? Id, string? Words, string[] Tags);
+
 /// <summary>
-/// Recognises our own publishes coming back on the stream: ids returned by our publishes (2-minute
-/// TTL) or a first tag equal to our device tag (covers a restart between publish and echo).
-/// Thread-safe.
+/// Recognises our own publishes coming back on the stream, also after a restart or a crash: by the id the server gave, by
+/// words, tags and time while the id is unknown, or by a first tag equal to our device tag. Thread-safe.
 /// </summary>
-public sealed class EchoGuard(Func<DateTimeOffset>? clock = null)
+public sealed class EchoGuard
 {
-    public static readonly TimeSpan Ttl = TimeSpan.FromMinutes(2);
+    /// <summary>An echo comes as late as the next connection, and a server keeps messages for hours or days.</summary>
+    public static readonly TimeSpan Keep = TimeSpan.FromDays(7);
+    private const int Most = 1000;
 
-    private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
+    private readonly Func<DateTimeOffset> _clock;
+    private readonly ConfigStore? _store;
+    private readonly ILog _log;
     private readonly object _gate = new();
-    private readonly Dictionary<(Guid Server, string Topic, string Id), DateTimeOffset> _ids = [];
-    private readonly Dictionary<long, (Guid Server, string Topic, string Title, string Text, string[] Tags, DateTimeOffset At)> _pending = [];
-    private long _sequence;
+    private readonly List<SentMessage> _sent = [];  // oldest first
+    private bool _loaded;
 
-    public void Register(string id) => Complete(null, Guid.Empty, "", id);
+    public EchoGuard(Func<DateTimeOffset>? clock = null, ConfigStore? store = null, ILog? log = null)
+    {
+        (_clock, _store, _log) = (clock ?? (() => DateTimeOffset.UtcNow), store, log ?? NullLog.Instance);
+        Prune();
+    }
 
-    internal long Begin(Guid server, string topic, string? title, string text, IEnumerable<string> tags)
+    internal int Count { get { lock (_gate) return _sent.Count; } }
+
+    /// <summary>Before the upload: the stream may bring it back before the answer is here, and the app may end in between.</summary>
+    internal SentMessage Begin(Guid server, string topic, string? title, string text, IEnumerable<string> tags)
     {
         lock (_gate)
         {
             Prune();
-            if (_pending.Count >= 1000) _pending.Remove(_pending.Keys.First());
-            var id = ++_sequence;
-            _pending[id] = (server, topic, title?.Trim() ?? "", text.Trim(), [.. tags], _clock());
-            return id;
+            if (_sent.Count >= Most) _sent.RemoveRange(0, _sent.Count - Most + 1);
+            var own = new SentMessage(_clock(), null, Words(server, topic, title, text), [.. tags.Select(t => Hash(t))]);
+            _sent.Add(own);
+            Save();
+            return own;
         }
     }
 
-    internal void Complete(long? pending, Guid server, string topic, string? id, bool sent = false)
+    /// <param name="arrived">False: the server refused it. Null: no answer, so it may have arrived all the same.</param>
+    internal void Complete(SentMessage own, Guid server, string topic, string? id, bool? arrived)
     {
         lock (_gate)
         {
-            Prune();
-            if (pending is { } ticket && (!sent || id is not null)) _pending.Remove(ticket);
-            if (id is null) return;
-            if (_ids.Count >= 1000) _ids.Remove(_ids.Keys.First());
-            _ids[(server, topic, id)] = _clock();
-        }
-    }
-
-    public bool IsOwnEcho(NtfyMessage m, string? deviceTag) => IsOwnEcho(Guid.Empty, m, deviceTag);
-
-    internal bool IsOwnEcho(Guid server, NtfyMessage m, string? deviceTag)
-    {
-        lock (_gate)
-        {
-            Prune();
-            var id = (server, m.Topic, m.Id);
-            if (_ids.Remove(id) || _ids.Remove((Guid.Empty, "", m.Id))) return true;
-            if (server == Guid.Empty)
+            var at = _sent.FindIndex(m => ReferenceEquals(m, own));  // -1: its echo came first.
+            if (id is not null)
             {
-                var any = _ids.Keys.FirstOrDefault(key => key.Id == m.Id);
-                if (any.Id is not null && _ids.Remove(any)) return true;
+                var known = Known(own, Hash($"{server}", topic, id));
+                // Its echo came first. If that took the entry of another send with the same words, ours stays for that one.
+                if (_sent.Exists(m => m.Id == known.Id)) return;
+                if (at < 0) at = _sent.FindIndex(m => m.Words == own.Words && m.Tags.SequenceEqual(own.Tags));
+                if (at < 0) _sent.Add(known);
+                else _sent[at] = known;
             }
-            var title = m.Title?.Trim() ?? "";
-            var text = m.Message?.Trim() ?? "";
-            var hit = _pending.FirstOrDefault(p => p.Value.Server == server && p.Value.Topic == m.Topic
-                && p.Value.Title == title && p.Value.Text == text
-                && (m.Tags.Count == 0 || p.Value.Tags.All(m.Tags.Contains)));  // The same words from another device carry its tag, not ours.
-            if (hit.Key != 0)
+            else if (at < 0 || arrived == true) return;
+            else if (arrived == false) _sent.RemoveAt(at);
+            else _sent[at] = own with { At = _clock() };
+            Save();
+        }
+    }
+
+    public bool IsOwnEcho(Guid server, NtfyMessage m, string? deviceTag)
+    {
+        lock (_gate)
+        {
+            Prune();
+            if (_sent.Count > 0)
             {
-                _pending.Remove(hit.Key);
-                return true;
+                // An id stays after its echo: when the app ends before History is on disk, the server sends the message again.
+                var id = Hash($"{server}", m.Topic, m.Id);
+                if (_sent.Exists(own => own.Id == id)) return true;
+                var words = Words(server, m.Topic, m.Title, m.Message);
+                var at = _sent.FindIndex(own => own.Words == words && SameTags(own.Tags, m.Tags) && SameTime(own.At, m.Date));
+                if (at >= 0)
+                {
+                    _sent[at] = Known(_sent[at], id);
+                    Save();
+                    return true;
+                }
             }
         }
         return !string.IsNullOrEmpty(deviceTag) && m.Tags.Count > 0 && m.Tags[0] == deviceTag;
     }
 
+    /// <summary>The same words from another device carry its tag, not ours.</summary>
+    private static bool SameTags(string[] ours, IReadOnlyList<string> theirs) =>
+        theirs.Count == 0 || ours.Length > 0 && ours.All(theirs.Select(t => Hash(t)).Contains);
+
+    /// <summary>Just sent, or by the server's clock from the time of the send. The same words an hour later are a new message.</summary>
+    private bool SameTime(DateTimeOffset sent, DateTimeOffset message) => _clock() - sent < TimeSpan.FromMinutes(2)
+        || message - sent >= TimeSpan.FromMinutes(-2) && message - sent <= TimeSpan.FromMinutes(10);
+
+    private static SentMessage Known(SentMessage own, string id) => own with { Id = id, Words = null, Tags = [] };
+
+    // ntfy trims the message, so a clipboard text ending in "\n" must still match its echo.
+    private static string Words(Guid server, string topic, string? title, string? text) =>
+        Hash($"{server}", topic, title?.Trim() ?? "", text?.Trim() ?? "");
+
+    private static string Hash(params string[] parts) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join('\u001f', parts))));
+
     private void Prune()
     {
-        var cutoff = _clock() - Ttl;
-        if (_ids.Count > 0 && _ids.First().Value <= cutoff)
-            foreach (var key in _ids.Where(p => p.Value <= cutoff).Select(p => p.Key).ToArray()) _ids.Remove(key);
-        if (_pending.Count > 0 && _pending.First().Value.At <= cutoff)
-            foreach (var key in _pending.Where(p => p.Value.At <= cutoff).Select(p => p.Key).ToArray()) _pending.Remove(key);
+        if (!_loaded && (_store is null ? [] : _store.LoadSent()) is { } kept)
+        {
+            _sent.InsertRange(0, kept);
+            _loaded = true;
+        }
+        var cutoff = _clock() - Keep;
+        _sent.RemoveAll(m => m.At <= cutoff);
+    }
+
+    /// <summary>A send goes out even when the disk is full: then only a restart in the wrong moment forgets it.</summary>
+    private void Save()
+    {
+        if (!_loaded) return;  // the file holds more than we know: read it first
+        try { _store?.SaveSent(_sent); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+        {
+            _log.Warn($"sent.dat could not be saved ({e.GetType().Name})");
+        }
     }
 }
 

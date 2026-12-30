@@ -68,8 +68,10 @@ never overwrite (`name (2).ext`); skip files over 100 MiB and text attachments o
 - Older catch-up messages are **missed**: list them and show one summary per topic if notifications
   are allowed. If the user enabled "process missed messages" for that topic, handle them as live.
 - **Own echo**: a receiver also gets what it sent. It is recognised by either
-  1. the message id returned by the publish request (remember ids for 2 minutes), or
-  2. the first tag being the receiver's own sender tag (covers a restart between publish and echo).
+  1. the message id returned by the publish request. Write down what is sent before the upload starts and keep it for a
+     week, so that a restart, a crash or a night offline does not turn it into a new message. While the id is unknown, the
+     same title and text, sent at the same time and with our tags, stand in for it, or
+  2. the first tag being the receiver's own sender tag (another device with the same tag counts as this one, so give each its own).
 
   An own echo is kept in history as read and triggers nothing.
 - **No loops by construction**: senders publish only on an explicit user action (button, hotkey,

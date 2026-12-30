@@ -40,6 +40,8 @@
 - Open starts only pictures, text, PDF, audio and video. Any other file is shown in its folder.
 - Files with the same name that arrive together are all kept.
 - A message you sent keeps the title you typed, and the same words from another device are not taken for yours.
+- What this PC sent stays its own after a restart, a crash or a night offline, also when a rule or a plugin sent it. Before, it could come back as a new message and run rules again.
+- A script can change `config.json` or `rules.json` at the moment NtfyBar reads it.
 - When a server sends NtfyBar to another address, the notice says so and opens Settings › Servers.
 - File Explorer's Send to entry comes back after reinstalling if you kept your data and had it turned on.
 - A saved sign-in is only used for the server it was saved for. After the address changes, Settings asks for it again.

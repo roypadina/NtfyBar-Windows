@@ -30,6 +30,8 @@ public sealed class PluginIntegrationTests
         Assert.Equal(PopupButtonStyle.Prominent, ack.Buttons[0].Style);
         Assert.Null(await app.Engine.PluginPopupAction(ack, "ack"));
         Assert.Equal("Got Disk full", Assert.Single(app.Published).Field("message").Text());
+        bool Ours(string id) => new EchoGuard(() => Now, app.Engine.Store).IsOwnEcho(app.Topic.ServerId, Msg.Make(id) with { Topic = app.Topic.Topic }, null);
+        Assert.True(Ours("published-1"), "after a restart too");
         var again = await app.Popup(Ack + ".show", item);
         Assert.Contains(new PopupContent.BadgeBlock("Already acknowledged"), again.Blocks);
         Assert.Null(await app.Engine.PluginPopupAction(ack, "forged"));
@@ -51,6 +53,7 @@ public sealed class PluginIntegrationTests
         Assert.Null(await app.Engine.PluginPopupAction(alert, "snooze"));
         var snooze = app.Published.Last();
         Assert.Equal("900s", snooze.Field("delay").Text());
+        Assert.False(Ours("published-2"), "a snoozed message is meant to come back and run rules");
         Assert.Equal(4, snooze.Field("priority").GetInt32());
         Assert.Contains("ntfybar-snoozed", snooze.Field("tags").EnumerateArray().Select(tag => tag.Text()));
         var back = await app.Popup(Alert + ".show", app.Message("a4", "94%", tags: ["ntfybar-snoozed"]), values);

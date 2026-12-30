@@ -87,6 +87,9 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
     /// <summary>The panel's messages, encrypted like the secrets: their text can be anything that was ever on a clipboard.</summary>
     public string RecentPath => Path.Combine(Directory, "recent.dat");
 
+    /// <summary>What this PC sent, to know it again when it comes back.</summary>
+    public string SentPath => Path.Combine(Directory, "sent.dat");
+
     public string DraftsPath => Path.Combine(Directory, "drafts.dat");
 
     public static string DefaultDirectory =>
@@ -271,7 +274,15 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
 
     internal static byte[]? ReadSettingsBytes(string path)
     {
-        try { return File.ReadAllBytes(path); }
+        try
+        {
+            // The app looks at both files every second, so it must not be why a script or an editor cannot write them. Half a file
+            // is not valid, and the next look gets the rest.
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var bytes = new MemoryStream();
+            file.CopyTo(bytes);
+            return bytes.ToArray();
+        }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return null; }
     }
 
@@ -382,6 +393,33 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
             _unreadableRecent = false;
         }
         WriteAtomic(RecentPath, protector is null ? bytes : protector.Protect(bytes), beforeCommit: beforeCommit);
+    }
+
+    /// <summary>Null: the file cannot be opened now, so ask again later. A damaged one counts as empty.</summary>
+    internal List<SentMessage>? LoadSent()
+    {
+        try
+        {
+            if (ReadSettingsBytes(SentPath) is not { } bytes) return [];
+            using var doc = JsonDocument.Parse(protector is null ? bytes : protector.Unprotect(bytes));
+            return ReadEntries<SentMessage>(doc.RootElement, m => m.At != default && m.Tags is not null && (m.Id is null) != (m.Words is null));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _log.Warn($"sent.dat could not be opened ({e.GetType().Name}); trying again later");
+            return null;
+        }
+        catch (Exception e) when (e is JsonException or CryptographicException or NotSupportedException)
+        {
+            _log.Warn($"sent.dat unreadable ({e.GetType().Name}); messages sent before this start may come back as new ones");
+            return [];
+        }
+    }
+
+    internal void SaveSent(IReadOnlyList<SentMessage> sent)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(sent, Json.Compact);
+        WriteAtomic(SentPath, protector is null ? bytes : protector.Protect(bytes));
     }
 
     public void SaveDrafts(Drafts drafts)

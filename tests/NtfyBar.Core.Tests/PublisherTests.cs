@@ -45,7 +45,7 @@ public class PublisherTests
         Assert.Equal(["ntfybar-win", "work"], json.GetProperty("tags").EnumerateArray().Select(t => t.GetString()));
         var action = Assert.Single(json.GetProperty("actions").EnumerateArray().ToList());
         Assert.Equal(("copy", "Copy", "hello\nworld"), (action.GetProperty("action").GetString(), action.GetProperty("label").GetString(), action.GetProperty("value").GetString()));
-        Assert.True(rig.Echo.IsOwnEcho(Msg.Make(id: "new-id"), deviceTag: null), "returned id registered as own echo");
+        Assert.True(rig.Echo.IsOwnEcho(Server.Id, Msg.Make(id: "new-id"), deviceTag: null), "returned id registered as own echo");
     }
 
     [Fact]

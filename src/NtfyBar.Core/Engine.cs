@@ -96,7 +96,7 @@ public sealed partial class Engine : IDisposable
         {
             Timeout = Timeout.InfiniteTimeSpan,  // the stream is long-lived; requests set their own deadlines
         };
-        _echo = new EchoGuard(_clock);
+        _echo = new EchoGuard(_clock, store, _log);
         _publisher = new Publisher(_http, _echo, _log);
         _downloader = new AttachmentDownloader(_http, _log);
     }
@@ -1161,7 +1161,7 @@ public sealed partial class Engine : IDisposable
 
     private static byte[]? ReadConfigBytes(string path)
     {
-        try { return File.ReadAllBytes(path); }
+        try { return ConfigStore.ReadSettingsBytes(path); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 

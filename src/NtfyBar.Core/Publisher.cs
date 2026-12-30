@@ -202,13 +202,16 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
         if (server.Auth.HeaderValue is { } auth) request.Headers.TryAddWithoutValidation("Authorization", auth);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(timeout);
-        long? ticket = scheduled ? null : echo.Begin(server.Id, topic, title, text, tags);
+        // A scheduled message is meant to come back and run rules (a snooze, for example).
+        var own = scheduled ? null : echo.Begin(server.Id, topic, title, text, tags);
         string? id = null;
-        var sent = false;
+        bool? arrived = null;
         try
         {
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
             var status = (int)response.StatusCode;
+            // A gateway can fail after the server took the message.
+            arrived = response.IsSuccessStatusCode ? true : (int)response.StatusCode < 500 ? false : null;
             if (!response.IsSuccessStatusCode)
             {
                 _log.Warn($"publish failed: HTTP {status}");
@@ -220,7 +223,6 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
                     _ => PublishStatus.HttpError,
                 }, HttpStatus: status);
             }
-            sent = true;
             try { id = ReadId(await response.Content.ReadAsStringAsync(cts.Token)); }
             catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException or InvalidOperationException)
             {
@@ -243,7 +245,7 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
         }
         finally
         {
-            if (ticket is not null) echo.Complete(ticket, server.Id, topic, id, sent);
+            if (own is not null) echo.Complete(own, server.Id, topic, id, arrived);
         }
     }
 

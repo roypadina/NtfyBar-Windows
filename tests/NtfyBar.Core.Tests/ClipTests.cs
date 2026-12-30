@@ -53,26 +53,27 @@ public class ClipTests
         Assert.Equal(expected, Clip.Decide(Msg.Make(time: Now.ToUnixTimeSeconds() - ageSec), catchUp, ownEcho, processMissed, Now));
 
     [Fact]
-    public void EchoGuardMatchesRegisteredIdOnceAndExpiresAfterTwoMinutes()
+    public void EchoGuardKnowsAnIdForAWeek()
     {
         var now = Now;
         var guard = new EchoGuard(() => now);
-        guard.Register("id1");
-        guard.Register("id2");
-        Assert.True(guard.IsOwnEcho(Msg.Make(id: "id1"), "ntfybar-win"));
-        Assert.False(guard.IsOwnEcho(Msg.Make(id: "id1"), "ntfybar-win"));  // consumed
-        Assert.False(guard.IsOwnEcho(Msg.Make(id: "other"), "ntfybar-win"));
-        now += TimeSpan.FromMinutes(2) + TimeSpan.FromSeconds(1);
-        Assert.False(guard.IsOwnEcho(Msg.Make(id: "id2"), "ntfybar-win"));
+        var server = Guid.NewGuid();
+        guard.Complete(guard.Begin(server, "example-topic", null, "sent", []), server, "example-topic", "id1", arrived: true);
+        Assert.True(guard.IsOwnEcho(server, Msg.Make(id: "id1"), "ntfybar-win"));
+        Assert.True(guard.IsOwnEcho(server, Msg.Make(id: "id1"), "ntfybar-win"));  // a server can send it again
+        Assert.False(guard.IsOwnEcho(server, Msg.Make(id: "other"), "ntfybar-win"));
+        Assert.False(guard.IsOwnEcho(Guid.NewGuid(), Msg.Make(id: "id1"), "ntfybar-win"));
+        now += TimeSpan.FromDays(7);
+        Assert.False(guard.IsOwnEcho(server, Msg.Make(id: "id1"), "ntfybar-win"));
     }
 
     [Fact]
     public void EchoGuardMatchesFirstTagOnly()
     {
         var guard = new EchoGuard();
-        Assert.True(guard.IsOwnEcho(Msg.Make(tags: ["ntfybar-win", "x"]), "ntfybar-win"));
-        Assert.False(guard.IsOwnEcho(Msg.Make(tags: ["ntfybar-mac", "ntfybar-win"]), "ntfybar-win"));
-        Assert.False(guard.IsOwnEcho(Msg.Make(), "ntfybar-win"));
-        Assert.False(guard.IsOwnEcho(Msg.Make(tags: [""]), ""));
+        Assert.True(guard.IsOwnEcho(Guid.Empty, Msg.Make(tags: ["ntfybar-win", "x"]), "ntfybar-win"));
+        Assert.False(guard.IsOwnEcho(Guid.Empty, Msg.Make(tags: ["ntfybar-mac", "ntfybar-win"]), "ntfybar-win"));
+        Assert.False(guard.IsOwnEcho(Guid.Empty, Msg.Make(), "ntfybar-win"));
+        Assert.False(guard.IsOwnEcho(Guid.Empty, Msg.Make(tags: [""]), ""));
     }
 }

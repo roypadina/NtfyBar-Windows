@@ -161,8 +161,8 @@ public class ReviewRegressionTests
         var publisher = new Publisher(client, guard);
         Assert.True((await publisher.PublishAsync(server, "example-topic", new(Guid.NewGuid(), "hello"))).Ok);
         var message = NtfyMessage.Parse(Msg.Line("echo", CoreCases.T, message: "hello"))!;
-        Assert.True(guard.IsOwnEcho(message, null));
-        Assert.False(guard.IsOwnEcho(message, null));
+        Assert.True(guard.IsOwnEcho(server.Id, message, null));
+        Assert.False(guard.IsOwnEcho(server.Id, message with { Id = "the same words again" }, null));
     }
 
     [Fact]

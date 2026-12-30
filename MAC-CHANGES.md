@@ -32,3 +32,5 @@ pin `external/NtfyBar` has passed one. States: `to do`, `done` and the commit he
 | Where the Mac went further: a typed title stays on a sent message, a test never names topics to an address that is not saved yet, a redirect has its own notice text, the same words from another device are not taken for our own, files with one name that arrive together are all kept, Open starts only harmless file types | `43526ab` | 2026-12-30 | done `fbb7005` |
 | Tests of the command line port | `c6fbdaa`, `7840c88` | 2026-12-30 | not for Windows: tests of the Mac app's own code |
 | What was sent from here is known again after a restart, a crash or a long time offline, also what rules and plugins sent | `bb31aa4`, `3b783bb`, `5b12c52`, `d4ab315` | 2026-12-30 | done `b3ad92c` |
+| The command `ntfybar`: status, settings, topics, servers, rules, mute, pause, plugins and messages, with permissions that only the user gives; `--send` is part of it | `aca0cdb`, `67bae27`, `5fc206c`, `3c22a8a`, `8d41cb1`, `0e2830f` | 2026-12-30 | done `9a4bb20` |
+| A message in Publish keeps its topic when that is switched off or removed | `b6b3b04` | 2026-12-30 | done `9a4bb20` |

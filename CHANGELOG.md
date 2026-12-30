@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The switch for anonymous usage data is on the first page of Welcome too, and stays in view on low screens. Nothing is sent before Welcome has been on the screen.
+
 ## [1.17.0] - 2026-12-30
 
 The first public version, a beta. NtfyBar shows the messages of your ntfy topics by the clock on Windows. Scripts and servers send them with one HTTP request. Each topic decides what happens: a notification, a pop-up that stays until you act, a copy to the clipboard, a saved file, a command, or nothing.

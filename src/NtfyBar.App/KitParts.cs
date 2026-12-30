@@ -120,7 +120,8 @@ internal sealed class KitParts : IDisposable
 
     public async Task Begin(StartOptions options, bool ranBefore)
     {
-        Usage.AwaitingWelcome = !ranBefore;
+        // Not ranBefore: topics can be there without Welcome (the command line after a silent install).
+        Usage.AwaitingWelcome = !WelcomeShown;
         if (preview) return;
         Shell.RestoreSendTo(store, Shell.SendToShortcut, model.Log);
         var now = DateTimeOffset.UtcNow;

@@ -92,7 +92,7 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
     public event Action? Changed;
 
     public AppModel(ConfigStore store, ILog log, IPopups popups, HttpMessageHandler? handler = null, KitApp? pictureApp = null,
-        ICommandRunner? commandRunner = null, bool testHome = false)
+        ICommandRunner? commandRunner = null)
     {
         (_store, Log) = (store, log);
         Engine = new Engine(store, log, handler, commandRunner: commandRunner, pluginProcess: (id, source, preview) =>
@@ -112,7 +112,7 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
         Engine.DamagedHistoryChanged += Tell;
         Engine.StatusChanged += OnStatusChanged;
         Engine.OnEffects += effects => _performer.Perform(effects);
-        Kit = new(this, testHome || handler is not null || pictureApp is not null, pictureApp);
+        Kit = new(this, handler is not null || pictureApp is not null, pictureApp);
     }
 
     public async Task Start(StartOptions options, Action stopTaking)
@@ -267,6 +267,7 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
             RestoreDrafts();
         }
         ScheduleResume();
+        _publish?.RefreshCommandTopic();
         if (_started && !Kit.IsPreview && !_ending && !_recordingHotKey) RegisterHotkeys(new HotkeyPlan(Engine.Config));
         Tell();
     }

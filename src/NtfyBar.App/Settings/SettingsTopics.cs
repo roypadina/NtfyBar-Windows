@@ -196,6 +196,7 @@ internal sealed partial class SettingsWindow
                 Reject(name, "You already subscribe to this topic on this server.");
                 return;
             }
+            var permissionsCleared = false;
             var problem = _model.Update(c =>
             {
                 var at = c.Topics.FindIndex(t => t.Id == id);
@@ -214,8 +215,16 @@ internal sealed partial class SettingsWindow
                     shortcuts[conflict.Key.Action].Problem = words;
                     throw new IOException(words);
                 }
-                if (!c.CommandsMayRead(merged)) merged.CommandsReadFor = null;
-                if (!c.CommandsMaySend(merged)) merged.CommandsSendFor = null;
+                if (merged.CommandsReadFor is not null && !c.CommandsMayRead(merged))
+                {
+                    merged.CommandsReadFor = null;
+                    permissionsCleared = true;
+                }
+                if (merged.CommandsSendFor is not null && !c.CommandsMaySend(merged))
+                {
+                    merged.CommandsSendFor = null;
+                    permissionsCleared = true;
+                }
                 if (latest is null) c.Topics.Add(merged);
                 else
                 {
@@ -226,7 +235,7 @@ internal sealed partial class SettingsWindow
             if (problem.Length > 0) { bar.Say(problem, PDRole.Fix); return; }
             edits.Topics.Remove(id);
             _pages.Refresh();
-            CurrentBar?.Say("Saved", PDRole.Ready);
+            CurrentBar?.Say(permissionsCleared ? "Saved. Command permissions were turned off." : "Saved", PDRole.Ready);
         }
 
         void Reject(PDLine field, string problem)

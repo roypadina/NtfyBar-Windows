@@ -19,7 +19,8 @@ internal static class Program
         bool Has(string key) => built[key].Any(value => !string.IsNullOrWhiteSpace(value));
         var systemKeys = CliWindows.SystemKeys(Has("KitFeedbackEndpoint"), Has("KitUpdateFeed") && Has("KitUpdateKey"));
         var answer = await CliProgram.Run(args, Environment.GetEnvironmentVariable(CliProgram.HomeVariable), debug, version,
-            Console.OpenStandardInput, CliWindows.PipeName, CliWindows.Running, StartApp, systemKeys);
+            Console.OpenStandardInput, CliWindows.PipeName, CliWindows.Running, StartApp, systemKeys,
+            requireHome: Environment.GetEnvironmentVariable("NTFYBAR_TEST") == "1");
         Console.Out.Write(answer.Out);
         Console.Error.Write(answer.Err);
         return answer.Exit;

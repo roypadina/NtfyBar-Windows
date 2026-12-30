@@ -6,15 +6,15 @@ function Assert-TestHome {
     if ($env:CI -ne 'true') { throw 'REFUSED: this check runs in CI.' }
     $failure = 'REFUSED: NTFYBAR_HOME must be a made-up folder of this check.'
     if (-not $env:NTFYBAR_HOME -or -not [IO.Path]::IsPathFullyQualified($env:NTFYBAR_HOME)) { throw $failure }
-    $home = Get-Item -LiteralPath $env:NTFYBAR_HOME -ErrorAction SilentlyContinue
+    $fixtureHome = Get-Item -LiteralPath $env:NTFYBAR_HOME -ErrorAction SilentlyContinue
     $root = Get-Item -LiteralPath ([IO.Path]::GetTempPath()) -ErrorAction SilentlyContinue
-    if (-not $home -or -not $root -or -not $home.PSIsContainer -or $home.Name -ne 'home' -or
-        $home.Parent.Name -notmatch '^ntfybar-agents-[0-9a-f]{32}$' -or $home.Parent.Parent.FullName -ne $root.FullName -or
-        $home.FullName -ne $env:NTFYBAR_HOME) { throw $failure }
-    foreach ($item in $home, $home.Parent, $root) {
+    if (-not $fixtureHome -or -not $root -or -not $fixtureHome.PSIsContainer -or $fixtureHome.Name -ne 'home' -or
+        $fixtureHome.Parent.Name -notmatch '^ntfybar-agents-[0-9a-f]{32}$' -or $fixtureHome.Parent.Parent.FullName -ne $root.FullName -or
+        $fixtureHome.FullName -ne $env:NTFYBAR_HOME) { throw $failure }
+    foreach ($item in $fixtureHome, $fixtureHome.Parent, $root) {
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw $failure }
     }
-    $home.Parent.FullName
+    $fixtureHome.Parent.FullName
 }
 
 function Start-Native([string]$program, [string[]]$arguments, [switch]$keepInput, [string]$workingDirectory) {
@@ -77,6 +77,16 @@ $cmd = Join-Path $env:SystemRoot 'System32/cmd.exe'
 $windowsPowerShell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
 
 Expect-Exit (Invoke-Native $pwsh @('-NoProfile', '-File', (Join-Path $repo 'publish.ps1'), '-Out', $programFolder) -seconds 600) 0
+$exe = Get-Item -LiteralPath $env:NTFYBAR_CLI
+Write-Host "bin/ntfybar.exe: $($exe.Length) bytes"
+foreach ($attempt in 'First', 'Second') {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $version = Invoke-Native $exe.FullName @('--version')
+    $clock.Stop()
+    Expect-Exit $version 0
+    Write-Host "$attempt --version: $($clock.ElapsedMilliseconds) ms"
+}
+
 $hostFolder = Join-Path $scratch 'fixture'
 Expect-Exit (Invoke-Native $dotnet @('build', (Join-Path $PSScriptRoot 'Host.csproj'), '-c', 'Release',
     '--artifacts-path', (Join-Path $scratch 'build'), '-o', $hostFolder) -seconds 180) 0

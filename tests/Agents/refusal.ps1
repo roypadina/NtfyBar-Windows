@@ -23,7 +23,10 @@ function Run([string]$script, [hashtable]$variables) {
     $start.RedirectStandardOutput = $start.RedirectStandardError = $true
     foreach ($name in @('CI') + $homes) { [void]$start.Environment.Remove($name) }
     $start.Environment['PATH'] = $bin
-    $start.Environment['RUNNER_TEMP'] = $work
+    if ($IsWindows) {
+        $start.Environment['TMP'] = $work
+        $start.Environment['TEMP'] = $work
+    }
     $start.Environment['NO_COLOR'] = '1'
     foreach ($name in $variables.Keys) { $start.Environment[$name] = $variables[$name] }
     $process = [Diagnostics.Process]::Start($start)
@@ -34,9 +37,10 @@ function Run([string]$script, [hashtable]$variables) {
 }
 
 function Expect-Refusal([string]$what, [string]$script, [hashtable]$variables, [string]$reason) {
-    $result = Run $script $variables
+    $checked = "try { $script } catch { [Console]::Error.WriteLine(`$_.Exception.Message); exit 1 }"
+    $result = Run $checked $variables
     if (Test-Path -LiteralPath $mark) { throw "${what}: a program was started. $($result.Text)" }
-    if ($result.Code -eq 0 -or $result.Text -notmatch "REFUSED: .*$reason") { throw "${what}: expected a refusal about '$reason', got exit $($result.Code): $($result.Text)" }
+    if ($result.Code -eq 0 -or $result.Text.Trim() -cne $reason) { throw "${what}: expected a refusal about '$reason', got exit $($result.Code): $($result.Text)" }
     Write-Host "ok: refuses $what"
 }
 
@@ -53,14 +57,16 @@ try {
     Remove-Item -LiteralPath $mark
 
     $made = @{ CI = 'true' }
-    $made[$homes[0]] = Join-Path $work "ntfybar-agents-$([guid]::NewGuid().ToString('N'))/home"
+    $made[$homes[0]] = [IO.Path]::GetFullPath((Join-Path $work "ntfybar-agents-$([guid]::NewGuid().ToString('N'))/home"))
     [void][IO.Directory]::CreateDirectory($made[$homes[0]])
     $real = $made.Clone()
     $real[$homes[0]] = Join-Path ([IO.Path]::GetTempPath()) 'someone else'
-    $system = $IsWindows ? $null : 'only on Windows'
+    $system = $IsWindows ? $null : 'REFUSED: this check runs only on Windows.'
+    $noCi = 'REFUSED: this check runs in CI.'
+    $noHome = 'REFUSED: NTFYBAR_HOME must be a made-up folder of this check.'
 
-    Expect-Refusal 'the whole check outside CI' "& '$check'" @{} ($system ?? 'in CI')
-    Expect-Refusal 'the whole check without a home' "& '$check'" @{ CI = 'true' } ($system ?? $homes[0])
+    Expect-Refusal 'the whole check outside CI' "& '$check'" @{} ($system ?? $noCi)
+    Expect-Refusal 'the whole check without a home' "& '$check'" @{ CI = 'true' } ($system ?? $noHome)
     if ($system) { Expect-Refusal 'the whole check outside Windows' "& '$check'" $made $system }
 
     # Only the functions, without the lines at the top of the check: this is how a real app was reached.
@@ -69,11 +75,19 @@ try {
 `$ast = [Management.Automation.Language.Parser]::ParseFile('$check', [ref]`$null, [ref]`$null)
 foreach (`$function in `$ast.FindAll({ param(`$n) `$n -is [Management.Automation.Language.FunctionDefinitionAst] }, `$false)) { . ([scriptblock]::Create(`$function.Extent.Text)) }
 "@
+    if ($IsWindows) {
+        $result = Run "$load`nAssert-TestHome" $made
+        $expected = Split-Path $made[$homes[0]]
+        if ($result.Code -ne 0 -or $result.Text.Trim() -ne $expected -or (Test-Path -LiteralPath $mark)) {
+            throw "The made-up home should have been accepted. $($result.Text)"
+        }
+        Write-Host 'ok: accepts the made-up home'
+    }
     foreach ($starter in $starters) {
         $script = "$load`n$starter '$standIn' @('write')"
-        Expect-Refusal "$starter outside CI" $script @{} ($system ?? 'in CI')
-        Expect-Refusal "$starter without a home" $script @{ CI = 'true' } ($system ?? $homes[0])
-        Expect-Refusal "$starter with another home" $script $real ($system ?? $homes[0])
+        Expect-Refusal "$starter outside CI" $script @{} ($system ?? $noCi)
+        Expect-Refusal "$starter without a home" $script @{ CI = 'true' } ($system ?? $noHome)
+        Expect-Refusal "$starter with another home" $script $real ($system ?? $noHome)
     }
 } finally {
     if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }

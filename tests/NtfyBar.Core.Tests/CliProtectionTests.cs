@@ -157,7 +157,10 @@ public sealed class CliProtectionTests
         foreach (var args in commands)
         {
             var answer = Assert.IsType<CliOutcome.Answer>(Run(Args(args), state)).Value;
-            Assert.All(markers.Concat(["COMMAND_MARKER", Url]), marker =>
+            var privateMarkers = markers.Take(2).Concat(["COMMAND_MARKER", Url]);
+            if (args[0] == "servers") privateMarkers = privateMarkers.Concat(markers.Skip(2));
+            if (args is ["topics", "list"]) Assert.All(markers.Skip(2), marker => Assert.Contains(marker, answer.Out));
+            Assert.All(privateMarkers, marker =>
                 Assert.DoesNotContain(marker, answer.Out + answer.Err, StringComparison.Ordinal));
             if (json && answer.Out.Length > 0) using (JsonDocument.Parse(answer.Out)) { }
         }
@@ -170,8 +173,9 @@ public sealed class CliProtectionTests
         Assert.DoesNotContain(Body, Cli.Finish(work, result, state, context, json).Out);
         topic.CommandsReadFor = state.Config.CommandIdentity(topic);
         var visible = Cli.Finish(work, result, state, context, json).Out;
-        Assert.All(markers.Concat(["MESSAGE_ID_MARKER", "\a", "\ud800", "\u2028"]), marker =>
+        Assert.All(markers.Take(2).Concat(["MESSAGE_ID_MARKER", "\a", "\ud800", "\u2028"]), marker =>
             Assert.DoesNotContain(marker, visible, StringComparison.Ordinal));
+        Assert.All(markers.Skip(2), marker => Assert.Contains(marker, visible));
         if (json)
         {
             using var document = JsonDocument.Parse(visible);
@@ -191,6 +195,46 @@ public sealed class CliProtectionTests
     }
 
     [Fact]
+    public void ExistingSignInCannotBeGuessedByComparingLoginReplies()
+    {
+        var state = Automation(allow: false);
+        var args = new[] { "servers", "login", state.Config.Servers[1].Id.ToString(), "--user", "Example", "--password-stdin", "--json" };
+        var answers = new[] { Password, "different", "\a" }.Select(input =>
+            Assert.IsType<CliOutcome.Answer>(Run(args, state, input)).Value).ToArray();
+        Assert.Equal(1, answers[0].Exit);
+        Assert.Contains("protected", answers[0].Err);
+        Assert.All(answers, answer => Assert.Equal(answers[0], answer));
+    }
+
+    [Fact]
+    public void ExportKeepsChoicesAndRuleTextHasOneCombinedLimit()
+    {
+        var state = Automation(allow: true);
+        state.Config.Topics[0].Topic = "panel";
+        var export = Assert.IsType<CliOutcome.Answer>(Run(["settings", "export", "-"], state)).Value;
+        using var payload = JsonDocument.Parse(export.Out);
+        Assert.Equal("panel", payload.RootElement.GetProperty("settings").GetProperty("bellOpens").GetString());
+        var get = Assert.IsType<CliOutcome.Answer>(Run(["settings", "get", "bellOpens", "--json"], state)).Value;
+        Assert.Contains("\"panel\"", get.Out);
+
+        var rule = JsonSerializer.Serialize(new
+        {
+            name = "fixture",
+            conditions = new[] { new { providerId = "builtin.titleContains", @params = new { needle = new string('a', 2000) } },
+                new { providerId = "builtin.messageContains", @params = new { needle = new string('b', 2000) } } }
+        });
+        var refusal = Assert.IsType<CliOutcome.Answer>(Run(["rules", "add", "-"], state, rule)).Value;
+        Assert.Contains("4,000", refusal.Err);
+    }
+
+    [Fact]
+    public void OutsideTextDropsDirectionAndInvisibleFormatCharacters()
+    {
+        Assert.Equal("ab\u200c\u200d\ufe0f", CliOutput.Clean(
+            "a\u061c\u200b\u200e\u200f\u202e\u2060\u2069\ufeff\U000e0061\U000e0100b\u200c\u200d\ufe0f"));
+    }
+
+    [Fact]
     public void RedactionPreservesStructuralFieldsAndUsesOnlyAsciiFold()
     {
         var state = Automation(allow: false);
@@ -198,7 +242,7 @@ public sealed class CliProtectionTests
         state.Config.Servers[1].Auth = ServerAuth.WithBasic("ExampleUser", "NÖTES");
         state.Config.Topics[0].Topic = "connected";
         var redactor = state.Redactor();
-        Assert.Equal("ExampleUser ABC … NöTES …", redactor.Text("ExampleUser ABC NÖTeS NöTES CONNECTED"));
+        Assert.Equal("ExampleUser ABC NÖTeS NöTES …", redactor.Text("ExampleUser ABC NÖTeS NöTES CONNECTED"));
         var value = redactor.Value(Element("""
             {"state":"connected","newField":"connected","untrusted":{"state":"connected"},"params":{"type":"connected"}}
             """));
@@ -404,6 +448,8 @@ public sealed class CliProtectionTests
              "actions":[{"providerId":"builtin.notify"}]}
             """);
         var rule = Assert.IsType<CliOutcome.SaveRules>(outcome).Rules[^1];
+        Assert.False(rule.Enabled);
+        rule.Enabled = true; // Settings is where the user turns on a rule with a regex.
         var topic = state.Config.Topics[0];
         var item = new RecentItem(new IncomingMessage(topic.ServerId, topic,
             new NtfyMessage { Id = "example", Event = "message", Time = 1, Title = new string('a', SafeRegex.MaxText) },

@@ -84,6 +84,46 @@ internal static class CliPaths
             : resolved.StartsWith(@"\\?\", StringComparison.Ordinal) && resolved.Length > 6 && resolved[5] == ':' ? resolved[4..] : null;
     }
 
+    internal static string? DownloadDirectory(string path, string data)
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        if (profile.Length == 0 || windows.Length == 0) return null;
+        return DownloadDirectory(path, profile, Path.GetPathRoot(windows)!, [
+            data, Path.Combine(profile, "AppData"), Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), windows,
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+        ]);
+    }
+
+    internal static string? DownloadDirectory(string path, string profile, string systemDrive, IReadOnlyList<string> excluded)
+    {
+        try
+        {
+            if (!Path.IsPathFullyQualified(path) || Real(path) is not { } folder || !Directory.Exists(folder)) return null;
+            var drive = Path.GetPathRoot(folder);
+            var home = Real(profile) ?? profile;
+            if (!Within(folder, home) && (drive is null || drive.Equals(systemDrive, Comparison) ||
+                OperatingSystem.IsWindows() && (drive.Length != 3 || drive[1] != ':'))) return null;
+            if (folder.Equals(home, Comparison) || excluded.Where(root => root.Length > 0).Any(root =>
+            {
+                var real = Real(root) ?? root;
+                return folder.Equals(real, Comparison) || Within(folder, real);
+            })) return null;
+
+            for (var current = folder; Path.GetDirectoryName(current) is { } parent; current = parent)
+                if (Path.GetFileName(current).StartsWith('.') ||
+                    (File.GetAttributes(current) & (FileAttributes.Hidden | FileAttributes.System)) != 0) return null;
+            return folder;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
     internal static FileStream? OpenOutside(string path, string data)
     {
         FileStream? file = null;
@@ -92,12 +132,43 @@ internal static class CliPaths
             if (!Path.IsPathFullyQualified(path) || Real(path) is not { } real || Restricted(real, data)) return null;
             file = File.OpenRead(real);
             var opened = OperatingSystem.IsWindows() ? WindowsReal(file.SafeFileHandle) : Real(real);
-            if (opened is not null && !Restricted(opened, data) && file.Length <= Publisher.MaxFileBytes) return file;
+            if (opened is not null && !Restricted(opened, data) && file.Length <= Publisher.MaxFileBytes &&
+                !LinkedFromData(file.SafeFileHandle, opened, data)) return file;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
         file?.Dispose();
         return null;
     }
+
+    private static bool LinkedFromData(SafeFileHandle opened, string path, string data)
+    {
+        if (!OperatingSystem.IsWindows())
+            return Directory.Exists(data) && Directory.EnumerateFileSystemEntries(data)
+                .Any(entry => string.Equals(Real(entry), path, Comparison));
+
+        if (!GetFileInformationByHandleEx(opened, FileIdInfo, out var identity, Marshal.SizeOf<FileIdentity>())) return true;
+        try
+        {
+            foreach (var entry in Directory.EnumerateFileSystemEntries(data))
+            {
+                using var handle = CreateFile(entry, 0, FileShare.ReadWrite | FileShare.Delete, 0, FileMode.Open, 0x02000000, 0);
+                if (!handle.IsInvalid &&
+                    GetFileInformationByHandleEx(handle, FileIdInfo, out var other, Marshal.SizeOf<FileIdentity>()) &&
+                    identity == other) return true;
+            }
+            return false;
+        }
+        catch (DirectoryNotFoundException) { return false; }
+    }
+
+    private const int FileIdInfo = 18;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly record struct FileIdentity(ulong Volume, ulong Low, ulong High);
+
+    [DllImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int information, out FileIdentity id, int size);
 
     private static bool Restricted(string path, string data) =>
         path.Equals(data, Comparison) || Within(path, data) || !File.Exists(path);

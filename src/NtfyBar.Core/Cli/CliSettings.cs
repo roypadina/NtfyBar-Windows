@@ -56,11 +56,33 @@ public static partial class Cli
             case "path":
                 return Answer(Value(new { path = state.Directory }), command, state, text: safe => CliOutput.Inline(safe.Field("path")));
             case "export":
-                return Answer(Value(new { format = "ntfybar-settings", version = 1,
-                    settings = SettingValues(stored.Where(k => k.Write is not null), state.Config),
-                    topics = state.Config.Topics.Select(t => new { id = Id(t.Id),
-                        settings = SettingValues(CliCatalog.Topics.Where(k => k.Key != "label"), t) })
-                }), command, state, forceJson: true);
+                var redactor = state.Redactor();
+                var notes = new List<string>();
+                var fields = new Dictionary<string, object?>
+                {
+                    ["format"] = "ntfybar-settings", ["version"] = 1,
+                    ["settings"] = ExportValues(stored.Where(key => key.Write is not null), state.Config, ""),
+                    ["topics"] = state.Config.Topics.Select(topic => new
+                    {
+                        id = Id(topic.Id),
+                        settings = ExportValues(CliCatalog.Topics.Where(key => key.Key != "label"), topic, $"topics.{Id(topic.Id)}.")
+                    }).ToArray()
+                };
+                if (notes.Count > 0) fields["notes"] = notes;
+                return new CliOutcome.Answer(CliOutput.Done(Value(fields), json: true));
+
+                Dictionary<string, JsonElement> ExportValues<T>(IEnumerable<CliKey<T>> keys, T root, string prefix)
+                {
+                    var values = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+                    foreach (var key in keys)
+                    {
+                        var value = key.Read(root);
+                        if (!key.Type.Structured && redactor.ChangesParam(value))
+                            notes.Add($"Skipped {prefix}{key.Key} because its value is private.");
+                        else values.Add(key.Key, value);
+                    }
+                    return values;
+                }
             case "import":
                 return ImportSettings(command, input, state, context);
             case "set" or "reset":
@@ -150,7 +172,11 @@ public static partial class Cli
             var write = key.Write ?? throw new CliProblem("protected", $"Change {key.Key} in Settings › General.");
             var old = key.Read(root);
             write(root, key.Checked(value, state, context), context);
-            changes.Add(new(prefix + key.Key, old, key.Read(root)));
+            var next = key.Read(root);
+            if (key.Key is "label" or "publish.title" && !Equal(old, next) &&
+                next.GetStringOrNull() is { } text && CliOutput.TextLength(text) > 200)
+                throw new CliProblem("invalid", $"Use at most 200 characters for the {(key.Key == "label" ? "topic label" : "publish title")}.");
+            changes.Add(new(prefix + key.Key, old, next));
         }
         return changes;
     }
@@ -165,8 +191,11 @@ public static partial class Cli
     {
         var payload = ReadJson(input);
         var bad = new CliProblem("invalid", "Use an ntfybar-settings file with version 1.");
-        if (!OnlyFields(payload, "format", "version", "settings", "topics") ||
+        if (!OnlyFields(payload, "format", "version", "settings", "topics", "notes") ||
             payload.Field("format").GetStringOrNull() != "ntfybar-settings" || !Equal(payload.Field("version"), Value(1))) throw bad;
+        if (payload.TryGetProperty("notes", out var metadata) &&
+            (metadata.ValueKind != JsonValueKind.Array || metadata.EnumerateArray().Any(note => note.ValueKind != JsonValueKind.String)))
+            throw bad;
         var settings = payload.Field("settings").Or(Value(new { }));
         var topics = payload.Field("topics").Or(Value(Array.Empty<JsonElement>()));
         if (settings.ValueKind != JsonValueKind.Object || topics.ValueKind != JsonValueKind.Array) throw bad;

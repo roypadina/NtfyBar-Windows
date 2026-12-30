@@ -146,7 +146,7 @@ public static partial class Cli
                     user.Add("Add this topic in Settings › Topics.");
                 if (host is not CliHostChange.GeneratedTopic generated || generated.Id != topic.Id || generated.Name != topic.Topic)
                     guarded.Add("topic name");
-                if (rules.Any(r => Applies(r, topic.Id) && RuleClass(r).Kind == RuleClassKind.User)) guarded.Add("topic automation");
+                if (rules.Any(r => Applies(r, topic.Id) && Automates(r))) guarded.Add("topic automation");
                 continue;
             }
 
@@ -164,10 +164,14 @@ public static partial class Cli
                             (!config.CommandsMayRead(old) || !after.CommandsMayRead(topic)))
                             user.Add($"{key.Key} needs permission to read this topic in Settings › Topics.");
                         break;
+                    case "sendClipboardHotkey":
+                        if (next.IsNull()) guarded.Add(key.Key);
+                        else user.Add("Set sendClipboardHotkey in Settings › Topics.");
+                        break;
                     case "enabled":
-                        if (!topic.Enabled || topic.Command is not null || topic.RunLatestCommand is not null || topic.Popup.Card is not null
+                        if (!topic.Enabled || topic.CopyToClipboard || topic.CopyAttachment || topic.DownloadAttachments || topic.Command is not null || topic.RunLatestCommand is not null || topic.Popup.Card is not null
                             || Enum.GetValues<HotkeyAction>().Any(action => topic.Hotkey(action) is not null) ||
-                            rules.Any(r => Applies(r, topic.Id) && RuleClass(r).Kind == RuleClassKind.User)) guarded.Add("enabled");
+                            rules.Any(r => Applies(r, topic.Id) && Automates(r))) guarded.Add("enabled");
                         break;
                     case var name when name.EndsWith(".show", StringComparison.Ordinal):
                         if (next.GetStringOrNull() == "nothing" || topic.Popup.Card is not null &&
@@ -269,6 +273,11 @@ public static partial class Cli
         manifest.Permissions.All(permission => grant.Consented.Contains(permission, StringComparer.Ordinal));
 
     private static bool Applies(Rule rule, Guid id) => rule.Enabled && (rule.TopicIds.Count == 0 || rule.TopicIds.Contains(id));
+    private static bool Automates(Rule rule) =>
+        rule.Conditions.Any(step => step.ProviderId is not ("builtin.titleRegex" or "builtin.messageRegex") &&
+            StepClass(step, ProviderKind.Condition).Kind == RuleClassKind.User) ||
+        rule.Actions.Any(step => StepClass(step, ProviderKind.Action).Kind == RuleClassKind.User);
+
     private static bool SkipsPlan(Rule rule) => rule.SkipTopicDefaults || rule.Actions.Any(s => s.ProviderId == "builtin.ignore");
 
     internal enum RuleClassKind { Free, Protected, User }
@@ -277,9 +286,10 @@ public static partial class Cli
     {
         return (kind, step.ProviderId) switch
         {
-            (ProviderKind.Condition, "builtin.priority" or "builtin.titleContains" or "builtin.titleRegex" or "builtin.messageContains" or
-                "builtin.messageRegex" or "builtin.hasTag" or "builtin.hasClick" or "builtin.hasAttachment" or "builtin.isJSON") or
+            (ProviderKind.Condition, "builtin.priority" or "builtin.titleContains" or "builtin.messageContains" or
+                "builtin.hasTag" or "builtin.hasClick" or "builtin.hasAttachment" or "builtin.isJSON") or
             (ProviderKind.Action, "builtin.notify" or "builtin.playSound") => (RuleClassKind.Free, null),
+            (ProviderKind.Condition, "builtin.titleRegex" or "builtin.messageRegex") => (RuleClassKind.User, "has a regular expression"),
             (ProviderKind.Action, "builtin.popup") when !step.Params.ContainsKey("buttonLabel") && !step.Params.ContainsKey("buttonURL")
                 => (RuleClassKind.Free, null),
             (ProviderKind.Action, "builtin.ignore") => (RuleClassKind.Protected, "skips the topic's plan"),

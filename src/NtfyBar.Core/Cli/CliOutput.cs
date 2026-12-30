@@ -87,12 +87,15 @@ internal static class CliOutput
         {
             var status = Rune.DecodeFromUtf16(remaining, out var scalar, out var consumed);
             if (status == OperationStatus.Done && (scalar.Value == '\t' || scalar.Value == '\n' && multiline
-                || !Rune.IsControl(scalar) && scalar.Value is not (0x2028 or 0x2029)))
+                || !Rune.IsControl(scalar) && scalar.Value is not (0x061c or 0x200b or 0x200e or 0x200f or >= 0x2028 and <= 0x202e
+                    or 0x2060 or >= 0x2066 and <= 0x2069 or 0xfeff or >= 0xe0000 and <= 0xe007f or >= 0xe0100 and <= 0xe01ef)))
                 result.Append(remaining[..consumed]);
             remaining = remaining[Math.Max(1, consumed)..];
         }
         return result.ToString();
     }
+
+    internal static int TextLength(string text) => new StringInfo(text).LengthInTextElements;
 
     internal static string ShortName(string name)
     {
@@ -266,29 +269,17 @@ internal sealed class CliRedactor
 {
     private readonly (string Secret, string Short)[] _pairs;
 
-    internal CliRedactor(IEnumerable<AppConfig> configs, IEnumerable<string> extra)
+    internal CliRedactor(IEnumerable<AppConfig> configs)
     {
         var replacements = new Dictionary<string, string>(StringComparer.Ordinal);
-        void Add(string secret, string shorten = "…")
+        foreach (var topic in configs.SelectMany(config => config.Topics).Where(topic => CliOutput.TextLength(topic.Topic) >= 4))
         {
-            if (new StringInfo(secret).LengthInTextElements < 4) return;
-            var key = Cli.AsciiLower(secret);
-            if (replacements.GetValueOrDefault(key) != "…") replacements[key] = shorten;
+            var key = Cli.AsciiLower(topic.Topic);
+            var shortName = CliOutput.ShortName(topic.Topic);
+            replacements[key] = shortName;
             var clean = CliOutput.Clean(key, multiline: true);
-            if (new StringInfo(clean).LengthInTextElements >= 4 && clean != key && replacements.GetValueOrDefault(clean) != "…")
-                replacements[clean] = shorten;
+            if (CliOutput.TextLength(clean) >= 4) replacements[clean] = shortName;
         }
-
-        foreach (var config in configs)
-        {
-            foreach (var topic in config.Topics) Add(topic.Topic, CliOutput.ShortName(topic.Topic));
-            foreach (var server in config.Servers)
-            {
-                if (server.Auth.Type == AuthTypes.Token && server.Auth.Token is { } token) Add(token);
-                if (server.Auth.Type == AuthTypes.Basic && server.Auth.Pass is { } pass) Add(pass);
-            }
-        }
-        foreach (var secret in extra) Add(secret);
         var keys = replacements.Keys.OrderByDescending(Encoding.UTF8.GetByteCount).ThenBy(key => key, CliJson.Utf8).ToArray();
         _pairs = keys.Select(secret => (secret,
             keys.Any(key => Cli.AsciiLower(replacements[secret]).Contains(key, StringComparison.Ordinal)) ? "…" : replacements[secret])).ToArray();
@@ -331,7 +322,7 @@ internal sealed class CliRedactor
     {
         "id", "providerId", "topicIds", "topic", "server", "key", "state", "kind", "type", "class",
         "source", "matchMode", "connection", "code", "result", "version", "plugin", "format", "hidden",
-        "at", "lastAt", "savedAt", "pausedUntil", "mutedUntil", "choices", "asked", "protected"
+        "signIn", "at", "lastAt", "savedAt", "pausedUntil", "mutedUntil", "choices", "asked", "protected"
     };
 
     private static bool StructuralSetting(string key)

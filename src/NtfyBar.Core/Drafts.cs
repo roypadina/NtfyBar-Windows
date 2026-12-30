@@ -19,7 +19,8 @@ public sealed record Drafts
         && NewMarketplace is null && Report is null;
 }
 
-public sealed record PublishDraft(string Message, List<string> Files, string Title, string Tags, int Priority, Guid? TopicId);
+public sealed record PublishDraft(string Message, List<string> Files, string Title, string Tags, int Priority, Guid? TopicId,
+    bool CommandTopic = false, string? CommandIdentity = null);
 public sealed record TopicDraft(JsonObject Original, TopicConfig Draft, bool IsNew, TopicConfig.PlanShape Shape, int Threshold);
 public sealed record RuleDraft(JsonObject Original, Rule Draft, bool IsNew);
 /// <summary>A null field was not changed.</summary>

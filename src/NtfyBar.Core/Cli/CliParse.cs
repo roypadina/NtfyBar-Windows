@@ -231,8 +231,10 @@ public static partial class Cli
             Only the user, in the app
               Settings › General: allow protected changes and turn on usage data.
               Settings › Topics: edit a topic's command, time limit and failure notice, or try a test message.
-              Settings › Rules: preview a rule. Settings › Servers: use Test Connection.
-              Settings › General › Startup: manage Open at Login. Publish remembers the last topic.
+              Settings › Rules: preview a rule. Publish remembers the last topic.
+            Use settings set system.launchAtLogin on or off to manage Start with Windows.
+            A download folder must be below your profile or on another drive, outside hidden and system folders, AppData and app data.
+            Publish titles are limited to 200 characters.
               Open the Guide and Send Feedback from the app's menu.
             """,
             "topics" => """
@@ -252,6 +254,9 @@ public static partial class Cli
               Settings › Topics: edit Run command on latest message or the Popup card, or try a test message.
               History: clear history.
             Use topics mute and unmute to change the mute timer. The topic id is fixed.
+            Labels are limited to 200 characters. Turning on a topic that copies, downloads or runs automation is protected.
+            Set Send clipboard shortcuts in Settings. Commands may clear them with the protected switch.
+            A short topic name that can be guessed is not a secret. Random names are safe.
             """,
             "servers" => """
             Usage: ntfybar servers list | add <address> | login <server> | test <server>
@@ -260,7 +265,8 @@ public static partial class Cli
             Only the user, in the app
               Settings › Servers › Address: change the address.
               Settings › Servers › Sign-in: sign out or manage the sign-in for its server origin.
-              Settings › Servers: use Test Connection with a draft or remove a server. The server id is fixed.
+              Settings › Servers: test an unsaved server or remove a server. The server id is fixed.
+            Use servers test for Test Connection on a saved server.
             """,
             "rules" => """
             Usage: ntfybar rules list|show|steps|add|replace|on|off|move|remove
@@ -275,6 +281,8 @@ public static partial class Cli
             Only the user, in the app
               Settings › Rules: preview a rule or switch on a rule with a user step.
               Edit Name, Topics, Match, Conditions, Actions and Topic plan there. The rule id is fixed.
+            Limits are 200 rules in total, 20 steps per rule, 200 characters per name and 2,000 per text parameter.
+            The rule name and text parameters together may use at most 4,000 characters.
             Use rules on and off to change whether a rule is enabled.
             """,
             "plugins" => """
@@ -299,6 +307,7 @@ public static partial class Cli
             "--send" => """
             Usage: ntfybar [--topic <topic>] --send <file>…
             Example: ntfybar --topic Notes --send notes.txt
+            Without send permission or a topic, this opens Publish for review and exits 1. Nothing has been sent.
             Only the user, in the app
               Settings › Topics › Command line: allow commands to send to a topic.
               Publish: review a draft and press Send. Publish remembers the last topic.

@@ -13,6 +13,8 @@ public static partial class Cli
         {
             if (command.NeedsApp && state.Live is null)
                 throw new CliProblem("not-running", "NtfyBar is not running. Open it and try again.", 3);
+            if (command is { Verb: "topics", Subcommand: "add" } && command.Options.ContainsKey("name-stdin") &&
+                !state.Config.Commands.AllowProtected) throw Protected("topic name");
             if (input is not null && Encoding.UTF8.GetByteCount(input) > 2_000_000)
                 throw new CliProblem("failed", "The input is too large");
             if (command.NeedsInput is not null && input is null) throw new CliProblem("invalid", "Input is required.");
@@ -93,6 +95,9 @@ public static partial class Cli
         Func<JsonElement, string>? text = null) =>
         new CliOutcome.Answer(CliOutput.Done(value, forceJson || command.Json, state.Redactor(), text));
 
+    private static CliProblem Protected(string key) => new("protected",
+        $"{key} is protected. The user can allow this in Settings › General › Let commands change protected settings.");
+
     private const string MissingTopic = "No topic with that id or label. See: ntfybar topics list";
     private const string MissingRule = "No rule with that id or name. See: ntfybar rules list";
 
@@ -113,6 +118,9 @@ public static partial class Cli
     {
         var key = AsciiLower(token);
         if (key.Length == 0) throw new CliProblem("unknown", missing);
+        if (TryId(key, out var fullId))
+            foreach (var item in items)
+                if (id(item) == fullId) return item;
         var matches = items.Where(item =>
             (Encoding.UTF8.GetByteCount(key) >= 4 && AsciiLower(Id(id(item))).StartsWith(key, StringComparison.Ordinal)) ||
             AsciiLower(name(item)) == key).ToArray();

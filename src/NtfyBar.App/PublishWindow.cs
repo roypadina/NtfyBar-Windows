@@ -21,24 +21,29 @@ internal sealed class PublishWindow : PDWindow
     private readonly PDSaveBar _bar;
     private readonly PDButton _send;
     private Guid? _topic;
-    private string _title, _tags = "", _sentTags = "";
+    private string _title, _sentTitle, _tags = "", _sentTags = "";
     private int _priority = 3, _sentPriority = 3;
-    private bool _sending, _titleEdited;
+    private bool _sending, _titleEdited, _commandTopic, _topicWasAvailable;
+    private string? _commandIdentity;
 
     internal bool HasDraft => _message.Text.Length > 0 || _files.Count > 0 || _nextFiles.Count > 0
         || _titleEdited || _tags != _sentTags || _priority != _sentPriority;
     internal bool HoldsCommandDraft => _message.Text.Length > 0 || _files.Count > 0 || _nextFiles.Count > 0 ||
-        _title != _model.Engine.Config.Publish.Title || _tags.Length > 0 || _priority != 3;
+        _title != _model.Engine.Config.Publish.Title && _title != _sentTitle ||
+        _tags.Length > 0 && _tags != _sentTags || _priority != 3 && _priority != _sentPriority;
     internal bool IsSending => _sending;
-    internal PublishDraft? Draft => HasDraft ? new(_message.Text, [.. _files, .. _nextFiles], _title, _tags, _priority, _topic) : null;
+    internal PublishDraft? Draft => HasDraft ? new(_message.Text, [.. _files, .. _nextFiles], _title, _tags, _priority, _topic,
+        _commandTopic, _commandIdentity) : null;
 
     public PublishWindow(AppModel model, PublishDraft? draft = null) : base("Publish", new Border(), 500, 586, resizes: false)
     {
         _model = model;
-        _title = draft?.Title ?? model.Engine.Config.Publish.Title;
+        _sentTitle = model.Engine.Config.Publish.Title;
+        _title = draft?.Title ?? _sentTitle;
         if (draft is not null)
         {
             (_topic, _tags, _priority) = (draft.TopicId, draft.Tags, draft.Priority);
+            (_commandTopic, _commandIdentity) = (draft.CommandTopic, draft.CommandIdentity);
             _titleEdited = _title != model.Engine.Config.Publish.Title;
             _message.Text = draft.Message;
             _message.FlowDirection = Direction(draft.Message);
@@ -94,11 +99,22 @@ internal sealed class PublishWindow : PDWindow
     {
         if (!_titleEdited) _title = _model.Engine.Config.Publish.Title;
         var topics = _model.Engine.Config.Topics.Where(t => t.Enabled).ToList();
-        if (!topics.Any(t => t.Id == _topic))
+        if (!_commandTopic && !topics.Any(t => t.Id == _topic))
             _topic = _model.Engine.Config.SendTopic?.Id ?? topics.FirstOrDefault()?.Id;
-        _details.Child = _topic is { } topic
+        var choices = topics.Select(t => (t.Id, t.DisplayLabel)).ToList();
+        _topicWasAvailable = CanUseTopic;
+        var selected = _topicWasAvailable ? _topic!.Value : Guid.Empty;
+        if (selected == Guid.Empty && topics.Count > 0) choices.Insert(0, (Guid.Empty, "Choose a topic"));
+        _details.Child = topics.Count > 0
             ? new PDGroup("",
-                new PDPicker<Guid>("Topic", topics.Select(t => (t.Id, t.DisplayLabel)), topic, t => _topic = t),
+                new PDPicker<Guid>("Topic", choices, selected, t =>
+                {
+                    if (t == Guid.Empty) return;
+                    _topic = t;
+                    _commandTopic = false;
+                    _commandIdentity = null;
+                    Update();
+                }),
                 new PDField("Title", _title, s => { _title = s; _titleEdited = true; }, "none", width: 230),
                 new PDField("Tags", _tags, s => _tags = s, "extra, comma-separated", width: 230),
                 new PDPicker<int>("Priority", [(1, "1 · Min"), (2, "2 · Low"), (3, "3 · Default"), (4, "4 · High"), (5, "5 · Urgent")], _priority, p => _priority = p))
@@ -110,11 +126,17 @@ internal sealed class PublishWindow : PDWindow
     internal void SetCommandDraft(PublishDraft draft)
     {
         (_topic, _title, _tags, _priority) = (draft.TopicId, draft.Title, draft.Tags, draft.Priority);
+        (_commandTopic, _commandIdentity) = (draft.CommandTopic, draft.CommandIdentity);
         _titleEdited = _title != _model.Engine.Config.Publish.Title;
         _message.Text = draft.Message;
         _files.AddRange(draft.Files);
         RefreshTopics();
         Files();
+    }
+
+    internal void RefreshCommandTopic()
+    {
+        if (_commandTopic && _topicWasAvailable != CanUseTopic) RefreshTopics();
     }
 
     internal void RefreshDefaultTitle()
@@ -155,8 +177,10 @@ internal sealed class PublishWindow : PDWindow
         Update();
     }
 
-    private bool CanSend => !_sending && _topic is { } topic && _model.Engine.Config.Topic(topic) is { Enabled: true }
-        && (_files.Count > 0 || !string.IsNullOrWhiteSpace(_message.Text));
+    private bool CanUseTopic => _topic is { } id && _model.Engine.Config.Topic(id) is { Enabled: true } topic &&
+        (!_commandTopic || _commandIdentity is not null && _commandIdentity == _model.Engine.Config.CommandIdentity(topic));
+
+    private bool CanSend => !_sending && CanUseTopic && (_files.Count > 0 || !string.IsNullOrWhiteSpace(_message.Text));
 
     private void Update()
     {
@@ -215,6 +239,7 @@ internal sealed class PublishWindow : PDWindow
             }
             if (!finished) return;
             if (_title == draftTitle) _titleEdited = false;
+            _sentTitle = draftTitle;
             _sentTags = draftTags;
             _sentPriority = priority;
         }

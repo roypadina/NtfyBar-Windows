@@ -31,7 +31,7 @@ internal sealed record CliSettingType(CliSettingKind Kind, int Min = 0, int Max 
         CliSettingKind.Sound => new string?[] { null }.Concat(state.Live?.Sounds ?? []),
         CliSettingKind.Hotkey => "A shortcut such as ctrl+opt+s, or null.",
         CliSettingKind.Time => "HH:MM in local time.",
-        CliSettingKind.Folder => "An existing absolute folder, or null.",
+        CliSettingKind.Folder => "A folder below your profile or on another drive, or null. Hidden and system folders, AppData and the app data folder are excluded.",
         CliSettingKind.Tag => "Nonempty text without spaces or commas.",
         _ => null
     };
@@ -61,7 +61,7 @@ internal sealed record CliSettingType(CliSettingKind Kind, int Min = 0, int Max 
             CliSettingKind.Time when text is not null && Cli.IsClockTime(text) => value,
             CliSettingKind.Folder when value.IsNull() => Null,
             CliSettingKind.Folder when text is not null && IsAbsoluteFolder(text) &&
-                CliOutput.Clean(text) == text && context.FolderExists(text) => value,
+                CliOutput.Clean(text) == text && context.DownloadDirectory(text) is { } path && CliOutput.Clean(path) == path => Value(path),
             CliSettingKind.Tag when text is { Length: > 0 } && !text.Contains(',') &&
                 !text.Any(char.IsWhiteSpace) && CliOutput.Clean(text) == text => value,
             _ => null
@@ -163,7 +163,7 @@ internal static class CliCatalog
     [
         ("launchAtLogin", false, "Open NtfyBar at login.", "no", null),
         ("sendToMenu", false, "Show NtfyBar in the Send to menu.", "no", null),
-        ("usageData", false, "Share anonymous usage data.", "on", "Only the user can turn this on in Settings › General."),
+        ("usageData", true, "Share anonymous usage data.", "on", "Only the user can turn this on in Settings › General."),
         ("updateCheck", true, "Check for updates automatically.", "off", null),
         ("updateInstall", false, "Install updates automatically.", "off", null)
     ];
@@ -187,7 +187,7 @@ internal static class CliCatalog
         Field<TopicConfig, string>("label", CliSettingType.Text("Text."), "", "Label shown in the app.",
             t => t.Label, (t, v) => t.Label = v, (v, _) => v.GetString()!, "yes"),
         Flag<TopicConfig>("enabled", true, "Subscribe to this topic.", t => t.Enabled, (t, v) => t.Enabled = v, "off",
-            "Turning on a topic with automation is also protected."),
+            "Turning on a topic that copies, downloads or runs automation is also protected."),
         .. TopicConfig.Priorities.SelectMany(Bands),
         Choice<TopicConfig, PopupLevel>("popup.level", PopupLevel.Floating, "Which windows the popup appears over.", t => t.Popup.Level, (t, v) => t.Popup.Level = v),
         Choice<TopicConfig, PopupPosition>("popup.position", PopupPosition.TopCenter, "Where the popup appears.", t => t.Popup.Position, (t, v) => t.Popup.Position = v),
@@ -202,7 +202,8 @@ internal static class CliCatalog
         Number<TopicConfig>("retention.count", 500, 10, 10000, "How many messages to keep.", t => t.Retention.Count, (t, v) => t.Retention = t.Retention with { Count = v }, "down"),
         Number<TopicConfig>("retention.days", 30, 1, 365, "How many days to keep messages.", t => t.Retention.Days, (t, v) => t.Retention = t.Retention with { Days = v }, "down"),
         Optional<TopicConfig>("runLatestHotkey", CliSettingType.Hotkey, "Shortcut that runs the command on the latest message.", t => t.RunLatestHotkey, (t, v) => t.RunLatestHotkey = v, "yes"),
-        Optional<TopicConfig>("sendClipboardHotkey", CliSettingType.Hotkey, "Shortcut that sends the clipboard.", t => t.SendClipboardHotkey, (t, v) => t.SendClipboardHotkey = v, "yes")
+        Optional<TopicConfig>("sendClipboardHotkey", CliSettingType.Hotkey, "Shortcut that sends the clipboard.", t => t.SendClipboardHotkey, (t, v) => t.SendClipboardHotkey = v, "yes",
+            "Set it in Settings › Topics. Commands may clear it with the protected switch.")
     ];
 
     private static IEnumerable<CliKey<TopicConfig>> Bands(int priority)

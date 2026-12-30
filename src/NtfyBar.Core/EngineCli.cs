@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace NtfyBar.Core;
 
 public sealed partial class Engine
@@ -10,9 +12,11 @@ public sealed partial class Engine
         {
             var configBytes = ReadCommandFile(_store.ConfigPath);
             var rulesBytes = ReadCommandFile(_store.RulesPath);
+            if (configBytes is null && _configBytes is not null) throw Unreadable(_store.ConfigPath);
+            if (rulesBytes is null && _rulesBytes is not null) throw Unreadable(_store.RulesPath);
             var config = Decode(_store.ConfigPath, () => _store.DecodeConfig(configBytes));
-            if (configBytes is null && _configBytes is null && _validConfig) config = Config;
-            var rules = Decode(_store.RulesPath, () => _store.DecodeRules(rulesBytes));
+            if (_validConfig && configBytes is null && _configBytes is null) config = Config;
+            var rules = SameBytes(rulesBytes, _rulesBytes) ? Rules : Decode(_store.RulesPath, () => _store.DecodeRules(rulesBytes));
             var state = new CliState(config, rules.Rules, Directory: _store.Directory);
             if (configBytes is not null) state = state.InspectSignIns(configBytes);
             var result = run(state);
@@ -27,9 +31,9 @@ public sealed partial class Engine
                         ApplyLoadedConfig(next, updateRulesForRemovedTopics: false);
                         break;
                     case CliOutcome.SaveRules(var next, _):
-                        rules.Rules = [.. next];
-                        _rulesBytes = _store.SaveRulesRevision(rules, false, Compare);
-                        SetRules(rules);
+                        var updatedRules = new RulesFile { Rules = [.. next], SchemaVersion = rules.SchemaVersion, Extra = rules.Extra };
+                        _rulesBytes = _store.SaveRulesRevision(updatedRules, false, Compare);
+                        SetRules(updatedRules);
                         break;
                     case CliOutcome.System change when system is not null:
                         Compare();
@@ -44,8 +48,11 @@ public sealed partial class Engine
 
             void Compare()
             {
-                if (!SameBytes(configBytes, ReadCommandFile(_store.ConfigPath)) ||
-                    !SameBytes(rulesBytes, ReadCommandFile(_store.RulesPath)))
+                var currentConfig = ReadCommandFile(_store.ConfigPath);
+                var currentRules = ReadCommandFile(_store.RulesPath);
+                if (configBytes is not null && currentConfig is null) throw Unreadable(_store.ConfigPath);
+                if (rulesBytes is not null && currentRules is null) throw Unreadable(_store.RulesPath);
+                if (!SameBytes(configBytes, currentConfig) || !SameBytes(rulesBytes, currentRules))
                     throw new CliProblem("busy", "NtfyBar is busy. Try again.");
             }
         }
@@ -57,7 +64,7 @@ public sealed partial class Engine
         }
         static byte[]? ReadCommandFile(string path)
         {
-            try { return ConfigStore.ReadSettingsBytes(path); }
+            try { return ConfigStore.ReadCommandSettingsBytes(path); }
             catch (Exception e) when (IsStorageError(e)) { throw Unreadable(path); }
         }
         static CliProblem Unreadable(string path) => new("failed", $"{Path.GetFileName(path)} can't be read.");
@@ -96,6 +103,9 @@ public sealed partial class Engine
 
     public async Task<CliWorkResult> SendCommand(CliSend batch, CancellationToken stop)
     {
+        var clock = Stopwatch.StartNew();
+        var expires = _clock() + TimeSpan.FromMinutes(10);
+        bool Expired() => stop.IsCancellationRequested || clock.Elapsed >= TimeSpan.FromMinutes(10) || _clock() >= expires;
         var sent = 0;
         CliWorkResult Failed(CliWorkRefusal reason, bool uncertain = false) => new CliWorkResult.Send(sent, uncertain, reason);
         if (batch.TopicId is not { } id || batch.Identity is null) return Failed(CliWorkRefusal.TopicChanged);
@@ -105,7 +115,7 @@ public sealed partial class Engine
         (bool Active, int Cap)? initialQuiet = null;
         foreach (var path in batch.Text is not null ? new string?[] { null }.Concat(batch.Files) : batch.Files)
         {
-            if (stop.IsCancellationRequested) return Failed(CliWorkRefusal.Failed);
+            if (Expired()) return Failed(CliWorkRefusal.Failed);
             CliState? state = null;
             try { CommandChange(snapshot => { state = snapshot; return new CliOutcome.Answer(new()); }); }
             catch (CliProblem) { return Failed(CliWorkRefusal.Failed); }
@@ -126,12 +136,16 @@ public sealed partial class Engine
 
             PublishResult result;
             if (path is null)
+            {
+                if (Expired()) return Failed(CliWorkRefusal.Failed);
                 result = await _publisher.PublishTextAsync(server, topic.Topic, batch.Text!, options, stop, logFailure: false);
+            }
             else
             {
                 var data = CliPaths.Real(_store.Directory) ?? Path.GetFullPath(_store.Directory);
                 await using var file = CliPaths.OpenOutside(path, data);
                 if (file is null) return Failed(CliWorkRefusal.InvalidFiles);
+                if (Expired()) return Failed(CliWorkRefusal.Failed);
                 result = await _publisher.PublishCommandFileAsync(server, topic.Topic, file, Path.GetFileName(path), options, stop);
             }
             if (!result.Ok)

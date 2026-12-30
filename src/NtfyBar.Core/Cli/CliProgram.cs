@@ -11,8 +11,9 @@ public static class CliProgram
     internal static bool WantsJson(IEnumerable<string> args) =>
         args.TakeWhile(arg => arg != "--").Any(arg => Cli.AsciiLower(arg) == "--json");
 
-    public static CliContext Context() =>
-        new(DateTimeOffset.Now, TimeZoneInfo.Local, Guid.NewGuid, TopicConfig.RandomName, Directory.Exists, Environment.MachineName);
+    public static CliContext Context(string directory) =>
+        new(DateTimeOffset.Now, TimeZoneInfo.Local, Guid.NewGuid, TopicConfig.RandomName, _ => false, Environment.MachineName,
+            ResolveDownloadDirectory: path => CliPaths.DownloadDirectory(path, directory));
 
     public static string? Home(string? value, bool debug)
     {
@@ -40,11 +41,12 @@ public static class CliProgram
 
     public static async Task<CliAnswer> Run(string[] args, string? homeValue, bool debug, string version,
         Func<Stream> stdin, Func<string, string> name, Func<string?, bool> running, Action? launch = null,
-        IReadOnlySet<string>? systemKeys = null)
+        IReadOnlySet<string>? systemKeys = null, bool requireHome = false)
     {
         var json = WantsJson(args);
         try
         {
+            if (requireHome && homeValue is null) throw new CliProblem("usage", "NTFYBAR_TEST=1 needs NTFYBAR_HOME.", 2);
             var home = Home(homeValue, debug);
             var parse = Cli.Parse(args, version);
             if (parse is CliParsed.Answer immediate) return immediate.Value;
@@ -58,7 +60,7 @@ public static class CliProgram
             if (answer.Exit == 3 && !command.NeedsApp)
             {
                 var state = CliState.Saved(directory, version, home is null ? systemKeys : new HashSet<string>());
-                answer = ((CliOutcome.Answer)Cli.Run(command, input, state, Context())).Value;
+                answer = ((CliOutcome.Answer)Cli.Run(command, input, state, Context(directory))).Value;
             }
             if (answer.Exit == 0 && command.WritesFile is { } export)
             {

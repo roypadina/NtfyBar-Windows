@@ -81,6 +81,7 @@ public sealed class CliIntegrationTests
         {
             using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             await pipe.ConnectAsync(stop.Token);
+            await CliWire.Read(pipe, stop.Token);
             var header = new byte[sizeof(int)];
             BinaryPrimitives.WriteInt32LittleEndian(header, size);
             await pipe.WriteAsync(header, stop.Token);
@@ -100,6 +101,8 @@ public sealed class CliIntegrationTests
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
         using var first = Listener();
+        var instance = Guid.NewGuid();
+        var hello = CliWire.Encode(new CliWire.Hello(1, instance));
         var server = Reply();
         var answer = await CliPipeClient.Send(name, ["status"], null, () => true, timeout: TimeSpan.FromSeconds(5));
         await server;
@@ -108,14 +111,17 @@ public sealed class CliIntegrationTests
         async Task Reply()
         {
             await first.WaitForConnectionAsync(limit.Token);
+            await CliWire.Write(first, hello, limit.Token);
             await CliWire.Read(first, limit.Token);
             using var second = Listener();
-            await CliWire.Write(first, CliWire.Accepted, limit.Token);
+            await CliWire.Write(first, CliWire.Acceptance(instance), limit.Token);
             await second.WaitForConnectionAsync(limit.Token);
+            await CliWire.Write(second, hello, limit.Token);
             await CliWire.Read(second, limit.Token);
             using var third = Listener();
             await CliWire.Write(second, Encoding.UTF8.GetBytes("not JSON"), limit.Token);
             await third.WaitForConnectionAsync(limit.Token);
+            await CliWire.Write(third, hello, limit.Token);
             var bytes = await CliWire.Read(third, limit.Token);
             Assert.Null(JsonSerializer.Deserialize<CliWire.Request>(bytes, CliWire.Json)!.Args);
             await CliWire.Write(third, CliWire.Encode(new CliAnswer("late but complete\n")), limit.Token);
@@ -137,6 +143,143 @@ public sealed class CliIntegrationTests
         Assert.False(Engine.CommandFiles([Path.Combine(link, "..", "private.txt")], data));
         Directory.CreateSymbolicLink(Path.Combine(temp.Path, "escape"), Path.GetTempPath());
         Assert.Throws<CliProblem>(() => CliProgram.Home(Path.Combine(temp.Path, "escape"), debug: true));
+    }
+
+    [Fact]
+    public async Task AReplyLostAfterSubmissionIsUncertain()
+    {
+        var name = Guid.NewGuid().ToString("N")[..10];
+        using var listener = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var call = CliPipeClient.Send(name, ["status"], null, () => true, timeout: TimeSpan.FromSeconds(1));
+        await listener.WaitForConnectionAsync(limit.Token);
+        await CliWire.Write(listener, CliWire.Encode(new CliWire.Hello(1, Guid.NewGuid())), limit.Token);
+        await CliWire.Read(listener, limit.Token);
+        listener.Dispose();
+        Assert.Contains("took this and did not answer", (await call).Err);
+    }
+
+    [Fact]
+    public async Task AnUncertainRequestIsNeverSubmittedToAnotherStart()
+    {
+        var name = Guid.NewGuid().ToString("N")[..10];
+        using var first = new NamedPipeServerStream(name, PipeDirection.InOut, 2, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var call = CliPipeClient.Send(name, ["status"], null, () => true, timeout: TimeSpan.FromSeconds(4));
+        await first.WaitForConnectionAsync(limit.Token);
+        var initialHello = CliWire.Encode(new CliWire.Hello(1, Guid.NewGuid()));
+        await CliWire.Write(first, initialHello, limit.Token);
+        await CliWire.Read(first, limit.Token);
+
+        using var next = new NamedPipeServerStream(name, PipeDirection.InOut, 2, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        first.Dispose();
+        await next.WaitForConnectionAsync(limit.Token);
+        await CliWire.Write(next, CliWire.Encode(new CliWire.Hello(1, Guid.NewGuid())), limit.Token);
+        Assert.Contains("took this and did not answer", (await call).Err);
+        Assert.Equal(0, await next.ReadAsync(new byte[1], limit.Token));
+    }
+
+    [Fact]
+    public async Task EvictingAnAnswerDoesNotForgetItsId()
+    {
+        var name = Guid.NewGuid().ToString("N")[..10];
+        var runs = 0;
+        using var host = new CliPipeHost(name, (_, _, _) => Task.FromResult(new CliAnswer($"{Interlocked.Increment(ref runs)}")));
+        var first = Guid.NewGuid();
+        Assert.Equal("1", (await CliPipeClient.Send(name, ["status"], null, () => true, id: first)).Out);
+        var newer = Enumerable.Range(0, 50).Select(_ => CliPipeClient.Send(name, ["status"], null, () => true));
+        Assert.All(await Task.WhenAll(newer), answer => Assert.Equal(0, answer.Exit));
+        var repeated = await CliPipeClient.Send(name, ["status"], null, () => true, id: first, timeout: TimeSpan.FromSeconds(1));
+        Assert.Contains("took this and did not answer", repeated.Err);
+        Assert.Equal(51, runs);
+    }
+
+    [Fact]
+    public async Task AtMostOneHundredCommandsArePending()
+    {
+        var name = Guid.NewGuid().ToString("N")[..10];
+        var started = 0;
+        using var allStarted = new SemaphoreSlim(0);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var host = new CliPipeHost(name, async (_, _, stop) =>
+        {
+            if (Interlocked.Increment(ref started) == 100) allStarted.Release();
+            await release.Task.WaitAsync(stop);
+            return new("done");
+        });
+        var batch = Enumerable.Range(0, 100).Select(_ => CliPipeClient.Send(name, ["status"], null, () => true)).ToArray();
+        try
+        {
+            Assert.True(await allStarted.WaitAsync(TimeSpan.FromSeconds(8)));
+            Assert.Contains("busy", (await CliPipeClient.Send(name, ["status"], null, () => true,
+                timeout: TimeSpan.FromMilliseconds(600))).Err);
+            Assert.Equal(100, started);
+        }
+        finally { release.TrySetResult(); await Task.WhenAll(batch); }
+    }
+
+    [Theory]
+    [InlineData("config.json")]
+    [InlineData("rules.json")]
+    public void LosingAKnownSettingsFileRefusesTheTransaction(string name)
+    {
+        using var temp = new TempDir();
+        var store = new ConfigStore(temp.Path);
+        store.SaveConfig(new AppConfig { Servers = [] });
+        store.SaveRules(new());
+        using var engine = new Engine(store);
+        Assert.True(engine.Start());
+        var path = Path.Combine(temp.Path, name);
+        File.Delete(path);
+        Assert.True(engine.ReloadIfChangedOnDisk());
+        var error = Assert.Throws<CliProblem>(() => engine.CommandChange(state =>
+            Cli.Run(Parse("settings", "set", "publish.title", "changed"), null, state with { Live = new() }, Context)));
+        Assert.Equal($"{name} can't be read.", error.Message);
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
+    public void ARuleWithoutAnIdKeepsItsRunningId()
+    {
+        using var temp = new TempDir();
+        var store = new ConfigStore(temp.Path);
+        File.WriteAllText(store.RulesPath, """{"rules":[{"name":"fixture","conditions":[{"providerId":"builtin.priority","params":{"value":3}}]}]}""");
+        using var engine = new Engine(store);
+        Assert.True(engine.Start());
+        var id = Assert.Single(engine.Rules.Rules).Id;
+        engine.CommandChange(state =>
+        {
+            Assert.Equal(id, Assert.Single(state.Rules).Id);
+            return new CliOutcome.Answer(new());
+        });
+    }
+
+    [Fact]
+    public void DanglingSettingsLinksAreUnreadable()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var temp = new TempDir();
+        var store = new ConfigStore(temp.Path);
+        File.CreateSymbolicLink(store.ConfigPath, Path.Combine(temp.Path, "missing.json"));
+        Assert.Equal("config.json can't be read.", Assert.Throws<CliProblem>(() => CliState.Saved(temp.Path)).Message);
+        using var engine = new Engine(store);
+        Assert.Equal("config.json can't be read.", Assert.Throws<CliProblem>(() =>
+            engine.CommandChange(_ => new CliOutcome.Answer(new()))).Message);
+    }
+
+    [Fact]
+    public void ADataFolderLinkProtectsItsTargetOutsideTheFolder()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var temp = new TempDir();
+        var data = Directory.CreateDirectory(Path.Combine(temp.Path, "data")).FullName;
+        var target = Path.Combine(temp.Path, "private.json");
+        File.WriteAllText(target, "synthetic");
+        File.CreateSymbolicLink(Path.Combine(data, "config.json"), target);
+        Assert.False(Engine.CommandFiles([target], data));
     }
 
     [Fact]
@@ -190,6 +333,53 @@ public sealed class CliIntegrationTests
     }
 
     [Fact]
+    public void DownloadPolicyUsesTheResolvedFolderAndExcludesPrivateLocations()
+    {
+        using var temp = new TempDir();
+        var profile = Directory.CreateDirectory(Path.Combine(temp.Path, "profile")).FullName;
+        var downloads = Directory.CreateDirectory(Path.Combine(profile, "Downloads")).FullName;
+        var hidden = Directory.CreateDirectory(Path.Combine(profile, ".private", "received")).FullName;
+        var appData = Directory.CreateDirectory(Path.Combine(profile, "AppData", "received")).FullName;
+        var data = Directory.CreateDirectory(Path.Combine(profile, "app", "received")).FullName;
+        string? Check(string path) => CliPaths.DownloadDirectory(path, profile, Path.GetPathRoot(profile)!,
+            [Path.Combine(profile, "AppData"), Path.Combine(profile, "app")]);
+        Assert.Equal(CliPaths.Real(downloads), Check(downloads));
+        Assert.Null(Check(profile));
+        Assert.Null(Check(temp.Path));
+        Assert.Null(Check(hidden));
+        Assert.Null(Check(appData));
+        Assert.Null(Check(data));
+        if (OperatingSystem.IsWindows())
+        {
+            File.SetAttributes(downloads, File.GetAttributes(downloads) | FileAttributes.System);
+            try { Assert.Null(Check(downloads)); }
+            finally { File.SetAttributes(downloads, File.GetAttributes(downloads) & ~FileAttributes.System); }
+        }
+        else
+        {
+            var alias = Path.Combine(profile, "incoming");
+            Directory.CreateSymbolicLink(alias, appData);
+            Assert.Null(Check(alias));
+        }
+    }
+
+    [Fact]
+    public async Task TestModeAndMadeUpCommandsNeverLookForTheRealApp()
+    {
+        using var temp = new TempDir();
+        string NoName(string _) => throw new InvalidOperationException();
+        bool NoLookup(string? _) => throw new InvalidOperationException();
+        var noHome = await CliProgram.Run(["--version"], null, false, "1.0", () => Stream.Null, NoName, NoLookup, requireHome: true);
+        Assert.Equal(2, noHome.Exit);
+        Assert.Contains("NTFYBAR_TEST=1 needs NTFYBAR_HOME.", noHome.Err);
+        foreach (var action in new[] { "--background", "--cleanup", "--quit", "--plugin-host", "unrecognized" })
+        {
+            var isolated = await CliProgram.Run([action], temp.Path, false, "1.0", () => Stream.Null, NoName, NoLookup);
+            Assert.Equal(2, isolated.Exit);
+        }
+    }
+
+    [Fact]
     public async Task ProgramUsesOnlySavedFilesInAMadeUpHome()
     {
         using var temp = new TempDir();
@@ -236,6 +426,27 @@ public sealed class CliIntegrationTests
         Assert.Equal((1, CliWorkRefusal.TopicChanged), (sent.Sent, sent.Reason));
         Assert.Equal(HttpMethod.Post, Assert.Single(handler.Requests).Method);
         Assert.False(Engine.CommandFiles([store.ConfigPath], folder));
+    }
+
+    [Fact]
+    public async Task SendDoesNotStartAnotherMessageAfterItsDeadline()
+    {
+        using var temp = new TempDir();
+        var store = new ConfigStore(Path.Combine(temp.Path, "data"));
+        var config = new AppConfig();
+        var topic = new TopicConfig { ServerId = config.Servers[0].Id, Topic = "fixture", Label = "Notes" };
+        config.Topics.Add(topic);
+        topic.CommandsSendFor = config.CommandIdentity(topic);
+        store.SaveConfig(config);
+        var file = Path.Combine(temp.Path, "fixture.txt");
+        File.WriteAllText(file, "fixture");
+        var now = DateTimeOffset.UtcNow;
+        var handler = new FakeHandler(_ => { now += TimeSpan.FromMinutes(10); return FakeHandler.Json("""{"id":"fixture"}"""); });
+        using var engine = new Engine(store, handler: handler, clock: () => now);
+        var batch = new CliSend(topic.Id, topic.CommandsSendFor, "ready", null, 3, [], [file], false);
+        var sent = Assert.IsType<CliWorkResult.Send>(await engine.SendCommand(batch, CancellationToken.None));
+        Assert.Equal((1, CliWorkRefusal.Failed), (sent.Sent, sent.Reason));
+        Assert.Equal(HttpMethod.Post, Assert.Single(handler.Requests).Method);
     }
 
     [Fact]

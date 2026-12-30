@@ -287,7 +287,7 @@ public sealed partial class Engine : IDisposable
 
     private bool ReloadFiles(bool force)
     {
-        var rulesOk = ReloadSettings(_store.RulesPath, _store.DecodeRules, force, ref _rulesBytes, rules => SetRules(rules));
+        var rulesOk = ReloadSettings(_store.RulesPath, _store.DecodeRules, force, ref _rulesBytes, rules => SetRules(rules), reloadMissing: force);
         var configOk = ReloadSettings(_store.ConfigPath, _store.DecodeConfig, force, ref _configBytes, config =>
         {
             if (_store.ShouldSaveAgain) SaveLoaded(config); // Before the app hears of it and saves something newer.

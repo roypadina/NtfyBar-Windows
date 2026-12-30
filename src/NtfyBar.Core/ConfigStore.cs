@@ -287,6 +287,15 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return null; }
     }
 
+    internal static byte[]? ReadCommandSettingsBytes(string path)
+    {
+        var bytes = ReadSettingsBytes(path);
+        if (bytes is null && (new FileInfo(path).LinkTarget is not null ||
+            new DirectoryInfo(Path.GetDirectoryName(path)!).LinkTarget is not null && !System.IO.Directory.Exists(Path.GetDirectoryName(path))))
+            throw new IOException("A settings link does not lead to a file.");
+        return bytes;
+    }
+
     private T? ReadSettings<T>(string path, Func<byte[]?, T?> decode) where T : class
     {
         try { return decode(ReadSettingsBytes(path)); }

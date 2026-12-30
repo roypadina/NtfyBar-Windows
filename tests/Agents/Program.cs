@@ -6,7 +6,7 @@ using var host = new CliPipeHost(CliWindows.PipeName(home), (command, input, sto
 {
     stop.ThrowIfCancellationRequested();
     var answer = engine.CommandChange(snapshot =>
-        Cli.Run(command, input, snapshot with { Live = new(), Version = "fixture" }, CliProgram.Context()));
+        Cli.Run(command, input, snapshot with { Live = new(), Version = "fixture" }, CliProgram.Context(home)));
     return Task.FromResult(answer switch
     {
         CliOutcome.Answer(var reply) => reply,

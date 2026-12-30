@@ -19,6 +19,8 @@ public static partial class Cli
                 var document = ReadJson(input);
                 var entries = document.ValueKind == JsonValueKind.Array ? document.EnumerateArray().ToArray() : [document];
                 if (entries.Length == 0) throw new CliProblem("invalid", "Give at least one rule.");
+                if (entries.Length > 200 - state.Rules.Count)
+                    throw new CliProblem("invalid", "Commands can add rules up to 200 in total.");
                 var updated = state.Rules.ToList();
                 var notes = new List<string>();
                 var changes = new List<Edit>();
@@ -143,6 +145,8 @@ public static partial class Cli
             outside["name"] = CliOutput.Clean(step.Name, multiline: true);
             if (!validId) outside["id"] = CliOutput.Clean(step.Id, multiline: true);
             if (pluginId is null) outside["plugin"] = CliOutput.Clean(step.PackageId!, multiline: true);
+            if (parameters.Any(p => !PluginKey(p.Key)))
+                outside["keys"] = parameters.Select(p => PluginKey(p.Key) ? null : Outside(p.Key));
             if (parameters.Any(p => p.Choices is not null))
                 outside["choices"] = parameters.Select(p => p.Choices?.Select(choice => CliOutput.Clean(choice, multiline: true)));
         }
@@ -151,10 +155,13 @@ public static partial class Cli
             id = validId ? step.Id : null, kind = Word(step.Kind), name = plugin ? null : BuiltinName(step.Id) ?? step.Name,
             @class = plugin ? "user" : Word(StepClass(new RuleStep(Guid.Empty, step.Id), step.Kind).Kind),
             available = entry.Available, plugin = pluginId,
-            @params = parameters.Select(p => new { key = p.Key, type = Word(p.Kind), choices = plugin ? null : p.Choices, required = required.Contains(p.Key) }),
+            @params = parameters.Select(p => new { key = !plugin || PluginKey(p.Key) ? p.Key : null, type = Word(p.Kind), choices = plugin ? null : p.Choices, required = required.Contains(p.Key) }),
             untrusted = outside
         });
     }
+
+    private static bool PluginKey(string key) =>
+        key.Length is >= 1 and <= 64 && key.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-');
 
     private static string? BuiltinName(string id) => id switch
     {
@@ -194,17 +201,26 @@ public static partial class Cli
         if (topics.Distinct().Count() != topics.Count || mode is null || !enabled.IsBool() || !skip.IsBool() ||
             conditions.ValueKind != JsonValueKind.Array || actions.ValueKind != JsonValueKind.Array) throw bad;
 
+        if (conditions.GetArrayLength() + actions.GetArrayLength() > Math.Max(20,
+            (old?.Conditions.Count ?? 0) + (old?.Actions.Count ?? 0)))
+            throw new CliProblem("invalid", "Use at most 20 steps per rule.");
+
         var inputIds = new HashSet<Guid>();
         var finalIds = new HashSet<Guid>();
         var when = ReadSteps(conditions, old?.Conditions ?? []);
         var then = ReadSteps(actions, old?.Actions ?? []);
         var storedName = old is not null && redactor.Text(old.Name) == name ? old.Name : name;
+        if (storedName != old?.Name && CliOutput.TextLength(storedName) > 200)
+            throw new CliProblem("invalid", "Use at most 200 characters for the rule name.");
         var rule = new Rule(id, storedName)
         {
             TopicIds = topics, MatchMode = mode.Value, Enabled = enabled.GetBoolean(), SkipTopicDefaults = skip.GetBoolean(),
             Conditions = when, Actions = then, Extra = old?.Extra
         };
         if (SameModel(rule, old)) return rule;
+        var text = RuleText(rule);
+        if (text.Sum(CliOutput.TextLength) > 4_000 && (old is null || !text.SequenceEqual(RuleText(old))))
+            throw new CliProblem("invalid", "Use at most 4,000 characters for the rule name and text parameters.");
         var classification = RuleClass(rule);
         var oldClass = old is null ? ((RuleClassKind Kind, string[] Why)?)null : RuleClass(old);
         var userRule = classification.Kind == RuleClassKind.User || oldClass?.Kind == RuleClassKind.User;
@@ -233,6 +249,9 @@ public static partial class Cli
             }).ToList();
     }
 
+    private static string[] RuleText(Rule rule) => [rule.Name, .. rule.Conditions.Concat(rule.Actions)
+        .SelectMany(step => step.Params.OrderBy(param => param.Key, Utf8).Select(param => param.Value.GetStringOrNull()).OfType<string>())];
+
     private static RuleStep ReadStep(JsonElement json, IReadOnlyList<RuleStep> old, bool replace, CliContext context, HashSet<Guid> inputIds)
     {
         var bad = new CliProblem("invalid", "Each step needs a provider id and parameter object.");
@@ -259,6 +278,10 @@ public static partial class Cli
                 !values.TryAdd(key, saved))
                 throw new CliProblem("invalid", "Hidden parameters need the same step id and provider in the rule being replaced.");
         }
+        foreach (var (key, value) in values)
+            if (value.GetStringOrNull() is { } text && CliOutput.TextLength(text) > 2_000 &&
+                !Equal(value, original?.Params.GetValueOrDefault(key) ?? default))
+                throw new CliProblem("invalid", "Use at most 2,000 characters for a rule step's text parameter.");
         var id = retained ?? context.NewId();
         if (id == Guid.Empty) throw new CliProblem("failed", "Couldn't make a new step id.");
         return new RuleStep(id, provider, values) { Extra = original?.Extra };
@@ -339,8 +362,11 @@ public static partial class Cli
                     ["errors"] = package.Errors.Select(Outside)
                 };
                 if (!valid) outside["id"] = Outside(package.Id);
-                if (package.State == PluginState.Invalid && manifest?.Version is { } version) outside["version"] = Outside(version);
-                return new { id = valid ? package.Id : null, version = package.State == PluginState.Invalid ? null : manifest?.Version,
+                var version = manifest?.Version;
+                var validVersion = package.State != PluginState.Invalid && version is { Length: >= 1 and <= 30 } &&
+                    version.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '+' or '-');
+                if (!validVersion && version is not null) outside["version"] = Outside(version);
+                return new { id = valid ? package.Id : null, version = validVersion ? version : null,
                     state = status, source, permissions = new { asked, allowed }, untrusted = outside };
             })), command, state);
 

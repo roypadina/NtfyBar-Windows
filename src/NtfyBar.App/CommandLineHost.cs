@@ -20,12 +20,12 @@ internal sealed partial class AppModel
     {
         if (_ending) throw new CliProblem("busy", "NtfyBar is busy. Try again.");
         stop.ThrowIfCancellationRequested();
-        var context = CliProgram.Context();
+        var context = CliProgram.Context(DataFolder);
         CliState? state = null;
         var oldTitle = Engine.Config.Publish.Title;
         var reply = Engine.CommandChange(snapshot =>
         {
-            state = snapshot with { Live = CommandFacts(snapshot.Config), Version = Version };
+            state = snapshot with { Live = CommandFacts(snapshot.Config, command.Verb == "settings"), Version = Version };
             return Cli.Run(command, input, state, context);
         }, change =>
         {
@@ -79,7 +79,7 @@ internal sealed partial class AppModel
         return values;
     }
 
-    private CliLive CommandFacts(AppConfig config)
+    private CliLive CommandFacts(AppConfig config, bool includeSystem)
     {
         var packages = Engine.Plugins?.Packages ?? [];
         var history = Engine.History;
@@ -93,7 +93,7 @@ internal sealed partial class AppModel
                 p.State, p.RuntimeProblem is { } error ? [.. p.Errors, error] : p.Errors)).ToArray(),
             Steps = Engine.CommandSteps(),
             Sounds = Sounds.All.Select(s => s.Name).ToArray(),
-            System = CommandSystem(),
+            System = includeSystem ? CommandSystem() : new(StringComparer.Ordinal),
             DirtyTopics = Edits.Topics.Values.Where(edit => edit.Dirty).Select(edit => edit.Draft.Id).ToHashSet(),
             DirtyServers = Edits.Servers.Values.Where(edit => edit.Dirty).Select(edit => edit.Id)
                 .Concat(SetupEdit is { Dirty: true } setup ? [setup.Id] : Array.Empty<Guid>()).ToHashSet(),
@@ -124,17 +124,24 @@ internal sealed partial class AppModel
 
     private CliWorkResult ComposeCommand(CliSend batch, AppConfig config)
     {
-        if (_publish is { IsSending: true } or { HoldsCommandDraft: true } || _publishDraft is not null)
+        if (_publish is { IsSending: true } or { HoldsCommandDraft: true } || _publishDraft is { } saved &&
+            (saved.Message.Length > 0 || saved.Files.Count > 0 || saved.Title != config.Publish.Title ||
+                saved.Tags.Length > 0 || saved.Priority != 3))
             return new CliWorkResult.Refused(CliWorkRefusal.PublishBusy);
+
+        var target = batch.TopicId is { } id ? config.Topic(id) :
+            (config.Publish.LastTopicId is { } last && config.Topic(last) is { Enabled: true } previous
+                ? previous : config.Topics.FirstOrDefault(t => t.Enabled));
+        var identity = target is null ? null : config.CommandIdentity(target);
+        if (batch.TopicId is not null && target is null ||
+            target is not null && (identity is null || Engine.Config.Topic(target.Id) is not { Enabled: true } current ||
+                Engine.Config.CommandIdentity(current) != identity))
+            return new CliWorkResult.Refused(CliWorkRefusal.Busy);
         if (!NtfyBar.Core.Engine.CommandFiles(batch.Files, DataFolder))
             return new CliWorkResult.Refused(CliWorkRefusal.InvalidFiles);
 
-        var target = batch.TopicId is { } id ? config.Topic(id) : config.SendTopic ?? config.Topics.FirstOrDefault(t => t.Enabled);
-        if (target is not null && (Engine.Config.Topic(target.Id) is not { Enabled: true } current ||
-            Engine.Config.CommandIdentity(current) != config.CommandIdentity(target)))
-            return new CliWorkResult.Refused(CliWorkRefusal.Busy);
         var draft = new PublishDraft(batch.Text ?? "", [.. batch.Files], batch.Title ?? config.Publish.Title,
-            string.Join(',', batch.Tags), batch.Priority, target?.Id);
+            string.Join(',', batch.Tags), batch.Priority, target?.Id, CommandTopic: true, CommandIdentity: identity);
         if (_publish is { } publish) publish.SetCommandDraft(draft);
         else _publishDraft = draft;
         ShowPublish([]);
@@ -143,8 +150,12 @@ internal sealed partial class AppModel
 
     private async Task SendFromExplorer(StartOptions request)
     {
-        var args = new List<string> { "--send" };
-        if (request.Topic is { } topic) args.Add($"--topic={topic}");
+        if (request.Topic is not { } topic)
+        {
+            ShowPublish(request.Files);
+            return;
+        }
+        var args = new List<string> { "--send", $"--topic={topic}" };
         args.Add("--");
         args.AddRange(request.Files);
         if (Cli.Parse(args) is not CliParsed.Command parsed) return;

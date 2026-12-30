@@ -55,7 +55,6 @@ public sealed record CliState
     public IReadOnlySet<Guid> UnreadableSignIns { get; init; }
     /// <summary>System settings supported by the host when closed. The live values provide the keys while running.</summary>
     public IReadOnlySet<string>? SystemKeys { get; init; }
-    private IReadOnlyList<string> UnreadableSignInWords { get; init; } = [];
 
     public static CliState Saved(string directory, string version = "", IReadOnlySet<string>? systemKeys = null)
     {
@@ -73,7 +72,7 @@ public sealed record CliState
     {
         return Decode(Path.GetFileName(path), () =>
         {
-            if (ConfigStore.ReadSettingsBytes(path) is not { } bytes) return default;
+            if (ConfigStore.ReadCommandSettingsBytes(path) is not { } bytes) return default;
             using var doc = ConfigStore.ParseSettings(bytes);
             if (doc.RootElement.ValueKind != JsonValueKind.Object) throw new JsonException();
             return doc.RootElement.Clone();
@@ -100,7 +99,6 @@ public sealed record CliState
     {
         if (raw.ValueKind != JsonValueKind.Object) throw new CliProblem("failed", "config.json can't be read.");
         var ids = UnreadableSignIns.ToHashSet();
-        var words = UnreadableSignInWords.ToList();
         if (raw.Field("servers").ValueKind != JsonValueKind.Array) return this;
         foreach (var (stored, server) in raw.Field("servers").EnumerateArray().Zip(Config.Servers))
         {
@@ -119,18 +117,21 @@ public sealed record CliState
             };
             if (valid) continue;
             ids.Add(server.Id);
-            if (pass is not null) words.Add(pass);
-            if (token is not null) words.Add(token);
         }
-        return this with { UnreadableSignIns = ids, UnreadableSignInWords = words };
+        return this with { UnreadableSignIns = ids };
     }
 
     internal CliRedactor Redactor(AppConfig? after = null) =>
-        new(after is null ? [Config] : [Config, after], UnreadableSignInWords);
+        new(after is null ? [Config] : [Config, after]);
 }
 
 public sealed record CliContext(DateTimeOffset Now, TimeZoneInfo TimeZone, Func<Guid> NewId, Func<string> RandomTopicName,
-    Func<string, bool> FolderExists, string ComputerName = "Windows", string DefaultDeviceTag = "ntfybar-win");
+    Func<string, bool> FolderExists, string ComputerName = "Windows", string DefaultDeviceTag = "ntfybar-win",
+    Func<string, string?>? ResolveDownloadDirectory = null)
+{
+    internal string? DownloadDirectory(string path) =>
+        ResolveDownloadDirectory is { } resolve ? resolve(path) : FolderExists(path) ? path : null;
+}
 
 public abstract record CliOutcome
 {

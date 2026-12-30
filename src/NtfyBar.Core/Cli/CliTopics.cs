@@ -114,6 +114,7 @@ public static partial class Cli
     {
         var label = command.Options.GetValueOrDefault("label")?.Trim() ?? "";
         if (label.Length == 0 || CliOutput.Clean(label) != label) throw new CliProblem("invalid", "Give the topic a label.");
+        if (CliOutput.TextLength(label) > 200) throw new CliProblem("invalid", "Use at most 200 characters for the topic label.");
         var server = command.Options.TryGetValue("server", out var selector) ? Server(selector, state) :
             state.Config.Servers.Count == 1 ? state.Config.Servers[0] :
                 throw new CliProblem("invalid", "Choose a server with --server. See: ntfybar servers list");
@@ -158,28 +159,33 @@ public static partial class Cli
                 }
                 return new CliOutcome.Work(new CliWork.Test(tested));
             case "add" or "login":
-                var auth = Credentials(command, input);
                 var config = state.Config.CopyForCli();
                 if (command.Subcommand == "add")
                 {
+                    var newAuth = Credentials(command, input);
                     var address = CliOutput.Clean(args[0]) == args[0] ? ServerConfig.CommandAddressFor(args[0]) : null;
                     if (address is null) throw new CliProblem("invalid", "Enter an http(s) address without a username, query or fragment.");
                     if (config.Servers.Any(s => s.CommandAddress == address))
                         throw new CliProblem("invalid", "That server is already in Settings › Servers.");
                     var id = context.NewId();
                     if (id == Guid.Empty || config.Server(id) is not null) throw new CliProblem("failed", "Couldn't make a new server id.");
-                    config.Servers.Add(new(id) { Url = address, Auth = auth });
-                    return Change(command, state, [new("servers." + Id(id), Null, Value(new { id = Id(id), address, signIn = SignIn(auth) }))], config);
+                    config.Servers.Add(new(id) { Url = address, Auth = newAuth });
+                    return Change(command, state, [new("servers." + Id(id), Null, Value(new { id = Id(id), address, signIn = SignIn(newAuth) }))], config);
                 }
                 var old = Server(args[0], state);
                 CleanEdit(old.Id, "server", state);
                 if (old.CommandAddress is null) throw new CliProblem("invalid", "Check the address in Settings › Servers.");
+                if (!config.Commands.AllowProtected && (old.Auth.Type != AuthTypes.None || state.UnreadableSignIns.Contains(old.Id)))
+                    throw Protected("sign-in");
+                var auth = Credentials(command, input);
                 var server = old.CopyForCli();
                 auth.Extra = old.Auth.Extra;
                 server.Auth = auth;
                 config.Servers[config.Servers.FindIndex(s => s.Id == old.Id)] = server;
-                return Change(command, state, [new("signIn", SignIn(old.Auth), SignIn(auth))], config,
-                    notes: SameModel(old.Auth, auth) ? [] : ["Sign-in saved."]);
+                var changed = !SameModel(old.Auth, auth);
+                var replacement = changed && old.Auth.Type != AuthTypes.None;
+                return Change(command, state, [replacement ? new("signIn", Value("set"), Value("replaced"))
+                    : new("signIn", SignIn(old.Auth), SignIn(auth))], config, notes: changed ? ["Sign-in saved."] : []);
             default: throw Usage("servers");
         }
     }

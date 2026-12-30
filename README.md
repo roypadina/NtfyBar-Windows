@@ -4,7 +4,10 @@ NtfyBar is a Windows tray app for [ntfy](https://ntfy.sh). Scripts and servers s
 
 ## Install and set up
 
-1. Download and run `NtfyBar-Setup.exe` from [Releases](https://github.com/roypadina/NtfyBar-Windows/releases) on Windows 11. Setup installs for your account and includes the .NET runtime.
+The first release is being prepared. The installer is unsigned for now. Windows may show “Windows protected your PC,”
+and Smart App Control may block it.
+
+1. When it is available, download and run `NtfyBar-Setup.exe` from [Releases](https://github.com/roypadina/NtfyBar-Windows/releases) on Windows 11. Setup installs for your account and includes the .NET runtime.
 2. Open NtfyBar from Start. In **Welcome**, enter the server address, sign-in if needed, and the name of a topic. On a public server, use a long random topic name and keep it private. A new topic shows notifications. **Settings › Topics** has the rest, such as **Copy the message to the clipboard** and **Download attachments**.
 3. Click **Connect** to check read access and save. If the server is unavailable, **Save Anyway** lets you keep the setup and try later. You can reopen Welcome from **About NtfyBar** or use **Add a Topic** in the empty panel.
 

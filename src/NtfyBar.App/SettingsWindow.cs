@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using NtfyBar.Core;
 using PadinaDesign;
 using static PadinaDesign.PD;
@@ -85,6 +86,8 @@ internal sealed partial class SettingsWindow : PDWindow
     private readonly PDSettings _pages;
     private readonly ISettingsHost? _host;
     private bool? _allowed;
+    private readonly Dictionary<PDField, bool> _generalFields = [];
+    private bool _refreshGeneral;
 
     public SettingsWindow(AppModel model, string page = "", ISettingsHost? host = null) : base("NtfyBar Settings", new Border(), 940, 700)
     {
@@ -95,6 +98,7 @@ internal sealed partial class SettingsWindow : PDWindow
         Engine.RulesChanged += RefreshCleanEditor;
         Closed += (_, _) =>
         {
+            _refreshGeneral = false;
             Engine.ConfigChanged -= RefreshCleanEditor;
             Engine.RulesChanged -= RefreshCleanEditor;
             _model.Edits.PruneRemoved(null);
@@ -104,7 +108,7 @@ internal sealed partial class SettingsWindow : PDWindow
         // Windows' own settings may have changed meanwhile. Only then: a page built anew under the pointer eats the click.
         Activated += (_, _) =>
         {
-            if (_pages.Open == "General" && _allowed != _host?.NotificationsAllowed) _pages.Refresh();
+            if (_allowed != _host?.NotificationsAllowed) RefreshCommandGeneral();
         };
     }
 
@@ -124,7 +128,28 @@ internal sealed partial class SettingsWindow : PDWindow
 
     internal void RefreshCommandGeneral()
     {
-        if (_pages.Open == "General") _pages.Refresh();
+        if (_pages.Open != "General") return;
+        _refreshGeneral = _generalFields.Any(pair => pair.Key.Box.IsKeyboardFocusWithin || pair.Key.Box.IsFocused ||
+            pair.Value && pair.Key.Problem.Length > 0);
+        if (!_refreshGeneral) _pages.Refresh();
+    }
+
+    private PDField GeneralField(PDField field)
+    {
+        _generalFields.Add(field, false);
+        field.Box.TextChanged += (_, _) =>
+        {
+            if (_generalFields.ContainsKey(field)) _generalFields[field] = true;
+        };
+        field.Box.LostFocus += (_, _) =>
+        {
+            if (_generalFields.ContainsKey(field)) _generalFields[field] = false;
+            if (_refreshGeneral) Dispatcher.BeginInvoke(() =>
+            {
+                if (_refreshGeneral) RefreshCommandGeneral();
+            }, DispatcherPriority.Background);
+        };
+        return field;
     }
 
     private void RefreshPlugins()
@@ -144,6 +169,11 @@ internal sealed partial class SettingsWindow : PDWindow
         new("About", PDGlyph.Info, About),
     ], page.Length > 0 ? page : _model.Edits.Page, p =>
     {
+        if (p != "General")
+        {
+            _generalFields.Clear();
+            _refreshGeneral = false;
+        }
         _model.Edits.Page = p;
         _model.Edits.PruneRemoved(p);
     });

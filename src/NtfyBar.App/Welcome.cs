@@ -58,14 +58,20 @@ internal static class Welcome
         connect = new PDButton("Connect", Connect, "Test the connection, then start (Enter)", PDButtonKind.Filled) { IsDefault = true };
         name = new PDField("Topic name", "", s => { topic = s.Trim(); name!.Problem = ""; Changed(); }, "e.g. builds-7f3k9q2x", mono: true, width: 214,
             button: new PDButton("Random", () => name!.Box.Text = TopicConfig.RandomName(), "A long name nobody can guess", small: true));
-        var server = new ServerFields(edit, Changed, "Your server", "The free public one is fine to start with, or enter your own ntfy server. A sign-in is stored encrypted for your Windows account.");
+        var server = new ServerFields(edit, () => { edit.Dirty = true; Changed(); }, "Your server", "The free public one is fine to start with, or enter your own ntfy server. A sign-in is stored encrypted for your Windows account.");
         var sheet = new PDSetupSheet("Welcome to NtfyBar", "Scripts and servers send ntfy push messages with one HTTP request. NtfyBar shows them on this PC, as a notification or a popup that stays until you act.",
             V(0, V(18, server.Group,
                 new PDGroup("One topic", "Messages sent to this name show up here. On a public server, pick a name nobody can guess.", null, name)), said),
-            [anyway, connect], leading: new PDButton(known is not null && model.Engine.Config.Topics.Count > 0 ? "Back" : "Set Up Later", () => { revision++; later(); }, "Return to setup later") { HorizontalAlignment = HorizontalAlignment.Left }, sign: new Image { Source = PDLook.AppIcon, Width = 52, Height = 52, VerticalAlignment = VerticalAlignment.Top });
+            [anyway, connect], leading: new PDButton(known is not null && model.Engine.Config.Topics.Count > 0 ? "Back" : "Set Up Later", () => { Abandon(); later(); }, "Return to setup later") { HorizontalAlignment = HorizontalAlignment.Left }, sign: new Image { Source = PDLook.AppIcon, Width = 52, Height = 52, VerticalAlignment = VerticalAlignment.Top });
 
-        sheet.Unloaded += (_, _) => revision++;
+        sheet.Unloaded += (_, _) => Abandon();
         return sheet;
+
+        void Abandon()
+        {
+            revision++;
+            if (ReferenceEquals(model.SetupEdit, edit)) model.SetupEdit = null;
+        }
 
         async void Connect()
         {

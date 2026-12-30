@@ -15,6 +15,7 @@ internal static class CliPaths
 
     internal static string Absolute(string path)
     {
+        if (OperatingSystem.IsWindows()) return Path.GetFullPath(path);
         if (Path.IsPathFullyQualified(path)) return path;
         if (Path.GetPathRoot(path) is { Length: > 0 } root)
             return Path.Combine(Path.GetFullPath(root), path[root.Length..]);
@@ -40,27 +41,7 @@ internal static class CliPaths
             path = path[4..];
         }
         if (path.StartsWith(@"\\.\", StringComparison.Ordinal)) return null;
-        path = Absolute(path);
-        var root = Path.GetPathRoot(path)!;
-        if (path[root.Length..].Split('\\').Contains(".."))
-        {
-            // Resolve each directory before taking its parent, including junctions.
-            var parts = path[root.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries);
-            path = root;
-            foreach (var part in parts)
-            {
-                if (part == ".") continue;
-                if (part == "..")
-                {
-                    if (!Directory.Exists(path)) return null;
-                    path = Path.GetDirectoryName(path) ?? path;
-                }
-                else if (WindowsReal(Path.Combine(path, part)) is { } resolved) path = resolved;
-                else return null;
-            }
-            return path;
-        }
-        return WindowsReal(path);
+        return WindowsReal(Path.GetFullPath(path));
     }
 
     private static string? WindowsReal(string path)

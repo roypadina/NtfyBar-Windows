@@ -380,6 +380,75 @@ public sealed class CliIntegrationTests
     }
 
     [Fact]
+    public void AFailedStartupRulesRevisionCannotBeReusedByACommand()
+    {
+        using var temp = new TempDir();
+        var store = new ConfigStore(temp.Path);
+        store.SaveConfig(new AppConfig { Servers = [] });
+        const string invalid = """{"rules":{}}""";
+        File.WriteAllText(store.RulesPath, invalid);
+        using var engine = new Engine(store);
+        Assert.True(engine.Start());
+        var command = Parse("rules", "add", "-");
+        var error = Assert.Throws<CliProblem>(() => engine.CommandChange(state => Cli.Run(command,
+            """{"name":"Example","enabled":false}""", state with { Live = new() }, Context)));
+        Assert.Equal("rules.json can't be read.", error.Message);
+        Assert.Equal(invalid, File.ReadAllText(store.RulesPath));
+        Assert.Empty(engine.Rules.Rules);
+    }
+
+    [Fact]
+    public void ACommandAppliesAnExternalTopicRemovalBeforeSaving()
+    {
+        using var temp = new TempDir();
+        var store = new ConfigStore(temp.Path);
+        var config = new AppConfig();
+        var removed = new TopicConfig { ServerId = config.Servers[0].Id, Topic = "fixture", Enabled = false };
+        config.Topics.Add(removed);
+        store.SaveConfig(config);
+        store.SaveRules(new RulesFile
+        {
+            Rules = [new Rule("Example") { TopicIds = [removed.Id], Enabled = true }],
+        });
+        using var engine = new Engine(store, reloadInterval: TimeSpan.FromMinutes(1));
+        Assert.True(engine.Start());
+
+        config.Topics.Clear();
+        store.SaveConfig(config);
+        var command = Parse("settings", "set", "publish.title", "After removal");
+        Assert.IsType<CliOutcome.SaveConfig>(engine.CommandChange(snapshot =>
+            Cli.Run(command, null, snapshot with { Live = new() }, Context)));
+
+        var saved = Assert.Single(store.LoadRules()!.Rules);
+        Assert.Equal([removed.Id], saved.TopicIds);
+        Assert.False(saved.Enabled);
+        Assert.Equal("After removal", engine.Config.Publish.Title);
+    }
+
+    [Fact]
+    public async Task ARunningAppWithoutAPipeReturnsBusyBeforeTheSendDeadline()
+    {
+        var name = Guid.NewGuid().ToString("N")[..10];
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var answer = await CliPipeClient.Send(name, ["--send", "fixture.txt"], null, () => true, timeout: TimeSpan.FromSeconds(8));
+        Assert.Contains("busy", answer.Err);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(7), $"Waited {clock.Elapsed} for the first connection.");
+    }
+
+    [Fact]
+    public async Task AnAppStartedByTheClientCanTakeMoreThanFiveSeconds()
+    {
+        var name = Guid.NewGuid().ToString("N")[..10];
+        var launched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var call = CliPipeClient.Send(name, ["--send", "fixture.txt"], null, () => false, () => launched.TrySetResult(),
+            timeout: TimeSpan.FromSeconds(8));
+        await launched.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await Task.Delay(TimeSpan.FromSeconds(5.1));
+        using var host = new CliPipeHost(name, (_, _, _) => Task.FromResult(new CliAnswer("ready")));
+        Assert.Equal("ready", (await call).Out);
+    }
+
+    [Fact]
     public async Task ProgramUsesOnlySavedFilesInAMadeUpHome()
     {
         using var temp = new TempDir();

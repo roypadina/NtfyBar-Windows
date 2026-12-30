@@ -41,37 +41,55 @@ internal sealed class KitParts : IDisposable
         calm.Tick += (_, _) => TryCard();
     }
 
-    private const string AutostartMigrated = "autostartMigrated", CommandPath = "commandPath";
+    private const string AutostartMigrated = "autostartMigrated", CommandPath = "commandPath", CommandPathOwned = "commandPathOwned";
 
     internal bool IsPreview => preview;
     public KitApp App { get; }
 
-    internal void MigrateAutostart(bool configured)
+    internal void MigrateAutostart(bool? configured)
     {
-        if (store.Flag(AutostartMigrated) == true) return;
-        Shell.FollowAutostart(configured);
+        if (!Shell.RestoreAutostart(store, Shell.SetAutostart))
+        {
+            if (configured is not { } on || store.Flag(AutostartMigrated) == true) return;
+            Shell.FollowAutostart(on);
+        }
         store.Set(AutostartMigrated, true);
     }
 
     internal void SetAutostart(bool on)
     {
         Shell.SetAutostart(on);
+        if (store.Node(Shell.AutostartKey) is not null) store.Remove(Shell.AutostartKey);
         if (store.Flag(AutostartMigrated) != true) store.Set(AutostartMigrated, true);
     }
 
     internal void AddCommandPath()
     {
-        if (UserPath.InstalledBin is not { } bin || store.Text(CommandPath) == bin ||
-            !File.Exists(Path.Combine(bin, "ntfybar.exe"))) return;
-        UserPath.Add(bin);
+        if (UserPath.InstalledBin is { } bin && File.Exists(Path.Combine(bin, "ntfybar.exe")))
+            AddCommandPath(store, bin, folder => UserPath.Add(folder));
+    }
+
+    internal static void AddCommandPath(KitStore store, string bin, Func<string, bool> add)
+    {
+        if (string.Equals(store.Text(CommandPath), bin, StringComparison.OrdinalIgnoreCase)) return;
+        if (add(bin)) store.Set(CommandPathOwned, bin);
         store.Set(CommandPath, bin);
     }
 
     internal static void RemoveCommandPath()
     {
-        if (UserPath.InstalledBin is not { } bin) return;
-        UserPath.Remove(bin);
-        KitStore.For(AppFor(ConfigStore.DefaultDirectory)).Remove(CommandPath);
+        if (UserPath.InstalledBin is { } bin)
+            RemoveCommandPath(KitStore.For(AppFor(ConfigStore.DefaultDirectory)), bin, folder => UserPath.Remove(folder));
+    }
+
+    internal static void RemoveCommandPath(KitStore store, string bin, Action<string> remove)
+    {
+        if (string.Equals(store.Text(CommandPathOwned), bin, StringComparison.OrdinalIgnoreCase))
+        {
+            remove(bin);
+            store.Remove(CommandPathOwned);
+        }
+        if (string.Equals(store.Text(CommandPath), bin, StringComparison.OrdinalIgnoreCase)) store.Remove(CommandPath);
     }
 
     internal static KitApp AppFor(string dataFolder) =>

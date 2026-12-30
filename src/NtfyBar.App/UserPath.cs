@@ -38,23 +38,27 @@ internal static class UserPath
         }
     }
 
-    internal static void Add(string folder, RegistryKey? root = null)
+    internal static bool Add(string folder, RegistryKey? root = null)
     {
-        if (folder.Contains(';')) return;
+        if (folder.Contains(';')) return false;
         using var key = (root ?? Registry.CurrentUser).CreateSubKey(Key);
         var value = Read(key);
-        if (Entries(value).Any(entry => IsFolder(entry, folder))) return;
+        if (Entries(value).Any(entry => IsFolder(entry, folder))) return false;
         var kind = key.GetValueNames().Contains(Name, StringComparer.OrdinalIgnoreCase) ? key.GetValueKind(Name) : RegistryValueKind.ExpandString;
         key.SetValue(Name, value.Length == 0 ? folder : value.EndsWith(';') ? $"{value}{folder};" : $"{value};{folder}", kind);
         if (root is null) Tell();
+        return true;
     }
 
     internal static void Remove(string folder, RegistryKey? root = null)
     {
         using var key = (root ?? Registry.CurrentUser).OpenSubKey(Key, writable: true);
-        if (key is null || Read(key) is not { Length: > 0 } value ||
-            !Entries(value).Contains(folder, StringComparer.OrdinalIgnoreCase)) return;
-        var rest = string.Join(';', Entries(value).Where(entry => !entry.Equals(folder, StringComparison.OrdinalIgnoreCase)));
+        if (key is null || Read(key) is not { Length: > 0 } value) return;
+        var entries = Entries(value).ToList();
+        var index = entries.FindIndex(entry => entry.Equals(folder, StringComparison.OrdinalIgnoreCase));
+        if (index < 0) return;
+        entries.RemoveAt(index);
+        var rest = string.Join(';', entries);
         if (rest.Length > 0) key.SetValue(Name, rest, key.GetValueKind(Name));
         else key.DeleteValue(Name);
         if (root is null) Tell();

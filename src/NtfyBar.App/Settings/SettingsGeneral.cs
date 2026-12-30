@@ -16,6 +16,8 @@ internal sealed partial class SettingsWindow
 
     private UIElement General()
     {
+        _generalFields.Clear();
+        _refreshGeneral = false;
         var c = Engine.Config;
         PDToggle? start = null, sendTo = null;
         start = new PDToggle("Start with Windows", _model.Kit.IsPreview ? c.LaunchAtLogin : Shell.StartsWithWindows, on =>
@@ -28,13 +30,13 @@ internal sealed partial class SettingsWindow
         var kit = _host?.Kit;
         var now = DateTimeOffset.Now;
         PDField? tag = null;
-        tag = new PDField("Device tag", c.Publish.DeviceTag, s =>
+        tag = GeneralField(new PDField("Device tag", c.Publish.DeviceTag, s =>
         {
             s = s.Trim();
             var ok = s.Length > 0 && !s.Contains(',') && !s.Contains(' ');
             tag!.Problem = ok ? "" : "One word, no commas. Not saved yet.";
             if (ok) _model.Try(x => x.Publish.DeviceTag = s);
-        }, "ntfybar-win", "One word that marks what comes from this PC. Every device needs its own.", 200, mono: true);
+        }, "ntfybar-win", "One word that marks what comes from this PC. Every device needs its own.", 200, mono: true));
 
         PDToggle allowCommands = null!;
         allowCommands = new PDToggle("Let commands change protected settings", c.Commands.AllowProtected, on =>
@@ -59,7 +61,7 @@ internal sealed partial class SettingsWindow
             PopupStyles(() => Engine.Config, change => _model.Update(change), _host is { } host ? host.PreviewPopup : null),
             QuietHoursGroup(),
             new PDGroup("Sending",
-                new PDField("Sender name", c.Publish.Title, s => _model.Try(x => x.Publish.Title = s.Trim()), "none", "The title over what this PC sends.", 200),
+                GeneralField(new PDField("Sender name", c.Publish.Title, s => _model.Try(x => x.Publish.Title = s.Trim()), "none", "The title over what this PC sends.", 200)),
                 tag),
             new PDGroup("Received files",
                 new PDLine("Save them to", "", H(8, folder,
@@ -226,7 +228,7 @@ internal sealed partial class SettingsWindow
         return new PDGroup("Quiet hours for sending",
             "Only for messages NtfyBar sends — rules and Publish — so nobody's phone rings at night. For incoming messages, use Pause or give the topic a quieter plan. Times are 24-hour HH:MM.", null,
             new PDToggle("Cap the priority of messages NtfyBar sends", hours.Enabled, on => _model.Try(c => c.QuietHours.Enabled = on)),
-            new PDPair(start, end),
+            new PDPair(GeneralField(start), GeneralField(end)),
             new PDPicker<int>("Highest priority during quiet hours", Priorities.Reverse(), hours.MaxPriority, p => _model.Try(c => c.QuietHours.MaxPriority = p)));
 
         void SaveTimes()

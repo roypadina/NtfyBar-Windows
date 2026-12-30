@@ -99,7 +99,7 @@ internal sealed class PublishWindow : PDWindow
     {
         if (!_titleEdited) _title = _model.Engine.Config.Publish.Title;
         var topics = _model.Engine.Config.Topics.Where(t => t.Enabled).ToList();
-        if (!_commandTopic && !topics.Any(t => t.Id == _topic))
+        if (!_commandTopic && !HasDraft && !_sending && !topics.Any(t => t.Id == _topic))
             _topic = _model.Engine.Config.SendTopic?.Id ?? topics.FirstOrDefault()?.Id;
         var choices = topics.Select(t => (t.Id, t.DisplayLabel)).ToList();
         _topicWasAvailable = CanUseTopic;
@@ -109,16 +109,16 @@ internal sealed class PublishWindow : PDWindow
             ? new PDGroup("",
                 new PDPicker<Guid>("Topic", choices, selected, t =>
                 {
-                    if (t == Guid.Empty) return;
-                    _topic = t;
+                    _topic = t == Guid.Empty ? null : t;
                     _commandTopic = false;
                     _commandIdentity = null;
+                    _topicWasAvailable = CanUseTopic;
                     Update();
                 }),
                 new PDField("Title", _title, s => { _title = s; _titleEdited = true; }, "none", width: 230),
                 new PDField("Tags", _tags, s => _tags = s, "extra, comma-separated", width: 230),
                 new PDPicker<int>("Priority", [(1, "1 · Min"), (2, "2 · Low"), (3, "3 · Default"), (4, "4 · High"), (5, "5 · Urgent")], _priority, p => _priority = p))
-            : new PDGroup("Topic", new PDNothing("No topics — add one in Settings", PDGlyph.Bell, new PDButton("Add a Topic",
+            : new PDGroup(HasDraft || _commandTopic ? "Choose a topic" : "Topic", new PDNothing("No topics — add one in Settings", PDGlyph.Bell, new PDButton("Add a Topic",
                 () => _model.ShowSettings("Topics"), "Settings, Topics", small: true)));
         _send.IsEnabled = CanSend;
     }
@@ -134,9 +134,9 @@ internal sealed class PublishWindow : PDWindow
         Files();
     }
 
-    internal void RefreshCommandTopic()
+    internal void RefreshTopic()
     {
-        if (_commandTopic && _topicWasAvailable != CanUseTopic) RefreshTopics();
+        if (_topicWasAvailable != CanUseTopic) RefreshTopics();
     }
 
     internal void RefreshDefaultTitle()

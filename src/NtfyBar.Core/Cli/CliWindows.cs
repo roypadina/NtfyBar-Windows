@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -14,7 +15,12 @@ public static class CliWindows
 
     public static string InstanceName(string? home) => home is null ? Instance : $"{Instance}-test-{CliProgram.DirectoryKey(home)}";
 
-    public static string PipeName(string directory) => $"{Instance}-commands-{UserSid()}-{CliProgram.DirectoryKey(directory)}";
+    // Pipes are machine-wide, but the single-instance mutex belongs to the session.
+    public static string PipeName(string directory)
+    {
+        using var process = Process.GetCurrentProcess();
+        return $"{Instance}-commands-{UserSid()}-{CliProgram.DirectoryKey(directory)}-{process.SessionId}";
+    }
 
     public static bool Running(string? home)
     {

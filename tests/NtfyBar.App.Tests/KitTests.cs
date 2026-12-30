@@ -55,6 +55,54 @@ public class KitTests
         finally { Directory.Delete(folder, recursive: true); }
     });
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void AutostartComesBackOnceIfItWasOnAndDataWasKept(bool wasOn, bool keepData)
+    {
+        var folder = Directory.CreateTempSubdirectory("ntfybar-autostart-test-");
+        try
+        {
+            var data = Directory.CreateDirectory(Path.Combine(folder.FullName, "data")).FullName;
+            var on = wasOn;
+            Cleanup.RemoveAutostart(data, wasOn, value => on = value);
+            Assert.False(on);
+            if (!keepData) Directory.Delete(data, recursive: true);
+
+            var store = KitStore.For(KitParts.AppFor(data));
+            Assert.Equal(wasOn && keepData, Shell.RestoreAutostart(store, value => on = value));
+            Assert.Equal(wasOn && keepData, on);
+            Assert.False(Shell.RestoreAutostart(store, _ => throw new InvalidOperationException("Already restored")));
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CleanupRemovesOnlyAPathEntryThatNtfyBarAdded(bool added) => Run(() =>
+    {
+        using var fixture = new AppFixture();
+        var store = KitStore.For(KitParts.AppFor(fixture.Store.Directory));
+        var bin = Path.Combine(fixture.Store.Directory, "bin");
+        var attempts = 0;
+        bool Add(string path)
+        {
+            Assert.Equal(bin, path);
+            attempts++;
+            return added;
+        }
+        KitParts.AddCommandPath(store, bin, Add);
+        KitParts.AddCommandPath(store, bin, Add);
+        Assert.Equal(1, attempts);
+
+        var removed = new List<string>();
+        KitParts.RemoveCommandPath(store, bin, removed.Add);
+        KitParts.RemoveCommandPath(store, bin, removed.Add);
+        Assert.Equal(added ? [bin] : Array.Empty<string>(), removed);
+    });
+
     [Fact]
     public void FailedSendToRestoreKeepsTheValueAndLogsOnce() => Run(() =>
     {

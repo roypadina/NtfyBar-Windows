@@ -16,7 +16,29 @@ public sealed partial class Engine
             if (rulesBytes is null && _rulesBytes is not null) throw Unreadable(_store.RulesPath);
             var config = Decode(_store.ConfigPath, () => _store.DecodeConfig(configBytes));
             if (_validConfig && configBytes is null && _configBytes is null) config = Config;
-            var rules = SameBytes(rulesBytes, _rulesBytes) ? Rules : Decode(_store.RulesPath, () => _store.DecodeRules(rulesBytes));
+            var configChanged = !SameBytes(configBytes, _configBytes);
+            var rulesChanged = !_validRulesRevision || !SameBytes(rulesBytes, _rulesBytes);
+            var rules = rulesChanged ? Decode(_store.RulesPath, () => _store.DecodeRules(rulesBytes)) : Rules;
+            if (configChanged || rulesChanged)
+            {
+                Compare();
+                if (rulesChanged)
+                {
+                    _rulesBytes = rulesBytes;
+                    ApplyRulesRevision(rules);
+                }
+                if (configChanged)
+                {
+                    _configBytes = configBytes;
+                    ApplyReloadedConfig(config);
+                }
+                // A normal reload can save migrated settings or detach rules from removed topics.
+                configBytes = _configBytes;
+                rulesBytes = _rulesBytes;
+                if (configChanged) config = Config;
+                rules = Rules;
+                Compare();
+            }
             var state = new CliState(config, rules.Rules, Directory: _store.Directory);
             if (configBytes is not null) state = state.InspectSignIns(configBytes);
             var result = run(state);
@@ -33,7 +55,7 @@ public sealed partial class Engine
                     case CliOutcome.SaveRules(var next, _):
                         var updatedRules = new RulesFile { Rules = [.. next], SchemaVersion = rules.SchemaVersion, Extra = rules.Extra };
                         _rulesBytes = _store.SaveRulesRevision(updatedRules, false, Compare);
-                        SetRules(updatedRules);
+                        ApplyRulesRevision(updatedRules);
                         break;
                     case CliOutcome.System change when system is not null:
                         Compare();

@@ -9,7 +9,7 @@ namespace NtfyBar.App;
 /// <summary>Explorer, autostart and Send To integration. Everything is per user (HKCU, %APPDATA%): no admin rights.</summary>
 internal static class Shell
 {
-    internal const string SendToKey = "sendTo";
+    internal const string SendToKey = "sendTo", AutostartKey = "restoreAutostart";
     private static string ExePath => Environment.ProcessPath ?? throw new InvalidOperationException("no process path");
 
     public static string SendToShortcut =>
@@ -28,6 +28,14 @@ internal static class Shell
     {
         if (on) SignIn.TurnOn();
         else SignIn.TurnOff();
+    }
+
+    internal static bool RestoreAutostart(KitStore store, Action<bool> set)
+    {
+        if (store.Flag(AutostartKey) != true) return false;
+        set(true);
+        store.Remove(AutostartKey);
+        return true;
     }
 
     public static bool SendToExists => File.Exists(SendToShortcut);

@@ -5,10 +5,11 @@ namespace NtfyBar.App;
 
 internal sealed partial class AppModel
 {
-    internal async Task<CliAnswer> RunCommand(CliCommand command, string? input, CancellationToken stop)
+    internal async Task<CliAnswer> RunCommand(CliCommand command, string? input, CancellationToken stop,
+        Action<CliWork, CliWorkResult?>? observe = null)
     {
         CliAnswer answer;
-        try { answer = await PerformCommand(command, input, stop); }
+        try { answer = await PerformCommand(command, input, stop, observe); }
         catch (CliProblem problem) { answer = Cli.Failure(problem, command.Json); }
         catch (Exception e) when (e is not OutOfMemoryException) { answer = Cli.Failure(new("failed", "The command failed."), command.Json); }
         Log.Info($"command {command.Verb} {command.Subcommand ?? ""} {answer.Exit}");
@@ -16,7 +17,8 @@ internal sealed partial class AppModel
         return answer;
     }
 
-    private async Task<CliAnswer> PerformCommand(CliCommand command, string? input, CancellationToken stop)
+    private async Task<CliAnswer> PerformCommand(CliCommand command, string? input, CancellationToken stop,
+        Action<CliWork, CliWorkResult?>? observe)
     {
         if (_ending) throw new CliProblem("busy", "NtfyBar is busy. Try again.");
         stop.ThrowIfCancellationRequested();
@@ -52,7 +54,9 @@ internal sealed partial class AppModel
                 RefreshCommandSettings();
                 return value;
             case CliOutcome.Work(var work):
+                observe?.Invoke(work, null);
                 var result = await CommandWork(work, state!, stop);
+                observe?.Invoke(work, result);
                 return Cli.Finish(work, result, state!, context, command.Json);
             default: throw new CliProblem("failed", "The command failed.");
         }
@@ -112,7 +116,8 @@ internal sealed partial class AppModel
             case CliWork.Messages(var query):
                 var topics = query.TopicIds.ToHashSet();
                 var rows = Engine.History.Items.Where(row => topics.Contains(row.TopicId) && (!query.UnreadOnly || !row.Read) &&
-                    (query.Since is null || row.Date >= query.Since)).Take(query.Limit + 1).Select(CliMessage.FromRecent).ToArray();
+                    (query.Since is null || row.Date >= query.Since)).OrderByDescending(row => row.Date)
+                    .Take(query.Limit + 1).Select(CliMessage.FromRecent).ToArray();
                 return new CliWorkResult.Messages(rows, rows.Length > query.Limit);
             case CliWork.Send(var batch):
                 using (var cancel = CancellationTokenSource.CreateLinkedTokenSource(stop, _quit.Token))
@@ -159,8 +164,26 @@ internal sealed partial class AppModel
         args.Add("--");
         args.AddRange(request.Files);
         if (Cli.Parse(args) is not CliParsed.Command parsed) return;
-        var answer = await RunCommand(parsed.Value, null, _quit.Token);
-        if (answer.Exit != 0 && answer.Err.Length > 0 && !answer.Out.Contains("opened: true", StringComparison.Ordinal))
-            PostToast("Nothing was sent", answer.Err.Replace("ntfybar: ", "", StringComparison.Ordinal).TrimEnd());
+        var total = 0;
+        CliWorkResult? result = null;
+        var answer = await RunCommand(parsed.Value, null, _quit.Token, (work, progress) =>
+        {
+            if (work is CliWork.Send(var batch)) total = batch.Count;
+            result = progress;
+        });
+        if (answer.Exit == 0 || result is CliWorkResult.Compose(true)) return;
+
+        var reason = answer.Err.Replace("ntfybar: ", "", StringComparison.Ordinal).TrimEnd();
+        if (result is CliWorkResult.Send(var sent, var uncertain, _) && (sent > 0 || uncertain))
+        {
+            var progress = $"({sent} of {total} went out)";
+            var notice = reason.Length > 0 ? $"{reason} {progress}" : progress;
+            if (uncertain) notice += " One more may have gone out.";
+            PostToast("Couldn't send", notice);
+        }
+        else if (total > 0 && result is null)
+            PostToast("Couldn't send", $"{reason} A send may have gone out.".TrimStart());
+        else if (reason.Length > 0)
+            PostToast("Nothing was sent", reason);
     }
 }

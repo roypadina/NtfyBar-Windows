@@ -129,7 +129,7 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
             PostToast("NtfyBar: config.json is not valid", "Open Settings to save a new configuration.", [new("Settings", SettingsAction)]);
         if (!Kit.IsPreview)
         {
-            if (_configOk) TrySystem("Start with Windows", () => Kit.MigrateAutostart(Engine.Config.LaunchAtLogin), quiet: options.Quiet);
+            TrySystem("Start with Windows", () => Kit.MigrateAutostart(_configOk ? Engine.Config.LaunchAtLogin : null), quiet: options.Quiet);
             TrySystem("the command line PATH", Kit.AddCommandPath, quiet: true);
             ApplyHotKey();
         }
@@ -267,7 +267,7 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
             RestoreDrafts();
         }
         ScheduleResume();
-        _publish?.RefreshCommandTopic();
+        _publish?.RefreshTopic();
         if (_started && !Kit.IsPreview && !_ending && !_recordingHotKey) RegisterHotkeys(new HotkeyPlan(Engine.Config));
         Tell();
     }

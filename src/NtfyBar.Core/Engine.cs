@@ -64,6 +64,7 @@ public sealed partial class Engine : IDisposable
     private byte[]? _configBytes, _rulesBytes;
     private string? _knownDamagedHistory;
     private bool _validConfig, _pluginsStopping;
+    private bool _validRulesRevision = true;
     private DateTimeOffset? _lastReconnect;
     private long? _reconnectDue;
     private DateTimeOffset _lastPurge;
@@ -173,6 +174,7 @@ public sealed partial class Engine : IDisposable
                 }
             }
             var loadedRules = ReadSettings(_store.RulesPath, _store.DecodeRules, out _rulesBytes);
+            _validRulesRevision = loadedRules is not null;
             if (loaded is not null) Config = loaded;
             _validConfig = loaded is not null;
             SendShortcutUnplaced = _store.SendShortcutMoved && loaded?.Publish.UnplacedHotkey is not null;
@@ -287,13 +289,23 @@ public sealed partial class Engine : IDisposable
 
     private bool ReloadFiles(bool force)
     {
-        var rulesOk = ReloadSettings(_store.RulesPath, _store.DecodeRules, force, ref _rulesBytes, rules => SetRules(rules), reloadMissing: force);
-        var configOk = ReloadSettings(_store.ConfigPath, _store.DecodeConfig, force, ref _configBytes, config =>
-        {
-            if (_store.ShouldSaveAgain) SaveLoaded(config); // Before the app hears of it and saves something newer.
-            ApplyLoadedConfig(config);
-        }, reloadMissing: false);
+        var rulesOk = ReloadSettings(_store.RulesPath, _store.DecodeRules, force || !_validRulesRevision, ref _rulesBytes,
+            ApplyRulesRevision, reloadMissing: force);
+        var configOk = ReloadSettings(_store.ConfigPath, _store.DecodeConfig, force, ref _configBytes,
+            ApplyReloadedConfig, reloadMissing: false);
         return rulesOk && configOk;
+    }
+
+    private void ApplyReloadedConfig(AppConfig config)
+    {
+        if (_store.ShouldSaveAgain) SaveLoaded(config); // Before the app hears of it and saves something newer.
+        ApplyLoadedConfig(config);
+    }
+
+    private void ApplyRulesRevision(RulesFile rules)
+    {
+        _validRulesRevision = true;
+        SetRules(rules);
     }
 
     public void UpdateConfig(AppConfig config, bool repairInvalid = false) =>
@@ -344,7 +356,7 @@ public sealed partial class Engine : IDisposable
         {
             _rulesBytes = WriteSettings(_store.RulesPath, _rulesBytes, _store.DecodeRules, Rules, edit, _store.SaveRulesRevision,
                 repairInvalid, replace, out var rules);
-            SetRules(rules);
+            ApplyRulesRevision(rules);
         }
     }
 

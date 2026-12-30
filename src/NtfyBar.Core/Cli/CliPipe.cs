@@ -244,15 +244,15 @@ public static class CliPipeClient
         var accepted = false;
         var started = false;
         var contacted = false;
+        var ready = false;
         Guid? submittedTo = null;
-        while (watch.Elapsed < wait)
+        while (Remaining() is var left && left > TimeSpan.Zero)
         {
-            var left = wait - watch.Elapsed;
-            if (left <= TimeSpan.Zero) break;
             var limit = left < AttemptTime ? left : AttemptTime;
             var attempt = await Exchange(name, accepted ? poll : request, limit, submittedTo,
                 !accepted && command?.Verb is ("compose" or "--send")).ConfigureAwait(false);
             contacted |= attempt.Connected;
+            ready |= attempt.SubmittedTo is not null;
             if (attempt.NewInstance) return CliWire.MissingAnswer(json);
             if (attempt.WrongVersion) return CliWire.Fail("failed", "Restart NtfyBar.", json);
             if (attempt.Reply is { } response && response.TryGetProperty("v", out var schema) &&
@@ -282,19 +282,32 @@ public static class CliPipeClient
                 if (!started && !contacted)
                 {
                     if (launch is null) return CliWire.Fail("not-running", "NtfyBar is not running. Open it and try again.", json, 3);
-                    try { launch(); started = true; }
+                    try
+                    {
+                        launch();
+                        started = true;
+                        watch.Restart();
+                        if (expires is null)
+                        {
+                            request = request with { Expires = DateTimeOffset.UtcNow + wait };
+                            poll = poll with { Expires = request.Expires };
+                        }
+                    }
                     catch (Exception) { return CliWire.Fail("failed", "Couldn't start NtfyBar.", json); }
                 }
             }
-            left = wait - watch.Elapsed;
+            left = Remaining();
             if (left > TimeSpan.Zero)
                 await Task.Delay(left < TimeSpan.FromMilliseconds(50) ? left : TimeSpan.FromMilliseconds(50)).ConfigureAwait(false);
         }
         return submittedTo is not null ? CliWire.MissingAnswer(json) : CliWire.Busy(json);
 
+        TimeSpan Remaining() => (ready || started || wait < InitialConnectionTime ? wait : InitialConnectionTime) - watch.Elapsed;
+
         static bool Flag(JsonElement value, string key) => value.TryGetProperty(key, out var flag) && flag.ValueKind == JsonValueKind.True;
     }
 
+    private static readonly TimeSpan InitialConnectionTime = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan AttemptTime = TimeSpan.FromMilliseconds(250);
     private sealed record Attempt(bool Connected, Guid? SubmittedTo = null, JsonElement? Reply = null,
         bool NewInstance = false, bool WrongVersion = false);

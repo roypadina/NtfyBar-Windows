@@ -34,4 +34,7 @@ pin `external/NtfyBar` has passed one. States: `to do`, `done` and the commit he
 | What was sent from here is known again after a restart, a crash or a long time offline, also what rules and plugins sent | `bb31aa4`, `3b783bb`, `5b12c52`, `d4ab315` | 2026-12-30 | done `b3ad92c` |
 | The command `ntfybar`: status, settings, topics, servers, rules, mute, pause, plugins and messages, with permissions that only the user gives; `--send` is part of it | `aca0cdb`, `67bae27`, `5fc206c`, `3c22a8a`, `8d41cb1`, `0e2830f` | 2026-12-30 | done `9a4bb20` |
 | A message in Publish keeps its topic when that is switched off or removed | `b6b3b04` | 2026-12-30 | done `9a4bb20` |
-| The first-run window includes the switch for sharing anonymous usage data, and nothing is sent before it was shown | `33074de`, `cde42c5` | 2026-12-30 | done `0ba592a`, `5a5d6dd` |
+| The first-run window includes the switch for sharing anonymous usage data, and nothing is sent before it was shown | `33074de`, `cde42c5` | 2026-12-30 | done `5a5d6dd` |
+| What was sent is known again with an answer that was lost, also with empty tags or a line break; a long file name keeps its type; a command answer never shows a full topic name | `6a18bb7`, `647815a` | 2026-12-30 | done `74bb351` |
+| Tests of the test round | `ffd8613`, `35bebc2`, `22e7135`, `9871f10`, `1659bb1`, `6e38698` | 2026-12-30 | not for Windows: tests of the Mac app's own code |
+| Version number, release texts, Guide pages and the README of 1.18.0 | `c05eca7`, `ba90f18` | 2026-12-30 | not for Windows: the Mac app's own |

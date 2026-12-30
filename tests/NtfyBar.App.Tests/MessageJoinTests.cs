@@ -1,3 +1,4 @@
+using System.IO;
 using System.Net.Http;
 using System.Text.Json;
 using System.Windows.Automation;
@@ -360,6 +361,52 @@ public class MessageJoinTests
         Assert.True(dismiss.Enabled);
         dismiss.Run!();
         Assert.Empty(app.Popups.Visible);
+    });
+
+    /// <summary>From the panel, the menus and a notification: a program that someone sent is never started.</summary>
+    [Theory]
+    [InlineData("photo.png", true)]
+    [InlineData("setup.exe", false)]
+    [InlineData("page.html", false)]
+    public void OpenStartsOnlyHarmlessFiles(string name, bool starts) => Run(() =>
+    {
+        using var app = new AppFixture();
+        var path = Path.Combine(app.Store.Directory, name);
+        File.WriteAllText(path, "An example");
+        var plain = Item(app.Config.Topics[0], "a-file", 1);
+        var item = new RecentItem(plain.Message with { Kind = ClipKind.File, Message = plain.Ntfy with { Attachment = new(name, "https://relay.example/file/a", null, 10, null) } }) { Path = path };
+        app.Model.Engine.History.Load([item]);
+        app.Model.Open(item);
+        Assert.True(item.Read);
+        app.Model.ActivateToast(new ToastArguments().Add(Toasts.ActionKey, AppModel.OpenAction).Add(Toasts.ValueKey, path).ToString());
+        app.Model.Engine.Delete(item);
+        app.Model.ActivateToast(new ToastArguments().Add(Toasts.ActionKey, AppModel.OpenAction).Add(Toasts.ValueKey, path).ToString());
+        Assert.Equal(starts ? [path, path, path] : [], app.Started);
+        Assert.Equal(starts ? [] : [path, path, path], app.Revealed);
+    });
+
+    /// <summary>The panel, History and the Recent menu: a typed title stays, the PC's own name gives way to the words.</summary>
+    [Fact]
+    public void ATypedTitleStaysOnASentMessage() => Run(() =>
+    {
+        using var app = new AppFixture(configure: c => c.Publish.Title = "Office PC");
+        RecentItem Sent(string id, string title, string text, int minutes)
+        {
+            var plain = Item(app.Config.Topics[1], id, minutes);
+            return new(plain.Message with { Handling = Handling.OwnEcho, Message = plain.Ntfy with { Title = title, Message = text } });
+        }
+        app.Model.Engine.History.Load([Sent("typed", "Shopping", "Milk and bread", 1), Sent("plain", app.Config.Publish.Title, "Water the plants\nToday", 2)]);
+        using var panel = new HiddenView(new RecentPanel(app.Model), RecentPanel.Width0, 430);
+        using var history = new HiddenView(new HistoryView(app.Model), HistoryWindow.Width0, HistoryWindow.Height0);
+        foreach (var root in new[] { panel.Content, history.Content })
+        {
+            Assert.Contains("Shopping", Words(root));
+            Assert.Contains("Garden · sent from here", Words(root));
+            Assert.DoesNotContain(app.Config.Publish.Title, Words(root));
+        }
+        Assert.Contains("Water the plants", Words(history.Content));
+        var recent = Assert.Single(app.Model.TrayMenu(), e => e?.Title == "Recent")!.Items!;
+        Assert.Equal(["Sent · Garden · Shopping", "Sent · Garden · Water the plants"], recent.Select(e => e!.Title));
     });
 
     private static RecentItem Item(TopicConfig topic, string id, int minutes, int priority = 3)

@@ -29,7 +29,7 @@ Allow 20 minutes after setup. Use a fresh test profile, an unpacked x64 build, a
 ## Notifications (2 min)
 
 9. Send text with an HTTP or HTTPS click link. Replace the clipboard text, then click the notification's **Copy** button and paste into Notepad. Expect the received text. Use **Open** on a fresh link notification and expect the browser. Click another link notification itself and expect the browser and a read message. Click one without a link and expect its pop-up. Send a message with low priority and expect a notification without a sound.
-10. Send a file and use **Open folder** on its notification. Expect Explorer with the saved file selected. Send one more file after the previous burst has ended, then use **Open** and expect its default app.
+10. Send a file and use **Open folder** on its notification. Expect Explorer with the saved file selected. Send one more file after the previous burst has ended, then use **Open** and expect its default app. Send a file named `test.html` and use **Open**. Expect Explorer with the file selected and no browser.
 
 ## Sending (3 min)
 
@@ -43,7 +43,7 @@ Allow 20 minutes after setup. Use a fresh test profile, an unpacked x64 build, a
 
 14. In **General**, change the download folder and toggle the Explorer entry off. Expect the new folder after reopening Settings and the entry gone from Explorer. Restore both.
 15. In **Topics**, try saving a topic name with a space, then correct it to the second test topic and save. Expect the invalid name to be rejected and the corrected topic to remain after switching pages. Send to both topics from the second client and expect the panel's topic picker to show only the selected topic.
-16. In **Servers**, leave the saved password or token box blank and click **Test Connection**. Expect success and the secret to stay hidden. Open **About** and expect the app version and source and issue links.
+16. In **Servers**, leave the saved password or token box blank and click **Test Connection**. Expect success and the secret to stay hidden. Change the address to a second server with **No sign-in**, do not save, and test again. Expect one request for `/v1/account` in that server's log and no topic name. Open **About** and expect the app version and source and issue links.
 
 - Give a topic different plans at priority 3 and 5. Repeat the test at both priorities. Expect the selected alert and sound locally, and no network, clipboard, download or command activity. Send an actual priority 5 message with a plan sound and check that the Windows notification does not play its own sound.
 - Assign the same global shortcut to two topics. Check that Settings names the conflict and the latter shortcut does not register. Record a replacement and check that old shortcuts do not fire while recording. Try copy latest, PowerShell command output and send clipboard on their topics.

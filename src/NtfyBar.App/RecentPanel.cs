@@ -278,7 +278,7 @@ internal sealed class RecentPanel : DockPanel
         // ntfy fills in "You received a file: …" when a file came without words.
         // Others, this app too, send its name as the message.
         if (isFile && (body.StartsWith("You received a file", StringComparison.Ordinal) || body.Trim() == AppModel.AttachmentName(item))) body = "";
-        var title = m.Title is { Length: > 0 } t && !item.Sent ? t : isFile ? AppModel.AttachmentName(item) : OneLine(body);
+        var title = m.Title is { Length: > 0 } t && !item.HasOnlySenderName(_model.Engine.Config.Publish.Title) ? t : isFile ? AppModel.AttachmentName(item) : OneLine(body);
         var untitled = title == OneLine(body) || (isFile && title == AppModel.AttachmentName(item));
 
         if (item.Emoji.Length > 0) title = $"{item.Emoji} {title}";

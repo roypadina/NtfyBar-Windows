@@ -216,6 +216,27 @@ public class EngineTests
         Assert.Equal(ConnectionCheck.InvalidUrl, (await rig.Engine.TestConnectionAsync(new ServerConfig { Url = "ftp://x" }, [])).Check);
     }
 
+    /// <summary>On a public server a topic's name is its only protection: only the server it is saved for may see it.</summary>
+    [Theory]
+    [InlineData("https://ntfy.example", "/example-topic,second-topic/json")]
+    [InlineData("https://NTFY.example:443/", "/example-topic,second-topic/json")]
+    [InlineData("https://typo.example", "/v1/account")]
+    [InlineData("http://ntfy.example", "/v1/account")]
+    [InlineData("https://ntfy.example:8443", "/v1/account")]
+    public async Task ATestOfAnAddressThatIsNotSavedNamesNoTopic(string address, string path)
+    {
+        using var rig = new Rig();
+        rig.Start();
+        rig.Engine.UpdateConfig(c => (c.Servers[0].Url, c.Topics[1].Topic) = ("https://ntfy.example", "second-topic"));
+        var saved = rig.Engine.Config.Servers[0];
+        var before = rig.Server.Handler.Requests.Count;
+        Assert.Equal(ConnectionCheck.Ok, (await rig.Engine.TestServerAsync(new() { Id = saved.Id, Url = address, Auth = saved.Auth })).Check);
+        Assert.Equal(path, rig.Server.Handler.Requests.Skip(before).Last(r => r.Uri.Query.Contains("poll=1") || r.Uri.AbsolutePath == "/v1/account").Uri.AbsolutePath);
+
+        Assert.Equal(ConnectionCheck.Ok, (await rig.Engine.TestServerAsync(new() { Url = "https://ntfy.example" })).Check);
+        Assert.Equal("/v1/account", rig.Server.Handler.Requests.Last(r => r.Uri.Query.Contains("poll=1") || r.Uri.AbsolutePath == "/v1/account").Uri.AbsolutePath);
+    }
+
     [Fact]
     public async Task ConnectionTestReportsUnreachable()
     {

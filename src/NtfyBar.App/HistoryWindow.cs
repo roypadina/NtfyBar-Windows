@@ -179,11 +179,12 @@ internal sealed class HistoryView : DockPanel
         var topic = Engine.Config.Topic(item.TopicId);
         var muted = topic?.IsMuted(DateTimeOffset.Now) == true;
         var label = _model.Label(item.Message);
-        var over = label + (muted ? " · topic muted" : "") + (item.IsCatchUp ? " · while away" : "");
-        var title = (item.Emoji.Length > 0 ? item.Emoji + " " : "") + (item.Title is { Length: > 0 } name ? name : label);
+        var sender = Engine.Config.Publish.Title;
+        var over = label + (item.Sent ? " · sent from here" : "") + (muted ? " · topic muted" : "") + (item.IsCatchUp ? " · while away" : "");
+        var title = (item.Emoji.Length > 0 ? item.Emoji + " " : "") + (item.DisplayTitle(sender) ?? label);
         var date = item.Date.LocalDateTime;
         var when = $"{date:d MMM yyyy} at {date:t}";
-        var body = item.Body.Length > 0 ? item.Body : item.Ntfy.Attachment?.Name ?? "";
+        var body = item.HasOnlySenderName(sender) || item.Body.Length > 0 ? item.DisplayBody(sender) : item.Ntfy.Attachment?.Name ?? "";
         var row = new PDRow(RecentPanel.Sign(item), title, strong: !item.Read, over: over, when: when, isNew: !item.Read,
             line: body.Length == 0 ? null : PopupDetails.MessageText(body, item.Body.Length > 0 && item.Ntfy.IsMarkdown))
         {
@@ -195,7 +196,7 @@ internal sealed class HistoryView : DockPanel
         row.Resources[PDColor.Stroke] = Brushes.Transparent;
         row.Color(Border.BackgroundProperty, PDColor.Window);
 
-        return row.Named(string.Join(", ", new[] { item.Read ? "" : "Unread", $"{PopupContent.PriorityInfo(item.Priority).Word} priority",
+        return row.Named(string.Join(", ", new[] { item.Read ? "" : "Unread", item.Sent ? "" : $"{PopupContent.PriorityInfo(item.Priority).Word} priority",
             over, title, body, when }.Where(s => s.Length > 0)));
     }
 

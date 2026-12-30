@@ -17,7 +17,7 @@ namespace NtfyBar.App;
 internal sealed class AppModel : IDisposable, ISettingsHost
 {
     // What a notification's button or a click on it does. Value: a message (copy, fetch, link, message) or a saved file path (open, reveal).
-    internal const string CopyAction = "copy", MessageAction = "message", FetchAction = "fetch", LinkAction = "link", OpenAction = "open", RevealAction = "reveal", SettingsAction = "settings", HistoryAction = "history";
+    internal const string CopyAction = "copy", MessageAction = "message", FetchAction = "fetch", LinkAction = "link", OpenAction = "open", RevealAction = "reveal", SettingsAction = "settings", ServersAction = "servers", HistoryAction = "history";
     // The same on a command's result. As on the Mac they are no moment for the support card.
     internal const string OutputAction = "output", OutputCopyAction = "output-copy", OutputLinkAction = "output-link";
 
@@ -32,7 +32,8 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     private bool _ending, _savingOnExit, _disposed, _started, _configOk, _openingWindow;
     private bool _historyNotePosted;
     private DateTimeOffset _panelOpened;
-    private readonly HashSet<Guid> _warned = [];  // servers whose "can't receive" notification was shown and not yet resolved
+    // Servers whose "can't receive" notification was shown, with the settings it was about, until they connect.
+    private readonly Dictionary<Guid, (string Url, string? Auth)> _warned = [];
     private readonly PDLater _networkSettled;
     private readonly System.Windows.Threading.DispatcherTimer _pauseEnds = new();
     private TrayIcon? _tray;
@@ -245,6 +246,8 @@ internal sealed class AppModel : IDisposable, ISettingsHost
 
     internal Func<ToastNotice, bool> Toast { get; init; } = Toasts.Show;
     internal Func<string, bool> Browse { get; init; } = Shell.Browse;
+    internal Func<string, bool> StartFile { get; init; } = Shell.Open;
+    internal Action<string> RevealFile { get; init; } = Shell.Reveal;
     internal Func<ClipboardContent?> ReadClipboard { get; init; } = ClipboardIO.Read;
     internal Func<string, bool> PutText { get; init; } = ClipboardIO.SetText;
     internal Action<string> PlaySound { get; init; } = Sounds.Play;
@@ -437,8 +440,15 @@ internal sealed class AppModel : IDisposable, ISettingsHost
         if (_ending) return;
         Tell();
         if (status.State == StreamState.Connected) _warned.Remove(serverId);
-        if (status.IsTerminal && _tray is not null && _warned.Add(serverId))  // once per outage: network retries end here again
-            PostToast("NtfyBar can't receive", status.Describe() + ". Check Settings.", [new("Settings", SettingsAction)]);
+        if (status.IsTerminal && _tray is not null && Engine.Config.Server(serverId) is { } server)
+        {
+            // Once per outage, because network retries end here again; once more after the server's settings changed.
+            var about = (server.Url, server.Auth.HeaderValue);
+            if (_warned.TryGetValue(serverId, out var known) && known == about) return;
+            _warned[serverId] = about;
+            var note = NotificationText.ServerRefuses(status);
+            PostToast(note.Title, note.Body, [new("Settings", ServersAction)], activation: ServersAction);
+        }
     }
 
     internal Task<string?> FetchTextAsync(RecentItem item, bool quiet = false) => item.Text is { } known
@@ -549,14 +559,20 @@ internal sealed class AppModel : IDisposable, ISettingsHost
     {
         if (await FetchFileAsync(item) is { } path && !_ending)
         {
-            Shell.Reveal(path);
+            RevealFile(path);
             Kit.Handled(item.Message);
         }
     }
 
+    /// <summary>Anyone who may write to a topic can send a file, so only harmless types start here. The others are shown in their folder.</summary>
     private bool OpenFile(string path)
     {
-        if (Shell.Open(path)) return true;
+        if (!FileNames.CanOpen(path))
+        {
+            RevealFile(path);
+            return true;
+        }
+        if (StartFile(path)) return true;
         PostToast("Couldn't open the file", "Windows has no app for this file type.", [new("Open folder", RevealAction, path)]);
         return false;
     }
@@ -584,7 +600,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
                     if (action == OpenAction) Open(saved); else Reveal(saved);
                 }
                 else if (action == OpenAction) OpenFile(value);
-                else Shell.Reveal(value);
+                else RevealFile(value);
                 break;
             case OpenAction or RevealAction:
                 Shell.OpenFolder(Engine.Config.DownloadDir);  // the file was moved or deleted
@@ -594,6 +610,9 @@ internal sealed class AppModel : IDisposable, ISettingsHost
                 break;
             case SettingsAction:
                 ShowSettings();
+                break;
+            case ServersAction:
+                ShowSettings("Servers");
                 break;
             default:
                 ShowPanel();
@@ -651,7 +670,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
                     return failure;
                 break;
             case PopupButtonAction.AttachmentFolder:
-                if (item?.Path is { } saved && File.Exists(saved)) Shell.Reveal(saved);
+                if (item?.Path is { } saved && File.Exists(saved)) RevealFile(saved);
                 else Shell.OpenFolder(Engine.Config.DownloadDir);
                 break;
             case PopupButtonAction.Plugin(var pluginButton):
@@ -979,7 +998,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
 
     private PDMenuEntry RecentMenu(RecentItem item)
     {
-        var title = item.Title is { Length: > 0 } text ? text : OneLine(item.Body);
+        var title = item.DisplayTitle(Engine.Config.Publish.Title) ?? OneLine(item.Body);
         if (string.IsNullOrWhiteSpace(title)) title = AttachmentName(item);
         var file = item.Message.Kind is ClipKind.Image or ClipKind.File;
         List<PDMenuEntry?> actions =
@@ -987,7 +1006,7 @@ internal sealed class AppModel : IDisposable, ISettingsHost
             new("Copy", async () => await CopyAsync(item), Enabled: item.Message.Kind != ClipKind.ExpiredAttachment),
             new("Open", file || item.Link is not null ? () => Open(item) : () => LeavePanel(() => ShowRecent(item))),
         ];
-        return new($"{Label(item.Message)} · {Publisher.Preview(title, RecentItem.LabelChars)}", Items: actions);
+        return new($"{(item.Sent ? "Sent · " : "")}{Label(item.Message)} · {Publisher.Preview(title, RecentItem.LabelChars)}", Items: actions);
     }
 
     public List<PDMenuEntry?> PauseTimes() =>

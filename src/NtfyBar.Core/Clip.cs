@@ -67,19 +67,19 @@ public sealed class EchoGuard(Func<DateTimeOffset>? clock = null)
     private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
     private readonly object _gate = new();
     private readonly Dictionary<(Guid Server, string Topic, string Id), DateTimeOffset> _ids = [];
-    private readonly Dictionary<long, (Guid Server, string Topic, string Title, string Text, DateTimeOffset At)> _pending = [];
+    private readonly Dictionary<long, (Guid Server, string Topic, string Title, string Text, string[] Tags, DateTimeOffset At)> _pending = [];
     private long _sequence;
 
     public void Register(string id) => Complete(null, Guid.Empty, "", id);
 
-    internal long Begin(Guid server, string topic, string? title, string text)
+    internal long Begin(Guid server, string topic, string? title, string text, IEnumerable<string> tags)
     {
         lock (_gate)
         {
             Prune();
             if (_pending.Count >= 1000) _pending.Remove(_pending.Keys.First());
             var id = ++_sequence;
-            _pending[id] = (server, topic, title?.Trim() ?? "", text.Trim(), _clock());
+            _pending[id] = (server, topic, title?.Trim() ?? "", text.Trim(), [.. tags], _clock());
             return id;
         }
     }
@@ -113,7 +113,8 @@ public sealed class EchoGuard(Func<DateTimeOffset>? clock = null)
             var title = m.Title?.Trim() ?? "";
             var text = m.Message?.Trim() ?? "";
             var hit = _pending.FirstOrDefault(p => p.Value.Server == server && p.Value.Topic == m.Topic
-                && p.Value.Title == title && p.Value.Text == text);
+                && p.Value.Title == title && p.Value.Text == text
+                && (m.Tags.Count == 0 || p.Value.Tags.All(m.Tags.Contains)));  // The same words from another device carry its tag, not ours.
             if (hit.Key != 0)
             {
                 _pending.Remove(hit.Key);

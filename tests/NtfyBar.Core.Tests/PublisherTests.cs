@@ -208,6 +208,26 @@ public class PublisherTests
         Assert.Null(rig.Handler.Requests[1].Header("Authorization"));
     }
 
+    /// <summary>While our send is under way, the same words from another device are not ours: its tag says so.</summary>
+    [Theory]
+    [InlineData("ntfybar-mac", false)]
+    [InlineData("work", false)]
+    [InlineData("ntfybar-win,work", true)]
+    [InlineData("work,ntfybar-win,added", true)]
+    [InlineData("", true)]
+    public async Task SameWordsWithAnotherDevicesTagAreNotOurs(string tags, bool ours)
+    {
+        var echo = new EchoGuard();
+        bool? taken = null;
+        var client = new HttpClient(new FakeHandler(_ =>
+        {
+            taken = echo.IsOwnEcho(Server.Id, Msg.Make(id: "seen-first", message: "clip.png", tags: tags.Split(',', StringSplitOptions.RemoveEmptyEntries)) with { Title = "Test PC" }, null);
+            return FakeHandler.Status(200, """{"id":"sent"}""");
+        }));
+        Assert.True((await new Publisher(client, echo).PublishTextAsync(Server, "example-topic", "clip.png", Opts)).Ok);
+        Assert.Equal(ours, taken);
+    }
+
     [Fact]
     public void DeviceTagComesFirstWithoutDuplicatesOrBlanks()
     {

@@ -7,6 +7,21 @@ namespace NtfyBar.Core.Tests;
 /// <summary>What the panel lists: read and unread, delete and undo, across a restart; mute and pause.</summary>
 public class RecentTests : IDisposable
 {
+    /// <summary>A sent message shows the title that was typed. The PC's own name over it says nothing, so its words come first.</summary>
+    [Theory]
+    [InlineData("Shopping", "Milk\nBread", true, "Shopping")]
+    [InlineData("Office PC", "\nMilk\nBread", true, "Milk")]
+    [InlineData("Office PC", "", true, "list.txt")]
+    [InlineData("Office PC", "Milk", false, "Office PC")]
+    [InlineData(null, "Milk", true, null)]
+    [InlineData("", "Milk", false, null)]
+    public void ATypedTitleStaysOnASentMessage(string? title, string text, bool sent, string? expected)
+    {
+        var message = Msg.Make(message: text, attachment: text.Length == 0 ? new("list.txt", null, "text/plain", 1, null) : null) with { Title = title };
+        var item = new RecentItem(new(Guid.Empty, new TopicConfig(), message, text.Length == 0 ? ClipKind.File : ClipKind.Text, sent ? Handling.OwnEcho : Handling.Live, false, message.Date));
+        Assert.Equal(expected, item.DisplayTitle("Office PC"));
+    }
+
     private readonly string _dir = Directory.CreateTempSubdirectory("ntfybar-recent").FullName;
     private readonly TopicConfig _topic = new() { Topic = "example-topic", Label = "Garden", ServerId = Guid.NewGuid() };
 

@@ -21,17 +21,6 @@ public sealed record StreamStatus(StreamState State, int HttpStatus = 0, DateTim
     public static readonly StreamStatus Stopped = new(StreamState.Stopped);
 
     public bool IsTerminal => State is StreamState.AuthFailed or StreamState.Redirected;
-
-    /// <summary>One line for the tray status item.</summary>
-    public string Describe() => State switch
-    {
-        StreamState.Connected => "Connected",
-        StreamState.Connecting => "Connecting…",
-        StreamState.Reconnecting => "Reconnecting…",
-        StreamState.AuthFailed => "The server refused the sign-in",
-        StreamState.Redirected => "The server moved to another address",
-        _ => "Stopped",
-    };
 }
 
 /// <param name="KeepaliveTimeout">ntfy sends a keepalive every 45 s; two missed ones = dead connection.</param>

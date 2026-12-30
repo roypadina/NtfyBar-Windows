@@ -46,6 +46,25 @@ public class FileNameTests
         Assert.EndsWith(".txt", emoji);
     }
 
+    [Theory]
+    [InlineData("photo.JPG", true)]
+    [InlineData("scan.pdf", true)]
+    [InlineData("notes.txt", true)]
+    [InlineData("song.mp3", true)]
+    [InlineData("clip.mp4", true)]
+    [InlineData("setup.exe", false)]
+    [InlineData("photo.jpg.exe", false)]
+    [InlineData("page.html", false)]
+    [InlineData("drawing.svg", false)]
+    [InlineData("report.docm", false)]
+    [InlineData("shortcut.lnk", false)]
+    [InlineData("site.url", false)]
+    [InlineData("list.m3u", false)]
+    [InlineData("run.ps1", false)]
+    [InlineData("archive.zip", false)]
+    [InlineData("tool", false)]
+    public void OnlyHarmlessFileTypesOpen(string name, bool opens) => Assert.Equal(opens, FileNames.CanOpen(Path.Combine(Path.GetTempPath(), name)));
+
     [Fact]
     public void UniqueAddsACounter()
     {
@@ -89,6 +108,20 @@ public class AttachmentDownloadTests
         Assert.Equal(Server.Auth.HeaderValue, handler.Requests[0].Header("Authorization"));
         Assert.Null(handler.Requests[2].Header("Authorization"));
         Assert.Equal(DownloadStatus.Saved, foreign.Status);
+    }
+
+    [Fact]
+    public async Task FilesWithTheSameNameThatArriveTogetherAreAllKept()
+    {
+        using var dir = new TempDir();
+        var handler = new FakeHandler(r => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(r.RequestUri!.Segments[^1]) });
+        var d = new AttachmentDownloader(new HttpClient(handler));
+        var results = await Task.WhenAll(Enumerable.Range(0, 60).Select(i => Task.Run(() =>
+            d.DownloadFileAsync(new NtfyAttachment("photo.jpg", $"https://ntfy.example/file/{i}", "image/jpeg", 2, null), Server, dir.File("dl")))));
+        Assert.All(results, r => Assert.Equal(DownloadStatus.Saved, r.Status));
+        Assert.Equal(60, results.Select(r => r.Path).Distinct().Count());
+        Assert.Equal(60, results.Select(r => File.ReadAllText(r.Path!)).Distinct().Count());
+        Assert.Equal(60, Directory.GetFiles(dir.File("dl")).Length);
     }
 
     [Theory]

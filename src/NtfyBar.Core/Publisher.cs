@@ -101,7 +101,7 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
             body["actions"] = new[] { new Dictionary<string, string> { ["action"] = "copy", ["label"] = "Copy", ["value"] = request.Message } };
         var content = new StringContent(JsonSerializer.Serialize(body, Json.Compact), Encoding.UTF8, "application/json");
         var post = new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri.AbsoluteUri.TrimEnd('/') + "/")) { Content = content };
-        return SendAsync(server, post, topic, request.Title, request.Message, request.Delay is not null, TextTimeout, ct);
+        return SendAsync(server, post, topic, request.Title, request.Message, AllTags(options), request.Delay is not null, TextTimeout, ct);
     }
 
     /// <summary>An in-memory file, e.g. a clipboard image as <c>clip.png</c>.</summary>
@@ -192,17 +192,17 @@ public sealed class Publisher(HttpClient http, EchoGuard echo, ILog? log = null)
         body.Headers.ContentType ??= new MediaTypeHeaderValue("application/octet-stream");
         var request = new HttpRequestMessage(HttpMethod.Put, new Uri(url)) { Content = body };
         request.Headers.TryAddWithoutValidation("X-Priority", o.Priority.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        return SendAsync(server, request, topic, o.Title, message, delay is not null, timeout, ct);
+        return SendAsync(server, request, topic, o.Title, message, AllTags(o), delay is not null, timeout, ct);
     }
 
     private async Task<PublishResult> SendAsync(ServerConfig server, HttpRequestMessage request, string topic,
-        string? title, string text, bool scheduled, TimeSpan timeout, CancellationToken ct)
+        string? title, string text, IReadOnlyList<string> tags, bool scheduled, TimeSpan timeout, CancellationToken ct)
     {
         using var _ = request;
         if (server.Auth.HeaderValue is { } auth) request.Headers.TryAddWithoutValidation("Authorization", auth);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(timeout);
-        long? ticket = scheduled ? null : echo.Begin(server.Id, topic, title, text);
+        long? ticket = scheduled ? null : echo.Begin(server.Id, topic, title, text, tags);
         string? id = null;
         var sent = false;
         try

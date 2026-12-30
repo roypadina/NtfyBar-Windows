@@ -36,6 +36,11 @@
 
 ### Fixed
 
+- Test Connection names your topics only to the address they are saved for, never to a new or changed one.
+- Open starts only pictures, text, PDF, audio and video. Any other file is shown in its folder.
+- Files with the same name that arrive together are all kept.
+- A message you sent keeps the title you typed, and the same words from another device are not taken for yours.
+- When a server sends NtfyBar to another address, the notice says so and opens Settings › Servers.
 - File Explorer's Send to entry comes back after reinstalling if you kept your data and had it turned on.
 - A saved sign-in is only used for the server it was saved for. After the address changes, Settings asks for it again.
 - A rule whose topics cannot be read, or whose only topic was removed, never applies to every topic. Turned on again, it waits until you choose its topics.

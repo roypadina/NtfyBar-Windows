@@ -32,6 +32,17 @@ public static class FileNames
         return "attachment";
     }
 
+    /// <summary>Types that Open starts, the same as on the Mac. Everything else can run something, so it is only shown in its folder.
+    /// No playlists and no Windows Media files: those can point to other addresses.</summary>
+    private static readonly HashSet<string> Harmless = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".jpe", ".gif", ".bmp", ".tif", ".tiff", ".heic", ".txt", ".pdf",
+        ".mp3", ".m4a", ".aac", ".wav", ".aif", ".aiff", ".flac", ".ogg", ".opus",
+        ".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm", ".mpg", ".mpeg", ".3gp",
+    };
+
+    public static bool CanOpen(string path) => Harmless.Contains(Path.GetExtension(path));
+
     /// <summary><c>photo.jpg</c> → <c>photo (2).jpg</c> → <c>photo (3).jpg</c> … until <paramref name="exists"/> says no.</summary>
     public static string Unique(string name, Func<string, bool> exists)
     {
@@ -117,10 +128,21 @@ public sealed class AttachmentDownloader(HttpClient http, ILog? log = null)
             Directory.CreateDirectory(dir);
             var root = Path.GetFullPath(dir);
             var fallback = Uri.TryCreate(a.Url, UriKind.Absolute, out var u) ? u.Segments[^1] : null;
-            var name = FileNames.Unique(FileNames.Sanitize(a.Name, fallback), n => File.Exists(Path.Combine(root, n)));
-            var path = Path.GetFullPath(Path.Combine(root, name));
-            if (Path.GetFileName(path) != name) return new DownloadResult(DownloadStatus.Failed);  // never outside root
-            var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+            var wanted = FileNames.Sanitize(a.Name, fallback);
+            string path;
+            FileStream file;
+            while (true)
+            {
+                var name = FileNames.Unique(wanted, n => File.Exists(Path.Combine(root, n)));
+                path = Path.GetFullPath(Path.Combine(root, name));
+                if (Path.GetFileName(path) != name) return new DownloadResult(DownloadStatus.Failed);  // never outside root
+                try
+                {
+                    file = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+                    break;
+                }
+                catch (IOException) when (File.Exists(path)) { }  // Another download took the name just now: the next one.
+            }
             var complete = false;
             try
             {

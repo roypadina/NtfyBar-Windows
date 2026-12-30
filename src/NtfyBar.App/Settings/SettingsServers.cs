@@ -174,7 +174,7 @@ internal sealed partial class SettingsWindow
             if (server is null) { bar.Say(missing, PDRole.Fix); return; }
             test!.IsEnabled = false;
             bar.Say("Asking the server…");
-            var r = await Engine.TestConnectionAsync(server, Engine.Config.Topics.Where(t => t.Enabled && t.ServerId == id).Select(t => t.Topic));
+            var r = await Engine.TestServerAsync(server);
             test.IsEnabled = true;
             bar.Say(r.Describe(), r.Check == ConnectionCheck.Ok ? PDRole.Ready : PDRole.Fix);
         }

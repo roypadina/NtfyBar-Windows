@@ -34,6 +34,12 @@ public class AppLogicTests
     [InlineData("Hyper+C")]
     public void HotkeyRejects(string? spec) => Assert.False(HotkeySpec.TryParse(spec, out _, out _));
 
+    [Theory]
+    [InlineData(StreamState.AuthFailed, "The server refused the sign-in. Check Settings.")]
+    [InlineData(StreamState.Redirected, "Server redirects — enter its final URL in Settings › Servers")]
+    public void ARedirectHasItsOwnNotice(StreamState state, string words) =>
+        Assert.Equal(new NotificationText("NtfyBar can't receive", words), NotificationText.ServerRefuses(new(state)));
+
     [Fact]
     public void SendToFilesAreFullPathsAfterTheSwitch()
     {

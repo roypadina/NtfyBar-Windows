@@ -47,6 +47,18 @@ public sealed class RecentItem(IncomingMessage message)
     /// <summary>The tags that are no emoji, the sender's own tag too.</summary>
     public IReadOnlyList<string> OtherTags => _tags.OtherTags;
 
+    /// <summary>A sent message under the sender's own name: the name says nothing here, so its words stand in for the title.</summary>
+    public bool HasOnlySenderName(string senderName) => Sent && Title == senderName;
+
+    /// <summary>The title a list shows; null when there is none.</summary>
+    public string? DisplayTitle(string senderName) => !HasOnlySenderName(senderName) ? AlertBand.EmptyToNull(Title)
+        : Lines(Body).FirstOrDefault() ?? Ntfy.Attachment?.Name;
+
+    /// <summary>The words below <see cref="DisplayTitle"/>, without the line that is the title already.</summary>
+    public string DisplayBody(string senderName) => HasOnlySenderName(senderName) ? string.Join('\n', Lines(Body).Skip(1)) : Body;
+
+    private static string[] Lines(string text) => text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+
     /// <summary>The page the message points to; only http(s): anything else could start a program here.</summary>
     public string? Link => Web(Message.Message.Click) ?? Message.Message.Actions.Where(a => a.Action == "view").Select(a => Web(a.Url)).FirstOrDefault(u => u is not null);
 

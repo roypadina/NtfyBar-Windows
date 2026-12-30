@@ -16,6 +16,9 @@ public sealed record NotificationText(string Title, string Body, string Subtitle
     public static NotificationText Flood(string label) => new($"Lots of messages · {label}",
         "NtfyBar is holding further alerts for this topic until it calms down. They're all in History.");
 
+    public static NotificationText ServerRefuses(StreamStatus status) => new("NtfyBar can't receive", status.State == StreamState.Redirected
+        ? StatusSummary.Redirected : "The server refused the sign-in. Check Settings.");
+
     private static string Preview(string text)
     {
         if (text.Length <= 2000) return text;
@@ -34,6 +37,7 @@ public sealed record NotificationText(string Title, string Body, string Subtitle
 
 public static class StatusSummary
 {
+    internal const string Redirected = "Server redirects — enter its final URL in Settings › Servers";
     public enum Problem { Settings, Reconnecting }
     public sealed record ConnectionState(string Text, Problem? Problem = null);
 
@@ -44,7 +48,7 @@ public static class StatusSummary
         if (states.Values.Any(s => s.State == StreamState.AuthFailed))
             return new("Sign-in failed — check Settings › Servers", Problem.Settings);
         if (states.Values.Any(s => s.State == StreamState.Redirected))
-            return new("Server redirects — enter its final URL in Settings › Servers", Problem.Settings);
+            return new(Redirected, Problem.Settings);
         if (states.Values.Any(s => s.State == StreamState.Reconnecting)) return new("Reconnecting…", Problem.Reconnecting);
         return states.Count > 0 && states.Values.All(s => s.State == StreamState.Connected)
             ? new($"Connected · {active} topic{(active == 1 ? "" : "s")}") : new("Connecting…");

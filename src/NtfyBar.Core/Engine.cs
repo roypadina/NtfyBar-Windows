@@ -718,6 +718,14 @@ public sealed partial class Engine : IDisposable
     /// Settings → Test connection, with unsaved settings: one authenticated request. With topics it
     /// polls them (read access, nothing new returned); without, it asks <c>/v1/account</c>.
     /// </summary>
+    /// <summary>Test Connection in Settings: asks with this sign-in, without saving it. Topics are named only to the address they
+    /// are saved for: on a public server a topic's name is its only protection.</summary>
+    public Task<ConnectionResult> TestServerAsync(ServerConfig server, CancellationToken ct = default)
+    {
+        var known = server.BaseUri is { } asked && Config.Server(server.Id)?.BaseUri is { } saved && AttachmentDownloader.SameOrigin(asked, saved);
+        return TestConnectionAsync(server, known ? Config.Topics.Where(t => t.Enabled && t.ServerId == server.Id).Select(t => t.Topic) : [], ct);
+    }
+
     public async Task<ConnectionResult> TestConnectionAsync(ServerConfig server, IEnumerable<string> topics, CancellationToken ct = default)
     {
         if (server.BaseUri is not { } baseUri) return new ConnectionResult(ConnectionCheck.InvalidUrl);

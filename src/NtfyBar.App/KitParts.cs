@@ -120,6 +120,7 @@ internal sealed class KitParts : IDisposable
 
     public async Task Begin(StartOptions options, bool ranBefore)
     {
+        Usage.AwaitingWelcome = !ranBefore;
         if (preview) return;
         Shell.RestoreSendTo(store, Shell.SendToShortcut, model.Log);
         var now = DateTimeOffset.UtcNow;

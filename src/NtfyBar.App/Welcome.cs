@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using NtfyBar.Core;
 using PadinaDesign;
+using PadinaKit;
 using static PadinaDesign.PD;
 
 namespace NtfyBar.App;
@@ -11,12 +12,14 @@ internal static class Welcome
 {
     public const double Width = 520;
 
-    public static PDWindow Window(AppModel model)
+    public static PDWindow Window(AppModel model, UsageData? usage = null)
     {
+        usage ??= model.Kit.Usage;
         PDWindow? w = null;
         var place = new Border();
         if (model.Engine.Config.Topics.Count > 0) ReadyPage(); else SetupPage();
         w = new PDWindow("Welcome", place, Width);
+        w.Closed += (_, _) => usage.AwaitingWelcome = false;
         return w;
 
         void SetupPage() => place.Child = Setup(model, done: ReadyPage, later: () =>
@@ -27,7 +30,7 @@ internal static class Welcome
         void ReadyPage()
         {
             model.SetupEdit = null;
-            place.Child = Ready(model, () => w!.Close(), SetupPage);
+            place.Child = Ready(model, usage, () => w!.Close(), SetupPage);
         }
     }
 
@@ -130,7 +133,7 @@ internal static class Welcome
         }
     }
 
-    internal static PDSetupSheet Ready(AppModel model, Action close, Action? addTopic = null)
+    internal static PDSetupSheet Ready(AppModel model, UsageData usage, Action close, Action? addTopic = null)
     {
         UIElement Point(string glyph, string title, string text) => PD.Fill(V(1, Text(title, PDFont.Title), Text(text, PDFont.Body, PDColor.SecondaryInk, wrap: true)), left: new PDSign(PDRole.News, glyph, 34).Margin(0, 2, 14));
         PDToggle? start = null;
@@ -139,7 +142,8 @@ internal static class Welcome
             V(18,
                 Point(PDGlyph.Bell, "The bell is by the clock", "Click it for your messages, right-click it for the menu. Not there? Click the small arrow beside the clock and drag the bell onto the taskbar."),
                 Point(PDGlyph.Gear, "Each topic decides what happens", "In Settings, Topics, pick what its messages do: a notification, a popup that stays, a copy to the clipboard, or nothing."),
-                new PDGroup("", start)),
+                new PDGroup("", start),
+                UsageSettings.WelcomeGroup(usage, "Settings › General › Usage Data")),
             [new PDButton("Open Settings", () => { close(); model.ShowSettings("Topics"); }, "More topics, and what each one does"), new PDButton("Done", close, "Close this window (Enter)", PDButtonKind.Filled) { IsDefault = true, IsCancel = true }],
             leading: addTopic is null ? null : new PDButton("Add a Topic…", addTopic, "Set up another topic") { HorizontalAlignment = HorizontalAlignment.Left },
             sign: new Image { Source = PDLook.AppIcon, Width = 52, Height = 52, VerticalAlignment = VerticalAlignment.Top });

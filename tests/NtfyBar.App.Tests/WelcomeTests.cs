@@ -1,10 +1,12 @@
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using NtfyBar.Core;
+using PadinaKit;
 using Pictures;
 using static NtfyBar.App.Tests.Ui;
 
@@ -124,6 +126,49 @@ public class WelcomeTests
         Connect(view.Content);
         Assert.Equal(3, app.Config.Topics.Count);
         Assert.Contains(app.Config.Topics, t => t.Topic == Topic);
+    });
+
+    [Fact]
+    public void UsageWaitsForWelcomeDismissalAndKeepsTheChoice() => Run(() =>
+    {
+        using var app = new AppFixture();
+        using var relay = new TcpListener(IPAddress.Loopback, 0);
+        relay.Start();
+        var built = KitParts.AppFor(app.Store.Directory) with
+        {
+            FeedbackEndpoint = new Uri($"http://127.0.0.1:{((IPEndPoint)relay.LocalEndpoint).Port}/"),
+            UpdateFeed = null,
+        };
+        using var kit = new KitParts(app.Model, preview: false, pictureApp: built);
+        var now = DateTimeOffset.UtcNow;
+        kit.Usage.Start(now.AddDays(-1));
+        var beginning = kit.Begin(StartOptions.Read(["--background"]), ranBefore: false);
+        Until(() => beginning.IsCompleted, "kit startup");
+        beginning.GetAwaiter().GetResult();
+        Assert.True(kit.Usage.AwaitingWelcome);
+
+        var welcome = Welcome.Window(app.Model, kit.Usage);
+        welcome.ShowActivated = false;
+        welcome.Show();
+        try
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            var sending = kit.Usage.SendIfDueAsync(now, now.AddDays(-1), limit.Token);
+            Until(() => sending.IsCompleted, "usage send check");
+            Assert.False(sending.GetAwaiter().GetResult());
+            Assert.False(relay.Pending());
+            Assert.True(kit.Usage.AwaitingWelcome);
+            var toggle = Find<ToggleButton>(welcome, "Share anonymous usage data");
+            Assert.True(toggle.IsChecked);
+            toggle.IsChecked = false;
+            Assert.False(kit.Usage.Enabled);
+            Assert.True(kit.Usage.AwaitingWelcome);
+        }
+        finally { welcome.Close(); }
+
+        Assert.False(kit.Usage.AwaitingWelcome);
+        var reopened = new UsageData(built, KitStore.For(built), KitParts.Build, () => new(null, false, false));
+        Assert.False(reopened.Enabled);
     });
 
     private static HiddenView Setup(AppFixture app) => new(Welcome.Window(app.Model), Welcome.Width, 720);

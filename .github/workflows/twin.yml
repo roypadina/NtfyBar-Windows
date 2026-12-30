@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   twin:
-    uses: roypadina/PadinaDesignSystem/.github/workflows/twin.yml@f64b262f7fd07805d79a8966d1d93a5f366207c7
+    uses: roypadina/PadinaDesignSystem/.github/workflows/twin.yml@7662031c4f0971607bfdddc64d1196840591bc70
     with:
       repo: roypadina/NtfyBar
       seen: external/NtfyBar

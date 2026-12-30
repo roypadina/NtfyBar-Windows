@@ -15,7 +15,7 @@ internal static class KitPictures
     {
         Name = "NtfyBar", Version = AppModel.Version, Slug = KitParts.Slug, Repo = new(KitParts.Repository),
         DataFolder = folder, UpdateFeed = new("https://updates.example/appcast.xml"), UpdateKey = Convert.ToBase64String(new byte[32]),
-        FeedbackEndpoint = new("https://feedback.example"),
+        FeedbackEndpoint = new("https://relay.invalid/"),
     };
 
     internal static FrameworkElement Guide(int index)

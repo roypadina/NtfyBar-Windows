@@ -4,6 +4,7 @@
 
 ### Added
 
+- The Welcome includes the switch for sharing anonymous usage data.
 - See messages from your ntfy topics as notifications or pop-ups that stay until you act. A topic can also copy its messages to the clipboard, save attachments or run a command.
 - Set up a server and topic in Welcome, with an option to save if the connection check fails.
 - Click the tray bell to open a searchable panel with topic and unread filters.

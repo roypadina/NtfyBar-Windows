@@ -33,12 +33,22 @@ internal sealed class KitParts : IDisposable
         Usage = new(App, store, Build, () => Updater.ForUsageData, KitApps.UninstallKeys,
             appSettings: () => UsageFacts.Settings(model.Engine.Config, Shell.StartsWithWindows, model.NotificationsAllowed, DateTimeOffset.UtcNow, model.Engine.Rules,
                 model.Engine.Plugins?.Packages.Count(p => p.State == PluginState.Active) ?? 0));
-        Guide = new(App, store, new(GuidePages.Tour, GuidePages.News, () => model.ShowsWindow || model.BusyWith is not null));
+        Guide = new(App, store, new(GuidePages.Tour, GuidePages.News,
+            () => model.ShowsWindow || model.BusyWith is not null, Changelog: GuideChangelog));
         Guide.OpenedByUser += news => Usage.Count(news ? UsageCounter.WhatsNewOpened : UsageCounter.GuideOpened);
         Cards = new(App, store, Usage, new("https://ko-fi.com/roypadina"), Build,
             () => UsageFacts.Diagnostics(model.Engine.Config, model.NotificationsAllowed, DateTimeOffset.UtcNow), supporterNote: SupporterNote);
         hourly.Tick += (_, _) => SendUsage();
         calm.Tick += (_, _) => TryCard();
+    }
+
+    internal static string GuideChangelog { get; } = ReadChangelog();
+
+    private static string ReadChangelog()
+    {
+        using var stream = typeof(KitParts).Assembly.GetManifestResourceStream("NtfyBar.CHANGELOG.md")!;
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
     }
 
     private const string AutostartMigrated = "autostartMigrated", CommandPath = "commandPath", CommandPathOwned = "commandPathOwned";

@@ -69,6 +69,11 @@ internal static class PopupPictures
         foreach (var message in group.Take(2)) mixed.Add(message, AlertStyle.Hairline);
         SaveView("mixed", mixed);
 
+        SaveView("snooze-single", Feed([Content(PopupUrgency.Urgent)], AlertStyle.Hairline), snoozable: true);
+        var snoozeGroup = Feed([footer], AlertStyle.Thread);
+        foreach (var message in group.Skip(1).Take(2)) snoozeGroup.Add(message, AlertStyle.Hairline);
+        SaveView("snooze-group", snoozeGroup, snoozable: true);
+
         var stack = Feed(group.Take(3), AlertStyle.Hairline);
         stack.Toggle("picture-1");
         SaveView("stack", stack);
@@ -83,13 +88,13 @@ internal static class PopupPictures
         void Scene(string name, IEnumerable<PopupContent> content, AlertStyle style = AlertStyle.Thread,
             bool expanded = true, double height = 590) => SaveView(name, Feed(content, style), expanded, height);
 
-        void SaveView(string name, PopupFeed feed, bool expanded = true, double height = 590)
+        void SaveView(string name, PopupFeed feed, bool expanded = true, double height = 590, bool snoozable = false)
         {
             if (only.Count > 0 && !only.Contains("popups") && !only.Contains(name)) return;
             try
             {
                 Directory.CreateDirectory(destination);
-                PDPicture.Save(PopupView.Picture(feed, expanded, height), Path.Combine(destination, $"{name}-{look}.png"),
+                PDPicture.Save(PopupView.Picture(feed, expanded, height, snoozable), Path.Combine(destination, $"{name}-{look}.png"),
                     PopupView.PreferredWidth, scale: scale);
             }
             catch (Exception error)

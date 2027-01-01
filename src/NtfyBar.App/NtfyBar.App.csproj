@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Resources\NtfyBar.ico" LogicalName="NtfyBar.ico" />
+    <EmbeddedResource Include="..\..\CHANGELOG.md" LogicalName="NtfyBar.CHANGELOG.md" />
   </ItemGroup>
 
   <Import Project="..\..\external\PadinaDesignSystem\windows\PadinaKit.targets" />

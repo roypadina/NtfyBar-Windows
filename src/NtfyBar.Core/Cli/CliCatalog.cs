@@ -164,7 +164,7 @@ internal static class CliCatalog
         ("launchAtLogin", false, "Open NtfyBar at login.", "no", null),
         ("sendToMenu", false, "Show NtfyBar in the Send to menu.", "no", null),
         ("usageData", true, "Share anonymous usage data.", "on", "Only the user can turn this on in Settings › General."),
-        ("updateCheck", true, "Check for updates automatically.", "off", null),
+        ("updateCheck", true, "Check for new versions every day.", "off", null),
         ("updateInstall", false, "Install updates automatically.", "off", null)
     ];
 

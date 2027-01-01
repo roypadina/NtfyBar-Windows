@@ -91,12 +91,20 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
             ? b : b with { Action = new PopupButtonAction.Dismiss(), Clears = true }).ToArray(),
     };
 
-    public void Show(PopupContent content, bool count = false)
+    public void Show(PopupContent content, bool count = false, bool reopening = false)
     {
         if (!model.CanPerformEffects) return;
         var config = model.Engine.Config;
-        popups.Show(content, config.AlertStyleFor(content.Urgency), config.GroupRows);
+        popups.Show(content, config.AlertStyleFor(content.Urgency), config.GroupRows, ReplayFor(content), reopening);
         if (count) model.Kit.Delivered();
+    }
+
+    internal PopupReplay? ReplayFor(PopupContent content)
+    {
+        if (content.IsPreview || content.TopicId is not { } topic || content.MessageId is not { } id) return null;
+        return new(
+            () => model.Engine.History.Find(topic, id) is { Read: false, Sent: false },
+            () => model.CanPerformEffects && !model.AlertsMuted(topic) && model.Engine.CanUsePopup(content));
     }
 
     /// <summary>The app plays its own sound, or ntfy means none: min and low priority are silent.</summary>

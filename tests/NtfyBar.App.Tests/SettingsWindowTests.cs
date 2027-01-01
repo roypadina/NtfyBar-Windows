@@ -5,6 +5,8 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using NtfyBar.Core;
+using PadinaDesign;
+using PadinaKit;
 using Pictures;
 using static NtfyBar.App.Tests.Ui;
 
@@ -14,6 +16,19 @@ namespace NtfyBar.App.Tests;
 public class SettingsWindowTests
 {
     private const string User = "demo-user", Password = "sample-secret";
+
+    [Fact]
+    public void GeneralShowsTheUpdateNoticeChoices() => Run(() =>
+    {
+        using var app = new AppFixture(topics: 0);
+        using var view = Settings(app, "General");
+        var choice = Assert.Single(Parts<PDPicker<UpdatePopUp>>(view.Content));
+        Assert.Contains("Pop-up about a new version", Words(choice));
+        Assert.Equal(["When it is out", "Once a week", "Never"],
+            choice.Box.Items.OfType<ComboBoxItem>().Select(item => item.Content as string));
+        Assert.Contains("Check for new versions every day", Words(view.Content));
+        Find<Button>(view.Content, "All Versions…");
+    });
 
     /// <summary>A bad topic name and an existing name on the same server are both rejected.</summary>
     [Fact]

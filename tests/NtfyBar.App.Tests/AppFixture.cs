@@ -83,7 +83,7 @@ internal sealed class FakePopups : IPopups
 {
     public Dictionary<string, (PopupContent Content, AlertStyle Style, GroupRows Rows)> Visible { get; } = [];
     public int Count => Visible.Count;
-    public void Show(PopupContent content, AlertStyle style, GroupRows rows) => Visible[content.Key] = (content, style, rows);
+    public void Show(PopupContent content, AlertStyle style, GroupRows rows, PopupReplay? replay = null, bool reopening = false) => Visible[content.Key] = (content, style, rows);
     public void ShowPreview(PopupUrgency urgency, AlertStyle style) { }
     public void Dismiss(string key) => Visible.Remove(key);
     public void DismissAll() => Visible.Clear();

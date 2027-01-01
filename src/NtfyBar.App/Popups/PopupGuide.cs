@@ -13,16 +13,20 @@ internal static class PopupGuide
         Id = "popup",
         Introduced = "1.16.0",
         Title = "Popups you can act on",
-        Text = "A popup floats above your windows without taking the focus and carries the message's own buttons; Stays keeps it until you dismiss it. Point at a small popup or click it to open it.",
-        Picture = "An urgent popup from the Home topic with Open dashboard, Copy, Copy for Agent and Dismiss buttons.",
+        Text = "Point at a small popup or click it to open it, and drag it to move it. Snooze brings an unread message back later. Use Copy for Agent to copy a prompt, or look under Snooze or More when space is tight.",
+        Picture = "An urgent popup from the Home topic with Open dashboard, Copy, Snooze and Dismiss buttons.",
         Art = Art,
     };
 
-    internal static FrameworkElement Sample()
+    internal static FrameworkElement Sample() => Sample(snoozable: false);
+
+    internal static FrameworkElement SnoozableSample() => Sample(snoozable: true);
+
+    private static FrameworkElement Sample(bool snoozable)
     {
         var feed = new PopupFeed();
         feed.Add(PopupFixtures.Content(PopupUrgency.Urgent) with { Header = "Home" }, AlertStyle.Hairline);
-        return PopupView.Picture(feed);
+        return PopupView.Picture(feed, snoozable: snoozable);
     }
 
     internal static FrameworkElement ThreadSample()
@@ -37,7 +41,7 @@ internal static class PopupGuide
     {
         var stage = PD.Box(new Viewbox
         {
-            Child = Sample(), Width = 430, StretchDirection = StretchDirection.DownOnly,
+            Child = SnoozableSample(), Width = 430, StretchDirection = StretchDirection.DownOnly,
             VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(16, 44, 16, 0),
         }, PDColor.Hero, PDRadius.Group, stroke: PDColor.Stroke);
         stage.Height = 250;

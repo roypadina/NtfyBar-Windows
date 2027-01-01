@@ -169,7 +169,11 @@ public class KitTests
         var relevant = app.Model.TrayMenu().Where(entry => entry is not null).Select(entry => entry!.Title).SkipWhile(title => title != "Check for Updates…");
         Assert.Equal(["Check for Updates…", "Settings…", "Report a Bug…", "Request a Feature…", "About NtfyBar",
             "NtfyBar Guide", "Support on Ko-fi ☕", "Quit NtfyBar"], relevant);
-        Assert.InRange(GuidePages.News.Count, 0, 12);
+        Assert.Empty(GuideRules.Check(GuidePages.Tour, GuidePages.News));
+        Assert.Contains("## [Unreleased]", KitParts.GuideChangelog);
+        var updates = Assert.Single(GuidePages.News, page => page.Id == "update-notices");
+        Assert.Equal("NEXT", updates.Introduced);
+        Assert.Equal("popup", updates.ShowInGuide);
         Assert.All(GuidePages.Tour.Concat(GuidePages.News), page => Assert.NotNull(page.Art()));
     });
 

@@ -25,7 +25,7 @@ internal static class GuidePages
             "The three shortcuts in a topic’s settings.", ShortcutsArt),
         SettingsGuide.Rules(),
         Page("command-line", "Use NtfyBar from a terminal",
-            "Run ntfybar --help for the commands. General › Command line shows whether it works in new terminals and lets you allow protected changes. In Topics › Command line, choose which topics commands can read or send to. Use compose to review a message in Publish before sending.",
+            "Run ntfybar --help for commands, or compose to review a message in Publish. General › Command line shows if it works in new terminals and allows protected changes. In Topics › Command line, pick which topics commands can read or send to.",
             "The Command line permission switches in Settings.", CommandLineArt),
         Page("history", "Your messages are in History",
             "The bell's panel shows the newest messages, and its History button opens the window with all of them. Pick a topic or search titles and messages, and double-click a message to see its popup again.",
@@ -40,6 +40,13 @@ internal static class GuidePages
             Text = "Copy a prompt about a received message and paste it into an agent session you already have open. Find Copy for Agent in popups and message menus.",
             Picture = "A received message popup with the Copy for Agent button.",
             Art = PopupGuide.Sample, ShowInGuide = "popup",
+        },
+        new()
+        {
+            Id = "update-notices", Introduced = "NEXT", Title = "Update choices and movable pop-ups",
+            Text = "Choose when to hear about updates in Settings. Drag a pop-up to move it. Use Snooze to bring an unread message back later.",
+            Picture = "A message pop-up with a Snooze button.",
+            Art = PopupGuide.SnoozableSample, ShowInGuide = "popup",
         },
     ];
 
@@ -162,7 +169,7 @@ internal static class GuidePages
 internal sealed class PicturePopups : IPopups
 {
     public int Count => 0;
-    public void Show(PopupContent content, AlertStyle style, GroupRows rows) { }
+    public void Show(PopupContent content, AlertStyle style, GroupRows rows, PopupReplay? replay = null, bool reopening = false) { }
     public void ShowPreview(PopupUrgency urgency, AlertStyle style) { }
     public void Dismiss(string key) { }
     public void DismissAll() { }

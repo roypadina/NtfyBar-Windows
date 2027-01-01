@@ -20,7 +20,7 @@ Open **NtfyBar Guide** from the bell's menu, Settings or About for a short tour.
 
 ## Updates
 
-Use **Check for Updates…** in the bell's menu, or open **Settings › General › Software Update**. You can turn on automatic installation there. It waits until the PC is idle and NtfyBar has finished sending, downloading and running commands. Updates in the background start without a window. Setup restores the previous version if the updated app fails to start.
+Use **Check for Updates…** in the bell's menu, or open **Settings › General › Updates**. Choose when the new-version pop-up appears there: when it is out, once a week or never. You can turn on automatic installation there. It waits until the PC is idle and NtfyBar has finished sending, downloading and running commands. Updates in the background start without a window. Setup restores the previous version if the updated app fails to start.
 
 ## Read and receive
 
@@ -30,6 +30,7 @@ Click the bell by the clock to open the panel. It may be behind the tray overflo
 - Opening a row marks it read. The mark-read button beside search applies to the current results, and **Mark Older as Read** applies to matching messages older than the one you picked. The panel and History offer **Undo** for ten seconds after deletion or marking a group read.
 - Open or copy a message from its row. Files can download on demand. Use the row menu to mute its topic, delete it from this PC, show its pop-up again, or go directly to the message in History.
 - Open **History** from the panel or **History…** from the tray menu. Pick a topic or search titles and messages. Double-click a message or select it and press **Enter** to show its pop-up. **Mark All Read** marks every topic. **Clear…** deletes the selected topic's messages, or all messages under **All topics**, even when a search is active.
+- Drag a pop-up to move it, or use **Snooze** to bring an unread message back after 15 minutes, 1 hour or 4 hours.
 - **Copy for Agent** in a received message's pop-up or menu copies a prompt you can paste into an agent session you already have open.
 - The tray menu's **Recent** submenu has Copy and Open actions for the last eight messages. **Dismiss All Pop-ups** closes the pop-ups.
 - Pause incoming notifications from the panel menu or mute a single topic from a row. Messages still arrive and follow the topic's clipboard and download settings.

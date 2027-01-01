@@ -4,6 +4,8 @@
 
 ### Added
 
+- Choose when a pop-up tells you about a new version: when it is out, once a week or never. The tray menu and Settings always show it, with the changes of every version you missed.
+- Drag pop-ups to move them, or snooze an unread message for 15 minutes, 1 hour or 4 hours.
 - **Copy for Agent** copies a prompt about a received message from its pop-up or menu for an agent session you already have open.
 
 ### Fixed

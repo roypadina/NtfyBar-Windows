@@ -31,6 +31,8 @@ Allow 20 minutes after setup. Use a fresh test profile, an unpacked x64 build, a
 9. Send text with an HTTP or HTTPS click link. Replace the clipboard text, then click the notification's **Copy** button and paste into Notepad. Expect the received text. Use **Open** on a fresh link notification and expect the browser. Click another link notification itself and expect the browser and a read message. Click one without a link and expect its pop-up. Send a message with low priority and expect a notification without a sound.
 10. Send a file and use **Open folder** on its notification. Expect Explorer with the saved file selected. Send one more file after the previous burst has ended, then use **Open** and expect its default app. Send a file named `test.html` and use **Open**. Expect Explorer with the file selected and no browser.
 
+- Drag a pop-up to a second screen, then snooze one unread message from the group and confirm it comes back in the same style and without sound if it is still unread and alerts are on.
+
 ## Sending (3 min)
 
 11. Copy text and press the topic's **Send clipboard to this topic** shortcut. Expect it on the second client and a read entry marked sent in the PC panel.
@@ -48,6 +50,8 @@ Allow 20 minutes after setup. Use a fresh test profile, an unpacked x64 build, a
 - Give a topic different plans at priority 3 and 5. Repeat the test at both priorities. Expect the selected alert and sound locally, and no network, clipboard, download or command activity. Send an actual priority 5 message with a plan sound and check that the Windows notification does not play its own sound.
 - Assign the same global shortcut to two topics. Check that Settings names the conflict and the latter shortcut does not register. Record a replacement and check that old shortcuts do not fire while recording. Try copy latest, PowerShell command output and send clipboard on their topics.
 - In a throwaway profile, make `config.json` and `rules.json` invalid. Check that reload keeps the bad files. Save from Settings and confirm the repaired file works and the old bytes are saved in its `.invalid` backup.
+
+- In **Settings › General › Updates**, choose **Never** for the new-version pop-up and confirm a found version still appears in Settings and the tray menu.
 
 ## Failures (3 min)
 

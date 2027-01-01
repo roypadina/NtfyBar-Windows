@@ -669,7 +669,7 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
     {
         Engine.MarkRead(item);
         var topic = Engine.Config.Topic(item.TopicId) ?? item.Message.Topic;
-        _performer.Show(PopupContent.ForMessage(new(item, topic.DisplayLabel, topic.Popup.Settings(topic.Band(item.Priority).TimeoutSec))));
+        _performer.Show(PopupContent.ForMessage(new(item, topic.DisplayLabel, topic.Popup.Settings(topic.Band(item.Priority).TimeoutSec))), reopening: true);
     }
 
     public async Task<string?> PerformPopup(PopupContent content, PopupContent.Button button)
@@ -1153,7 +1153,7 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
         _quit.Cancel();
         _publish?.Close();
         ClearHotKeys();
-        Popups.DismissAll();
+        Popups.Stop();
         Kit.Dispose();
         _tray?.Dispose();
         Log.Info("NtfyBar stopped");

@@ -13,7 +13,8 @@ namespace NtfyBar.App;
 
 internal sealed class PopupMessageViewState
 {
-    internal bool Expanded, MoreActions;
+    internal bool Expanded, MoreActions, Snoozable, WaitingForReplay;
+    internal PopupReplay? Replay;
     internal PopupContent.Button? Running;
     internal string? FeedbackId;
     internal PopupInteraction.Result? Feedback;
@@ -27,16 +28,21 @@ internal sealed class PopupView(
     Action dismissAll,
     Action openHistory,
     Action refresh,
-    Action pin) : UserControl
+    Action pin,
+    Action<PopupFeed.Entry, TimeSpan>? snooze = null,
+    Action<FrameworkElement, IReadOnlyList<PDMenuEntry?>>? openMenu = null) : UserControl
 {
     internal const double PreferredWidth = 520;
     private const string StackGlyph = "\uE7C4";
 
     protected override AutomationPeer OnCreateAutomationPeer() => new FrameworkElementAutomationPeer(this);
 
-    internal static FrameworkElement Picture(PopupFeed feed, bool compactOpen = true, double maxHeight = 590)
+    internal static FrameworkElement Picture(PopupFeed feed, bool compactOpen = true, double maxHeight = 590, bool snoozable = false)
     {
-        var states = feed.Items.ToDictionary(e => e, _ => new PopupMessageViewState());
+        var states = feed.Items.ToDictionary(e => e, e => new PopupMessageViewState
+        {
+            Snoozable = snoozable && e.Content.MessageId is not null,
+        });
         var view = new PopupView(e => states[e], (_, _) => { }, _ => { }, () => { }, () => { }, () => { }, () => { });
         view.Draw(feed, PreferredWidth, maxHeight, compactOpen);
         return view;
@@ -296,20 +302,40 @@ internal sealed class PopupView(
         var copy = skipCopy ? QuietCopy(c) : null;
         var buttons = c.Buttons.Where(b => b.Id != skip && b != copy && (!IsDismiss(b) || includeDismiss))
             .OrderBy(b => IsDismiss(b) ? 2 : ReferenceEquals(b, primary) ? 0 : 1).ToArray();
-        if (buttons.Length == 0) return null;
-        var other = buttons.Where(b => !IsDismiss(b)).ToArray();
-        var controls = other.Select(b => ActionButton(entry, b, ReferenceEquals(b, primary))).ToArray();
+        if (buttons.Length == 0 && !s.Snoozable) return null;
+        var agent = s.Snoozable ? buttons.FirstOrDefault(IsAgentCopy) : null;
+        var controls = buttons.Where(b => !IsDismiss(b) && b != agent)
+            .Select(b => ActionButton(entry, b, ReferenceEquals(b, primary))).ToArray();
         var more = new PDButton(s.MoreActions ? "Less" : "More", () => { s.MoreActions = !s.MoreActions; refresh(); },
             "More actions", small: true) { Focusable = false };
-        var bar = new FittingActions(controls, more, s.MoreActions);
+        PDButton? snoozeButton = null;
+        FittingActions bar = null!;
+        if (s.Snoozable)
+        {
+            var choice = PDSnooze.Button(delay => snooze?.Invoke(entry, delay));
+            snoozeButton = new PDButton(choice.Text, () =>
+            {
+                IReadOnlyList<PDMenuEntry?> items = choice.Items!;
+                if (bar.AgentInSnooze && agent is not null)
+                {
+                    var label = s.FeedbackId == agent.Id ? s.Feedback?.Label ?? agent.Label : agent.Label;
+                    items = [.. items, null, new(label, () => run(entry, agent),
+                        Glyph: label == AppModel.AgentCopied ? PDGlyph.Check : PDGlyph.Copy, Enabled: s.Running is null)];
+                }
+                openMenu?.Invoke(snoozeButton!, items);
+            }, choice.Tip!, small: true, glyph: choice.Glyph, menu: true) { Focusable = false, IsEnabled = s.Running is null };
+        }
+
+        bar = new FittingActions(controls, more, s.MoreActions, snoozeButton, agent is null ? null : ActionButton(entry, agent));
         return buttons.FirstOrDefault(IsDismiss) is { } close
             ? Fill(bar, right: ActionButton(entry, close, ReferenceEquals(close, primary)).Margin(8))
             : bar;
     }
 
-    private sealed class FittingActions(PDButton[] actions, PDButton more, bool expanded) : Decorator
+    private sealed class FittingActions(PDButton[] actions, PDButton more, bool expanded, PDButton? snooze, PDButton? agent) : Decorator
     {
         private int _shown = -1;
+        internal bool AgentInSnooze { get; private set; }
 
         protected override Size MeasureOverride(Size constraint)
         {
@@ -317,15 +343,22 @@ internal sealed class PopupView(
             var unbounded = new Size(double.PositiveInfinity, double.PositiveInfinity);
             foreach (var action in actions) action.Measure(unbounded);
             more.Measure(unbounded);
+            snooze?.Measure(unbounded);
+            agent?.Measure(unbounded);
             var widths = actions.Select(a => a.DesiredSize.Width).ToArray();
-            var shown = FittingActionCount(widths, more.DesiredSize.Width, gap, constraint.Width);
-            if (shown != _shown)
+            var reserved = snooze is null ? 0 : snooze.DesiredSize.Width + (actions.Length > 0 ? gap : 0);
+            var agentInSnooze = agent is not null &&
+                widths.Sum() + Math.Max(0, actions.Length - 1) * gap + reserved + gap + agent.DesiredSize.Width > constraint.Width;
+            var shown = FittingActionCount(widths, more.DesiredSize.Width, gap, constraint.Width - reserved);
+            if (shown != _shown || agentInSnooze != AgentInSnooze)
             {
                 if (Child is Panel old) old.Children.Clear();
                 var controls = (expanded ? actions : actions.Take(shown)).Cast<UIElement>().ToList();
+                if (snooze is not null) controls.Add(snooze);
+                if (agent is not null && !agentInSnooze) controls.Add(agent);
                 if (shown < actions.Length) controls.Add(more);
                 Child = new PDFlow(gap, [.. controls]);
-                _shown = shown;
+                (_shown, AgentInSnooze) = (shown, agentInSnooze);
             }
             return base.MeasureOverride(constraint);
         }

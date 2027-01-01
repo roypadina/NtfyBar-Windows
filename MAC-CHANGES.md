@@ -38,6 +38,6 @@ pin `external/NtfyBar` has passed one. States: `to do`, `done` and the commit he
 | What was sent is known again with an answer that was lost, also with empty tags or a line break; a long file name keeps its type; a command answer never shows a full topic name | `6a18bb7`, `647815a` | 2026-12-30 | done `74bb351` |
 | Tests of the test round | `ffd8613`, `35bebc2`, `22e7135`, `9871f10`, `1659bb1`, `6e38698` | 2026-12-30 | not for Windows: tests of the Mac app's own code |
 | Version number, release texts, Guide pages and the README of 1.18.0 | `c05eca7`, `ba90f18` | 2026-12-30 | not for Windows: the Mac app's own |
-| Settings say when the pop-up about a new version comes (when it is out, once a week, never); a found version always shows in the menu and Settings, with the changes of every missed version; pop-ups can be moved and snoozed | `afad4ce`, `7693d6c`, `789fc23`, `f8c994f` | 2026-12-31 | to do |
+| Settings say when the pop-up about a new version comes (when it is out, once a week, never); a found version always shows in the menu and Settings, with the changes of every missed version; pop-ups can be moved and snoozed | `afad4ce`, `7693d6c`, `789fc23`, `f8c994f` | 2026-12-31 | done `b043c84` |
 | Version number, release texts and an older changelog cleaned up for 1.19.0 | `34d65c4`, `a520b3f`, `57245fd` | 2026-12-31 | not for Windows: the Mac app's own |
 | Copy for Agent: a button and menu item that copies a prompt about a received message, for an agent session that is already running | `3156c88` | 2027-01-01 | done `cc9af45` |

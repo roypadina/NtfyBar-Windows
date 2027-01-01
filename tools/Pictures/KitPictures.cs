@@ -28,7 +28,7 @@ internal static class KitPictures
             labels.SetValue(Activator.CreateInstance(label, Any, null, [null, null], null), i);
         var view = assembly.GetType("PadinaKit.GuideView", throwOnError: true)!;
         return (FrameworkElement)Activator.CreateInstance(view, Any, null,
-            ["NtfyBar", pages, labels, index, false, (Action)(() => { }), (Action<string>)(_ => { })], null)!;
+            ["NtfyBar", pages, labels, index, false, (Action)(() => { }), (Action<string>)(_ => { }), null], null)!;
     }
 
     internal static FrameworkElement Report(AppModel model, FeedbackKind kind)

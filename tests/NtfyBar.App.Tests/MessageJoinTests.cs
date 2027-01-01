@@ -430,7 +430,7 @@ public class MessageJoinTests
         var menu = app.Model.TrayMenu().OfType<PDMenuEntry>().ToArray();
         var recent = Assert.Single(menu, e => e.Title == "Recent").Items!.OfType<PDMenuEntry>().ToArray();
         Assert.Equal(8, recent.Length);
-        Assert.All(recent, e => Assert.Equal(["Copy", "Open"], e.Items!.Select(action => action!.Title)));
+        Assert.All(recent, e => Assert.Equal(["Copy", MessageAgentPrompt.Label, "Open"], e.Items!.Select(action => action!.Title)));
         Assert.Contains(menu, e => e.Title == "History…");
         var dismiss = Assert.Single(menu, e => e.Title == "Dismiss All Popups");
         Assert.True(dismiss.Enabled);

@@ -163,14 +163,14 @@ public class KitTests
     }
 
     [Fact]
-    public void MenuUsesTheMacOrderAndHidesEmptyNews() => Run(() =>
+    public void MenuUsesTheMacOrderAndHidesUnreleasedNews() => Run(() =>
     {
         using var app = new AppFixture();
         var relevant = app.Model.TrayMenu().Where(entry => entry is not null).Select(entry => entry!.Title).SkipWhile(title => title != "Check for Updates…");
         Assert.Equal(["Check for Updates…", "Settings…", "Report a Bug…", "Request a Feature…", "About NtfyBar",
             "NtfyBar Guide", "Support on Ko-fi ☕", "Quit NtfyBar"], relevant);
-        Assert.Empty(GuidePages.News);
-        Assert.All(GuidePages.Tour, page => Assert.NotNull(page.Art()));
+        Assert.InRange(GuidePages.News.Count, 0, 12);
+        Assert.All(GuidePages.Tour.Concat(GuidePages.News), page => Assert.NotNull(page.Art()));
     });
 
     [Fact]

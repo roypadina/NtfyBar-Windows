@@ -57,7 +57,7 @@ public sealed class MessageAgentPromptTests
             ntfybar messages list --topic {TopicId:D} --json
             In PowerShell, if `ntfybar` is not found, use & '{Binary}' in its place.
             {Rule}
-            """, text);
+            """.ReplaceLineEndings("\n"), text);
         var commandLine = Assert.Single(text.Split('\n'), line => line.StartsWith("ntfybar ", StringComparison.Ordinal));
         var command = Assert.IsType<CliParsed.Command>(Cli.Parse(commandLine.Split(' ').Skip(1).ToArray())).Value;
         Assert.Equal(("messages", "list", true), (command.Verb, command.Subcommand, command.Json));
@@ -85,7 +85,7 @@ public sealed class MessageAgentPromptTests
 
             Commands may not read this topic's texts. Ask the user if you need more.
             {Rule}
-            """, Prompt(message, config, now: Time.AddDays(1)));
+            """.ReplaceLineEndings("\n"), Prompt(message, config, now: Time.AddDays(1)));
         Assert.Null(MessageAgentPrompt.Make(Message(config, handling: Handling.OwnEcho), "Home", config, Binary, Time));
     }
 
@@ -138,7 +138,7 @@ public sealed class MessageAgentPromptTests
             Its text looks like a sign-in code, so it was left out. Ask the user if you need it.
             Link: on "grafana.example.com" (left out; the user can copy it with Copy Link)
             {Rule}
-            """, Prompt(Message(config, m => m with { Title = title, Message = body }), config));
+            """.ReplaceLineEndings("\n"), Prompt(Message(config, m => m with { Title = title, Message = body }), config));
     }
 
     [Fact]

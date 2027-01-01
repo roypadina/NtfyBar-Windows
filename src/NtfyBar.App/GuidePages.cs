@@ -32,7 +32,16 @@ internal static class GuidePages
             "The History window with three messages from the Home, Builds and Alerts topics.", HistoryArt),
     ];
 
-    public static readonly IReadOnlyList<GuidePage> News = [];
+    public static readonly IReadOnlyList<GuidePage> News =
+    [
+        new()
+        {
+            Id = "copy-for-agent", Introduced = "NEXT", Title = "Copy for Agent",
+            Text = "Copy a prompt about a received message and paste it into an agent session you already have open. Find Copy for Agent in popups and message menus.",
+            Picture = "A received message popup with the Copy for Agent button.",
+            Art = PopupGuide.Sample, ShowInGuide = "popup",
+        },
+    ];
 
     private static GuidePage Page(string id, string title, string text, string picture, Func<FrameworkElement> art) =>
         new() { Id = id, Introduced = "1.16.0", Title = title, Text = text, Picture = picture, Art = art };

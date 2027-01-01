@@ -88,7 +88,9 @@ internal sealed class Popups : IPopups
     {
         _dispatcher.VerifyAccess();
         _preview = new();
-        _preview.Add(PopupFixtures.Content(urgency) with { Key = "preview", IsPreview = true, TimeoutSec = 0, Position = PopupPosition.TopCenter }, style);
+        var sample = PopupFixtures.Content(urgency);
+        _preview.Add(sample with { Key = "preview", IsPreview = true, TimeoutSec = 0, Position = PopupPosition.TopCenter,
+            Buttons = [.. sample.Buttons.Where(b => b.Action is not Core.PopupAction.CopyForAgent)] }, style);
         DrawSoon();
     }
 
@@ -142,7 +144,7 @@ internal sealed class Popups : IPopups
             PopupView.SetActionLabel(control, button, result.Label ?? button.Label);
             if (result.Failed || result.Label is null) return;
             control.Tag = result;
-            await Task.Delay(TimeSpan.FromSeconds(1.5));
+            await Task.Delay(PopupInteraction.FeedbackTime(button));
             if (ReferenceEquals(control.Tag, result)) PopupView.SetActionLabel(control, button, button.Label);
         }
     }
@@ -300,10 +302,12 @@ internal sealed class Popups : IPopups
         {
             state.FeedbackId = button.Id;
             state.Feedback = result;
+            if (button.Action is Core.PopupAction.CopyForAgent && !result.Failed)
+                _view?.Announce(AppModel.AgentCopied, content.Key);
         }
         DrawSoon();
         if (result.Failed || state.Feedback != result) return;
-        await Task.Delay(TimeSpan.FromSeconds(1.5));
+        await Task.Delay(PopupInteraction.FeedbackTime(button));
         if (!Contains(_feed, entry) || !ReferenceEquals(state.Feedback, result)) return;
         state.Feedback = null;
         state.FeedbackId = null;

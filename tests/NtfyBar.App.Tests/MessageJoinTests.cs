@@ -48,6 +48,81 @@ public class MessageJoinTests
         Assert.Equal(4, app.Toasts.Count);
     });
 
+    [Fact]
+    public void CopyForAgentFollowsTheCopyItemsAndLeavesAReceivedMessageAlone() => Run(() =>
+    {
+        using var app = new AppFixture();
+        var topic = app.Config.Topics[0];
+        var plain = Item(topic, "received", 1, 4);
+        var received = new RecentItem(plain.Message with
+        {
+            Message = plain.Ntfy with { Title = "Build failed", Click = "https://builds.example/run/42" },
+        });
+        var sent = new RecentItem(plain.Message with
+        {
+            Message = plain.Ntfy with { Id = "sent" }, Handling = Handling.OwnEcho,
+        });
+        app.Model.Engine.History.Load([sent, received]);
+
+        var performer = new EffectPerformer(app.Model, app.Popups);
+        performer.Perform([new Effect.Notify(received, "Workshop"), new Effect.Popup(new(received, "Workshop", new()))]);
+        Assert.DoesNotContain(Assert.Single(app.Toasts).Buttons!, b => b.Label == MessageAgentPrompt.Label);
+        var popup = Assert.Single(app.Popups.Visible).Value.Content;
+        var button = Assert.Single(popup.Buttons, b => b.Action is Core.PopupAction.CopyForAgent);
+        Assert.Same(button, popup.Buttons[^2]);
+        Assert.IsType<Core.PopupAction.Dismiss>(popup.Buttons[^1].Action);
+        Assert.False(button.Clears);
+        Assert.Equal(PopupButtonStyle.Default, button.Style);
+        var unread = app.Model.Engine.UnreadCount;
+        var order = app.Model.Engine.ClipboardOrder;
+        var actions = app.Model.Kit.ActionsTaken;
+
+        var interaction = new PopupInteraction(app.Model.PerformPopup);
+        var result = interaction.Run(popup, button).GetAwaiter().GetResult();
+        Assert.Equal(new PopupInteraction.Result(Label: "Copied"), result);
+        Assert.Equal(TimeSpan.FromSeconds(2), PopupInteraction.FeedbackTime(button));
+        var prompt = Assert.Single(app.Clipboard);
+        Assert.Contains("Title, quoted from the message: \"Build failed\"", prompt);
+        Assert.DoesNotContain("/run/42", prompt);
+        Assert.Single(app.Toasts);
+
+        foreach (var inPanel in new[] { true, false })
+        {
+            var entries = Menu(received, inPanel);
+            Assert.Equal(["Copy Message", "Copy Title", "Copy Link", MessageAgentPrompt.Label],
+                entries.SkipWhile(e => e?.Title != "Copy Message").Take(4).Select(e => e!.Title));
+            var entry = Assert.Single(entries, e => e?.Title == MessageAgentPrompt.Label)!;
+            Assert.Equal(PDGlyph.Copy, entry.Glyph);
+            Assert.DoesNotContain(Menu(sent, inPanel), e => e?.Title == MessageAgentPrompt.Label);
+        }
+
+        var recent = Assert.Single(app.Model.TrayMenu(), e => e?.Title == "Recent")!.Items!;
+        var recentReceived = Assert.Single(recent, e => e!.Title.EndsWith("Build failed", StringComparison.Ordinal))!.Items!;
+        Assert.Equal(["Copy", MessageAgentPrompt.Label, "Open"], recentReceived.Select(e => e!.Title));
+        Assert.Equal(["Copy", "Open"], Assert.Single(recent, e => e!.Title.StartsWith("Sent", StringComparison.Ordinal))!.Items!.Select(e => e!.Title));
+        recentReceived[1]!.Run!();
+        Assert.Equal([prompt, prompt], app.Clipboard);
+        var copied = Assert.Single(Menu(received, true), e => e?.Title == "Copied")!;
+        Assert.Equal(PDGlyph.Check, copied.Glyph);
+        Assert.Equal("Copied. Paste it into an agent's session.", app.Toasts[^1].Title);
+
+        Assert.False(received.Read);
+        Assert.Equal(unread, app.Model.Engine.UnreadCount);
+        Assert.Equal(order, app.Model.Engine.ClipboardOrder);
+        Assert.Equal(actions, app.Model.Kit.ActionsTaken);
+        Assert.Same(popup, Assert.Single(app.Popups.Visible).Value.Content);
+        Assert.DoesNotContain(PopupContent.ForMessage(new(sent, "Workshop", new())).Buttons, b => b.Action is Core.PopupAction.CopyForAgent);
+        Assert.DoesNotContain(PopupContent.Flood(topic.Id, "Workshop", 5).Buttons, b => b.Action is Core.PopupAction.CopyForAgent);
+
+        performer.Perform([new Effect.Popup(new(received, "Workshop", new()))], preview: true);
+        var preview = Assert.Single(app.Popups.Visible).Value.Content;
+        Assert.True(preview.IsPreview);
+        Assert.DoesNotContain(preview.Buttons, b => b.Id == button.Id);
+
+        IEnumerable<PDMenuEntry?> Menu(RecentItem item, bool inPanel) => app.Model.MessageMenu(item, new(), inPanel,
+            () => Assert.Fail("Ordinary copy was invoked"), () => Assert.Fail("Delete was invoked"));
+    });
+
     /// <summary>As on the Mac: the message is read, and its link opens, else its popup.</summary>
     [Theory]
     [InlineData("https://status.example/42", true)]

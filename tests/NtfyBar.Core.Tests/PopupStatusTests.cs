@@ -21,9 +21,9 @@ public class PopupStatusTests
         var broadcast = new NtfyAction("broadcast", "Android only", null, null);
         var http = new NtfyAction("http", "Ack", "https://example.com/ack", null) { Clear = true };
         var c = Popup([view, bad, broadcast, http]);
-        Assert.Equal(["ntfy-0", "copy", "dismiss"], c.Buttons.Select(b => b.Id));
+        Assert.Equal(["ntfy-0", "copy", "copy-for-agent", "dismiss"], c.Buttons.Select(b => b.Id));
         c = Popup([view, http]);
-        Assert.Equal(["ntfy-0", "ntfy-1", "copy", "dismiss"], c.Buttons.Select(b => b.Id));
+        Assert.Equal(["ntfy-0", "ntfy-1", "copy", "copy-for-agent", "dismiss"], c.Buttons.Select(b => b.Id));
         Assert.Equal(new PopupAction.Http(http), c.Buttons[1].Action);
         Assert.True(c.Buttons[1].Clears);
         Assert.Equal("example.com", c.Buttons[1].SenderHost);
@@ -31,9 +31,9 @@ public class PopupStatusTests
         c = Popup([view], click: "https://example.com");
         Assert.Equal("open", Assert.Single(c.Buttons, b => b.Style == PopupButtonStyle.Prominent).Id);
         Assert.DoesNotContain(Popup(click: "shortcuts://run-shortcut?name=x").Buttons, b => b.Id == "open");
-        Assert.Equal("dismiss", Assert.Single(Popup(click: "https://example.com", settings: new() { ShowCopy = false, ShowOpen = false }).Buttons).Id);
+        Assert.Equal("dismiss", Assert.Single(Popup(click: "https://example.com", settings: new() { ShowCopy = false, ShowOpen = false }).Buttons, b => b.Style == PopupButtonStyle.Prominent).Id);
         c = Popup(extras: [new("rule-button", "Dash", OpenUrl: "https://example.com/d"), new("bad", "Bad", OpenUrl: "javascript:alert(1)")]);
-        Assert.Equal(["rule-button", "copy", "dismiss"], c.Buttons.Select(b => b.Id));
+        Assert.Equal(["rule-button", "copy", "copy-for-agent", "dismiss"], c.Buttons.Select(b => b.Id));
         using var request = HttpAction.RequestFor(http with { Body = "made-up", Headers = new() { ["Content-Type"] = "text/plain" } });
         Assert.Equal(HttpMethod.Post, request!.Method);
         Assert.False(request.Headers.Contains("Authorization"));

@@ -4,6 +4,9 @@ namespace NtfyBar.App;
 
 internal sealed class PopupInteraction(PopupAction perform)
 {
+    internal static TimeSpan FeedbackTime(PopupContent.Button button) =>
+        TimeSpan.FromSeconds(button.Action is Core.PopupAction.CopyForAgent ? 2 : 1.5);
+
     private const string Failure = "Failed ✗";
 
     internal sealed record Result(bool Close = false, string? Label = null, bool Failed = false);
@@ -29,8 +32,12 @@ internal sealed class PopupInteraction(PopupAction perform)
             if (button.Clears || button.Action is Core.PopupAction.Dismiss or Core.PopupAction.ShowHistory)
                 return new(Close: true);
 
-            return new(Label: button.Action is Core.PopupAction.Copy or Core.PopupAction.Attachment { CopyFile: true }
-                ? "Copied ✓" : "Done ✓");
+            return new(Label: button.Action switch
+            {
+                Core.PopupAction.CopyForAgent => AppModel.AgentCopied,
+                Core.PopupAction.Copy or Core.PopupAction.Attachment { CopyFile: true } => "Copied ✓",
+                _ => "Done ✓",
+            });
         }
         catch (Exception)
         {

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Copy for Agent** copies a prompt about a received message from its pop-up or menu for an agent session you already have open.
+
 ### Fixed
 
 - Untagged messages no longer disappear when they match a tagged message you just sent.

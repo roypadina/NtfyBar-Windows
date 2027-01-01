@@ -85,7 +85,6 @@ public class PopupTests
         var names = ActionNames();
         Assert.Equal(2, names.Count(name => name == "Download"));
         Assert.Equal(2, names.Count(name => name == "Open folder"));
-        Assert.DoesNotContain("More", names);
 
         view.Draw(feed, 260, 590, compactOpen: true);
         view.UpdateLayout();
@@ -96,6 +95,48 @@ public class PopupTests
 
         string[] ActionNames() => Ui.Parts<Button>(view)
             .Select(System.Windows.Automation.AutomationProperties.GetName).ToArray();
+    });
+
+    [Fact]
+    public void AgentCopyUsesTheOpenRowsPlainActionsAndMovesIntoMore() => Ui.Run(() =>
+    {
+        var grouped = new PopupFeed { RowMode = GroupRows.ClickToExpand };
+        var first = PopupFixtures.Content(PopupUrgency.High);
+        grouped.Add(first, AlertStyle.Hairline);
+        grouped.Add(PopupFixtures.Content(PopupUrgency.Normal), AlertStyle.Hairline);
+        var view = PopupView.Picture(grouped);
+        using var scene = new HiddenView(view, 520, 500);
+        Assert.DoesNotContain(Ui.Parts<Button>(view), b => Name(b) == MessageAgentPrompt.Label);
+        Assert.True(grouped.Toggle(first.Key));
+        var open = PopupView.Picture(grouped);
+        using var openScene = new HiddenView(open, 520, 500);
+        var copy = Ui.Find<Button>(open, MessageAgentPrompt.Label);
+        Assert.Equal(AppModel.AgentCopyTip, copy.ToolTip);
+        Assert.Contains(MessageAgentPrompt.Label, Ui.Words(copy));
+
+        var single = new PopupFeed();
+        var crowded = PopupFixtures.Thread()[2];
+        var entry = single.Add(crowded, AlertStyle.Hairline);
+        var state = new PopupMessageViewState();
+        var narrow = new PopupView(_ => state, (_, _) => { }, _ => { }, () => { }, () => { }, () => { }, () => { });
+        narrow.Draw(single, 260, 590, compactOpen: true);
+        using var narrowScene = new HiddenView(narrow, 260, 590);
+        Assert.Contains(Ui.Parts<Button>(narrow), b => Name(b) == "More");
+        Assert.DoesNotContain(Ui.Parts<Button>(narrow), b => Name(b) == MessageAgentPrompt.Label);
+        state.MoreActions = true;
+        narrow.Draw(single, 260, 590, compactOpen: true);
+        narrow.UpdateLayout();
+        Ui.Pump();
+        Assert.Contains(MessageAgentPrompt.Label, Ui.Words(Ui.Find<Button>(narrow, MessageAgentPrompt.Label)));
+
+        state.FeedbackId = Assert.Single(entry.Content.Buttons, b => b.Action is Core.PopupAction.CopyForAgent).Id;
+        state.Feedback = new(Label: "Copied");
+        narrow.Draw(single, 260, 590, compactOpen: true);
+        narrow.UpdateLayout();
+        Ui.Pump();
+        Assert.Contains("Copied", Ui.Words(Ui.Find<Button>(narrow, "Copied")));
+
+        static string Name(Button b) => System.Windows.Automation.AutomationProperties.GetName(b);
     });
 
     [Fact]

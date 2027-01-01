@@ -31,6 +31,9 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
     private Action? _stopTaking;
     private bool _ending, _savingOnExit, _disposed, _started, _configOk, _openingWindow;
     private bool _historyNotePosted;
+    private (HistoryKey Key, long Until) _agentCopy;
+    internal const string AgentCopyTip = "Copy a prompt for an agent session that is already running";
+    internal const string AgentCopied = "Copied";
     private DateTimeOffset _panelOpened;
     // Servers whose "can't receive" notification was shown, with the settings it was about, until they connect.
     private readonly Dictionary<Guid, (string Url, string? Auth)> _warned = [];
@@ -531,6 +534,25 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
         return true;
     }
 
+    private bool CopyForAgent(RecentItem item, string label)
+    {
+        if (_ending) return false;
+        var executable = Path.Combine(AppContext.BaseDirectory, "bin", "ntfybar.exe");
+        var prompt = MessageAgentPrompt.Make(item, label, Engine.Config, File.Exists(executable) ? executable : null, DateTimeOffset.Now);
+        return prompt is not null && PutText(prompt);
+    }
+
+    private PDMenuEntry AgentCopyEntry(RecentItem item)
+    {
+        var copied = _agentCopy.Key == item.Key && Environment.TickCount64 < _agentCopy.Until;
+        return new(copied ? AgentCopied : MessageAgentPrompt.Label, () =>
+        {
+            if (!CopyForAgent(item, Label(item.Message))) return;
+            _agentCopy = (item.Key, Environment.TickCount64 + 2000);
+            Say("Copied. Paste it into an agent's session.", true);
+        }, Glyph: copied ? PDGlyph.Check : PDGlyph.Copy);
+    }
+
     public static string AttachmentName(RecentItem item) => item.Message.Message.Attachment?.Name ?? "Attachment";
 
     // ---- What one can do with a message ----
@@ -658,6 +680,9 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
         if (button.Action is not PopupButtonAction.Dismiss && !Engine.CanUsePopup(content))
             return content.Plugin is null ? failure : "Failed ✗";
         var item = content.TopicId is { } topicId && content.MessageId is { } id ? Engine.History.Find(topicId, id) : null;
+        if (button.Action is PopupButtonAction.CopyForAgent(var received))
+            return !content.IsPreview && content.Plugin is null && content.Buttons.Contains(button)
+                && CopyForAgent(item ?? received, content.Header) ? null : failure;
         switch (button.Action)
         {
             case PopupButtonAction.Open(var url):
@@ -905,6 +930,7 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
         if (!expired) yield return new(file ? "Copy File" : "Copy Message", copy, inPanel ? "C" : "", PDGlyph.Copy);
         if (item.Title is { Length: > 0 } title) yield return new("Copy Title", () => CopyText(title));
         if (item.Link is { } link) yield return new("Copy Link", () => CopyText(link));
+        if (!item.Sent) yield return AgentCopyEntry(item);
         yield return null;
         if (!item.Sent)
             yield return new(item.Read ? "Mark Unread" : "Mark Read",
@@ -995,6 +1021,7 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
             new("Copy", async () => await CopyAsync(item), Enabled: item.Message.Kind != ClipKind.ExpiredAttachment),
             new("Open", file || item.Link is not null ? () => Open(item) : () => LeavePanel(() => ShowRecent(item))),
         ];
+        if (!item.Sent) actions.Insert(1, AgentCopyEntry(item));
         return new($"{(item.Sent ? "Sent · " : "")}{Label(item.Message)} · {Publisher.Preview(title, RecentItem.LabelChars)}", Items: actions);
     }
 

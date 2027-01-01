@@ -35,6 +35,7 @@ public abstract record PopupAction
     public sealed record Open(Uri Url) : PopupAction;
     public sealed record Http(NtfyAction Action) : PopupAction;
     public sealed record Copy(string Text) : PopupAction;
+    public sealed record CopyForAgent(RecentItem Message) : PopupAction;
     public sealed record Attachment(bool CopyFile) : PopupAction;
     public sealed record AttachmentFolder : PopupAction;
     public sealed record Dismiss : PopupAction;
@@ -163,6 +164,7 @@ public sealed partial record PopupContent
             var style = buttons.Any(b => b.Style == PopupButtonStyle.Prominent) ? PopupButtonStyle.Default : PopupButtonStyle.Prominent;
             buttons.Add(new("open", "Open", new PopupAction.Open(click), style));
         }
+        if (!message.Sent) buttons.Add(new("copy-for-agent", MessageAgentPrompt.Label, new PopupAction.CopyForAgent(message)));
         buttons.Add(new("dismiss", "Dismiss", new PopupAction.Dismiss(),
             buttons.Any(b => b.Style == PopupButtonStyle.Prominent) ? PopupButtonStyle.Default : PopupButtonStyle.Prominent));
 

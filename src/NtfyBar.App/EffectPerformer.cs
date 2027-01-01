@@ -87,7 +87,7 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
     private static PopupContent Preview(PopupContent content) => content with
     {
         TopicId = null, MessageId = null, Plugin = null, IsPreview = true,
-        Buttons = content.Buttons.Select(b => b.Action is PopupButtonAction.Open
+        Buttons = content.Buttons.Where(b => b.Action is not PopupButtonAction.CopyForAgent).Select(b => b.Action is PopupButtonAction.Open
             ? b : b with { Action = new PopupButtonAction.Dismiss(), Clears = true }).ToArray(),
     };
 

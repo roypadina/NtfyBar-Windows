@@ -14,7 +14,7 @@ internal static class PopupGuide
         Introduced = "1.16.0",
         Title = "Popups you can act on",
         Text = "A popup floats above your windows without taking the focus and carries the message's own buttons; Stays keeps it until you dismiss it. Point at a small popup or click it to open it.",
-        Picture = "An urgent popup from the Home topic with Open dashboard, Copy and Dismiss buttons.",
+        Picture = "An urgent popup from the Home topic with Open dashboard, Copy, Copy for Agent and Dismiss buttons.",
         Art = Art,
     };
 

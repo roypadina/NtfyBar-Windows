@@ -39,6 +39,7 @@ internal static class PopupPictures
         Scene("plugin", [Plugin()]);
         Scene("flood", [PopupContent.Flood(Topic(2), "Builds", 7, Date)]);
         Scene("hairline", [footer], AlertStyle.Hairline);
+        Scene("copy-for-agent", [Content(PopupUrgency.Urgent)], AlertStyle.Hairline);
         Forms("capsule", footer, AlertStyle.Capsule);
         Forms("island", footer, AlertStyle.Island);
 

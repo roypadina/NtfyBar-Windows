@@ -133,11 +133,12 @@ internal sealed class PopupView(
         if (_scroll is not null && offset > 0) _scroll.ScrollToVerticalOffset(offset);
     }
 
-    internal void Announce(PopupContent content)
+    internal void Announce(PopupContent content) => Announce(Announcement(content), content.Key);
+
+    internal void Announce(string announcement, string key)
     {
-        var announcement = Announcement(content);
         UIElementAutomationPeer.CreatePeerForElement(this)?.RaiseNotificationEvent(
-            AutomationNotificationKind.Other, AutomationNotificationProcessing.ImportantAll, announcement, content.Key);
+            AutomationNotificationKind.Other, AutomationNotificationProcessing.ImportantAll, announcement, key);
     }
 
     internal static string Announcement(PopupContent content)
@@ -192,7 +193,7 @@ internal sealed class PopupView(
             $"{c.Header}: {c.Title}", open ? "Hides the message" : "Shows the message and its buttons") : label;
         var primary = Primary(c, includeDismiss: false);
         var trailing = H(5, Time(c), !open && primary is not null ? ActionButton(entry, primary) : null,
-            !open && c.Buttons.Count(b => !IsDismiss(b)) > 1
+            !open && c.Buttons.Count(b => !IsDismiss(b) && !IsAgentCopy(b)) > 1
                 ? IconButton(PDGlyph.More, "More Actions", () => { if (feed.Toggle(c.Key)) refresh(); }, pill: true) : null,
             open ? Copy(entry) : null, Close(entry)).Margin(12);
         trailing.Height = 28;
@@ -356,7 +357,7 @@ internal sealed class PopupView(
     internal static PDButton MakeActionButton(PopupContent content, PopupContent.Button b, Action run, bool filled, bool keyboard)
     {
         var kind = filled ? PDButtonKind.Filled : PDButtonKind.Quiet;
-        var tip = b.SenderHost is { } host ? $"From the message: {host}" : "";
+        var tip = IsAgentCopy(b) ? AppModel.AgentCopyTip : b.SenderHost is { } host ? $"From the message: {host}" : "";
         var button = new PDButton("", run, tip, kind, small: true) { Focusable = keyboard, MaxWidth = 220 };
         SetActionLabel(button, b, b.Label);
         if (filled)
@@ -369,6 +370,12 @@ internal sealed class PopupView(
 
     internal static void SetActionLabel(PDButton button, PopupContent.Button b, string label)
     {
+        if (IsAgentCopy(b))
+        {
+            button.Label(label, label == AppModel.AgentCopied ? PDGlyph.Check : PDGlyph.Copy);
+            button.Named(label, AppModel.AgentCopyTip);
+            return;
+        }
         var glyph = b.SenderHost is null ? null : b.Action is Core.PopupAction.Http ? PDGlyph.Refresh : PDGlyph.Open;
         button.Label(label, glyph);
         button.Named(b.SenderHost is { } sender ? $"{label}, {(b.Action is Core.PopupAction.Http ? "request to" : "link to")} {sender}" : label);
@@ -447,10 +454,11 @@ internal sealed class PopupView(
 
     private static PopupContent.Button? QuietCopy(PopupContent content) =>
         content.Buttons.FirstOrDefault(b => b.Id == "copy" && b.Label == "Copy" && b.Action is Core.PopupAction.Copy);
+    private static bool IsAgentCopy(PopupContent.Button b) => b.Action is Core.PopupAction.CopyForAgent;
     private static bool IsDismiss(PopupContent.Button b) => b.Action is Core.PopupAction.Dismiss;
     private static PopupContent.Button? Primary(PopupContent content, bool includeDismiss = true)
     {
-        var buttons = content.Buttons.Where(b => includeDismiss || !IsDismiss(b));
+        var buttons = content.Buttons.Where(b => !IsAgentCopy(b) && (includeDismiss || !IsDismiss(b)));
         return buttons.FirstOrDefault(b => b.Style == PopupButtonStyle.Prominent) ?? buttons.FirstOrDefault();
     }
 

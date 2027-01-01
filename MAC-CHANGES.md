@@ -40,3 +40,4 @@ pin `external/NtfyBar` has passed one. States: `to do`, `done` and the commit he
 | Version number, release texts, Guide pages and the README of 1.18.0 | `c05eca7`, `ba90f18` | 2026-12-30 | not for Windows: the Mac app's own |
 | Settings say when the pop-up about a new version comes (when it is out, once a week, never); a found version always shows in the menu and Settings, with the changes of every missed version; pop-ups can be moved and snoozed | `afad4ce`, `7693d6c`, `789fc23`, `f8c994f` | 2026-12-31 | to do |
 | Version number, release texts and an older changelog cleaned up for 1.19.0 | `34d65c4`, `a520b3f`, `57245fd` | 2026-12-31 | not for Windows: the Mac app's own |
+| Copy for Agent: a button and menu item that copies a prompt about a received message, for an agent session that is already running | `3156c88` | 2027-01-01 | done `cc9af45` |

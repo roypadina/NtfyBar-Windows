@@ -446,10 +446,9 @@ public sealed class NotificationHistoryTests
         var old = new NtfyMessage { Id = "old-example", Topic = topic.Topic, Event = "message", Time = now.AddDays(-9).ToUnixTimeSeconds() };
         app.Model.Engine.History.Add(new(topic.ServerId, topic, old, ClipKind.Text, Handling.Live, false, now.AddDays(-9)));
         var window = new SettingsWindow(app.Model, "Topics");
-        var view = (PDSettings)window.Content;
-        window.Content = null;
-        view.Go("Topics", "History");
-        using var hidden = new HiddenView(view, 940, 700);
+        ((PDSettings)window.Content).Go("Topics", "History");
+        using var hidden = new HiddenView(window, 940, 700);  // closes the window too
+        var view = hidden.Content;
         var field = Find<TextBox>(view, "…for at most");
         Assert.Equal("500", field.Text);
         Assert.DoesNotContain(Words(view), text => text.StartsWith("Saving deletes", StringComparison.Ordinal));

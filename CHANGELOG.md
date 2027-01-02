@@ -7,9 +7,20 @@
 - Choose when a pop-up tells you about a new version: when it is out, once a week or never. The tray menu and Settings always show it, with the changes of every version you missed.
 - Drag pop-ups to move them, or snooze an unread message for 15 minutes, 1 hour or 4 hours.
 - **Copy for Agent** copies a prompt about a received message from its pop-up or menu for an agent session you already have open.
+- **See what happened to each message.** Open one in the panel or in History: when it was shown, snoozed, dismissed or closed by itself, what you clicked, whether its command ran, or why it was not shown. A closed row says the outcome in one line, such as "Missed: closed by itself".
+- **NtfyBar's own notices are in History too**, with their buttons: many messages at once, messages while your PC was away, saved files, a server that refuses the sign-in, a new version.
+- **Snooze a message from the panel or from History**, also when its pop-up is gone.
+- **Type how many days a topic keeps its messages**, from 1 to 365. Before you save a shorter time, Settings says how many messages that deletes.
+
+### Changed
+
+- In History, a click opens a message in place, with its buttons. A double-click still shows its pop-up. The arrow keys, Space, Enter and Delete work there as in the panel.
+- A button that sends a web request for the sender works only on a pop-up. The panel and History show **Show Pop-up** instead, so an old message cannot send a request by a stray click.
+- Clearing the history also deletes NtfyBar's own notices, or for one topic the notices about that topic.
 
 ### Fixed
 
+- A message you deleted just before you cleared the history no longer comes back with **Undo**, and Undo of Mark Read no longer changes messages that arrived later.
 - Untagged messages no longer disappear when they match a tagged message you just sent.
 - Old cached messages no longer get mistaken for a message you just sent with the same text.
 - Command output shortens private topic names even when invisible characters hide them in labels or text.

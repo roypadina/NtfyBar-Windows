@@ -20,6 +20,7 @@ internal sealed class KitParts : IDisposable
     private readonly DispatcherTimer hourly = new() { Interval = TimeSpan.FromHours(1) };
     private readonly DispatcherTimer calm = new() { Interval = TimeSpan.FromSeconds(5) };
     private UpdateWindow? updateWindow;
+    private readonly IDisposable? updateHistory;
     private bool disposed;
 
     public KitParts(AppModel model, bool preview, KitApp? pictureApp)
@@ -30,6 +31,8 @@ internal sealed class KitParts : IDisposable
         store = preview ? new KitStore(null) : KitStore.For(App);
         if (!preview) FileWindow.Start(store);
         Updater = new(App, store, UpdateWindow.Host(Application.Current, () => model.BusyWith ?? Cards?.Report.BusyWith, model.FinishWork, model.Quit));
+        if (!preview) updateHistory = NoticeUpdates.Record(model.Engine.OwnNotices, Updater);
+        Updater.Changed += _ => model.HistoryPresentationChanged();
         Usage = new(App, store, Build, () => Updater.ForUsageData, KitApps.UninstallKeys,
             appSettings: () => UsageFacts.Settings(model.Engine.Config, Shell.StartsWithWindows, model.NotificationsAllowed, DateTimeOffset.UtcNow, model.Engine.Rules,
                 model.Engine.Plugins?.Packages.Count(p => p.State == PluginState.Active) ?? 0));
@@ -265,6 +268,7 @@ internal sealed class KitParts : IDisposable
         MakeWay();
         Guide.Dispose();
         updateWindow?.Dispose();
+        updateHistory?.Dispose();
         Updater.Dispose();
         Usage.Stop();
     }

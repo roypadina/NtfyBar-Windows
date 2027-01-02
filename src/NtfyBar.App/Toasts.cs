@@ -5,7 +5,7 @@ namespace NtfyBar.App;
 
 /// <summary>A toast button: <paramref name="Action"/> + optional <paramref name="Value"/> come back in the activation arguments.</summary>
 internal sealed record ToastButtonSpec(string Label, string Action, string? Value = null);
-internal sealed record ToastNotice(string Title, string? Body, IEnumerable<ToastButtonSpec>? Buttons, string? Tag, bool Silent, string? Activation, string? ActivationValue = null);
+internal sealed record ToastNotice(string Title, string? Body, IEnumerable<ToastButtonSpec>? Buttons, string? Tag, bool Silent, string? Activation, string? ActivationValue = null, Guid? NoticeId = null);
 
 /// <summary>
 /// Thin wrapper over the Community Toolkit compat API (works unpackaged: it registers an AUMID and a
@@ -14,7 +14,7 @@ internal sealed record ToastNotice(string Title, string? Body, IEnumerable<Toast
 internal static class Toasts
 {
     public const string ActionKey = "action";
-    public const string ValueKey = "value";
+    public const string ValueKey = "value", NoticeKey = "notice";
 
     private static ILog _log = NullLog.Instance;
 
@@ -73,11 +73,13 @@ internal static class Toasts
     {
         var builder = new ToastContentBuilder().AddText(notice.Title);
         if (notice.Activation is not null) builder.AddArgument(ActionKey, notice.Activation);
+        if (notice.NoticeId is { } id) builder.AddArgument(NoticeKey, id.ToString("D"));
         if (notice.ActivationValue is not null) builder.AddArgument(ValueKey, notice.ActivationValue);
         if (!string.IsNullOrEmpty(notice.Body)) builder.AddText(notice.Body);
         foreach (var b in (notice.Buttons ?? []).Take(2))
         {
             var button = new ToastButton().SetContent(b.Label).AddArgument(ActionKey, b.Action);
+            if (notice.NoticeId is { } buttonId) button.AddArgument(NoticeKey, buttonId.ToString("D"));
             if (b.Value is not null) button.AddArgument(ValueKey, b.Value);
             builder.AddButton(button);
         }

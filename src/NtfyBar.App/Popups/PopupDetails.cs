@@ -97,7 +97,7 @@ internal sealed class PopupDetails(PopupContent content, Action<PopupContent.But
     }
 
     internal static FrameworkElement MessageText(string body, bool markdown,
-        bool selectable = false, PDFont? font = null, string ink = PDColor.SecondaryInk)
+        bool selectable = false, PDFont? font = null, string ink = PDColor.SecondaryInk, Action<PopupContent.Button>? linkAction = null)
     {
         var type = font ?? PDFont.Body;
         if (!markdown) return selectable ? new PDSelectable(body, type, ink) : Said(body, type, ink, lines: 2);
@@ -106,12 +106,12 @@ internal sealed class PopupDetails(PopupContent content, Action<PopupContent.But
         if (!selectable)
         {
             var text = NewBody(plain, type, ink, lines: 2);
-            RenderParts(text.Inlines, parts, plain, plain.Length, OpenLink, keyboard: true);
+            RenderParts(text.Inlines, parts, plain, plain.Length, linkAction ?? OpenLink, keyboard: true);
             return text;
         }
 
         var paragraph = new Paragraph { Margin = new Thickness(0) };
-        RenderParts(paragraph.Inlines, parts, plain, plain.Length, OpenLink, keyboard: true);
+        RenderParts(paragraph.Inlines, parts, plain, plain.Length, linkAction ?? OpenLink, keyboard: true);
         var document = new FlowDocument(paragraph) { PagePadding = new Thickness(0) };
         return new RichTextBox(document)
         {

@@ -44,7 +44,7 @@ internal static class Program
                 if (only.Count > 0 && !only.Contains(name)) continue;
                 try
                 {
-                    PDPicture.Save(make(), Path.Combine(folder, $"{name}-{(dark ? "dark" : "light")}.png"), width, height, scale, title, rounded: true);
+                    PDPicture.Save(make(), Path.Combine(folder, $"{name}-{(dark ? "dark" : "light")}.png"), width, height, name == "history-panel-150" ? 1.5 : scale, title, rounded: true);
                 }
                 catch (Exception e)
                 {
@@ -81,6 +81,7 @@ internal static class Program
         ("panel-shortcut", () => Panel(Model(c => c.Publish.UnplacedHotkey = "Ctrl+Alt+Shift+C")), W, H, null),
         ("panel-hebrew", () => Panel(Model(hebrew: true)), W, H, null),
         ("tray-menu", () => Menu(Model()), 420, 0, null),
+        .. HistoryPictures.Pages((hebrew, edit, popups) => Model(hebrew: hebrew, then: edit, popups: popups)),
         .. SettingsPictures.Pages(change => Model(change)),
         ("settings-topics-none", () => Settings("Topics", Model(topics: false)), 940, 700, "NtfyBar Settings"),
         ("settings-servers", () => Settings("Servers"), 940, 700, "NtfyBar Settings"),
@@ -92,6 +93,7 @@ internal static class Program
         ("welcome-ready", () => Take(Welcome.Window(Model())), Welcome.Width, 0, "Welcome"),
         .. GuidePages.Tour.Select((page, index) => ("guide-" + page.Id,
             (Func<FrameworkElement>)(() => KitPictures.Guide(index)), 560d, 560d + 32, (string?)"NtfyBar Guide")),
+        ("guide-message-steps", () => GuidePages.News.Single(page => page.Id == "message-steps").Art(), 512, 250, null),
         ("update", () => KitPictures.Update(Model()), 560, 0, "NtfyBar"),
         ("report-bug", () => KitPictures.Report(Model(), FeedbackKind.Bug), 540, 0, "Report a Bug"),
         ("request-feature", () => KitPictures.Report(Model(), FeedbackKind.Feature), 540, 0, "Request a Feature"),
@@ -145,10 +147,10 @@ internal static class Program
         return content;
     }
 
-    private static AppModel Model(Action<AppConfig>? change = null, bool messages = true, bool topics = true, bool hebrew = false, bool allowed = true, HttpStatusCode answer = HttpStatusCode.OK, Action<AppModel>? then = null)
+    private static AppModel Model(Action<AppConfig>? change = null, bool messages = true, bool topics = true, bool hebrew = false, bool allowed = true, HttpStatusCode answer = HttpStatusCode.OK, Action<AppModel>? then = null, IPopups? popups = null)
     {
         var store = new ConfigStore(Path.Combine(Work, Guid.NewGuid().ToString("N")));
-        var model = new AppModel(store, NullLog.Instance, new PicturePopups(), new MadeUpServer(answer), KitPictures.App(store.Directory)) { AskWindows = () => allowed };
+        var model = new AppModel(store, NullLog.Instance, popups ?? new PicturePopups(), new MadeUpServer(answer), KitPictures.App(store.Directory)) { AskWindows = () => allowed };
         OpenModels.Add(model);
         var c = new AppConfig { DownloadDir = @"C:\Downloads\NtfyBar", Servers = [new ServerConfig { Url = "https://public-ntfy.example" }] };
         if (topics)

@@ -8,14 +8,15 @@ internal sealed class UndoOffer : IDisposable
     public sealed record Offer(string Text, string Tip, Action Run);
     private readonly PDLater _timer;
 
-    public Offer? Current { get; private set; }
+    private volatile Offer? _current;
+    public Offer? Current => _current;
     public event Action? Changed;
 
     public UndoOffer() => _timer = new(TimeSpan.FromSeconds(10), Clear);
 
     public void Show(string text, string tip, Action run)
     {
-        Current = new(text, tip, run);
+        _current = new(text, tip, run);
         _timer.Start();
         Changed?.Invoke();
     }
@@ -31,7 +32,7 @@ internal sealed class UndoOffer : IDisposable
     {
         _timer.Stop();
         if (Current is null) return;
-        Current = null;
+        _current = null;
         Changed?.Invoke();
     }
 

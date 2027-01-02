@@ -16,6 +16,8 @@ public abstract record Effect
     public sealed record Copy(string Text) : Effect
     {
         public long ArrivalOrder { get; init; }
+        [JsonIgnore]
+        public RecentItem? Source { get; init; }
     }
     public sealed record Attachment(RecentItem Message, double? CopyAfterSec) : Effect
     {
@@ -29,7 +31,11 @@ public abstract record Effect
         public Guid? DeliveryId { get; init; }
         internal string? RuleKey { get; init; }
     }
-    public sealed record OpenUrl(Uri Url) : Effect;
+    public sealed record OpenUrl(Uri Url) : Effect
+    {
+        [JsonIgnore]
+        public RecentItem? Source { get; init; }
+    }
     public sealed record Publish(PublishRequest Request, string RateKey = "rules") : Effect
     {
         internal RecentItem? Source { get; init; }

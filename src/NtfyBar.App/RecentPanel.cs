@@ -25,10 +25,13 @@ internal sealed class RecentPanel : DockPanel
     private bool _hasMore;
     private bool _unreadOnly;
     private Guid? _topic;
-    private HistoryKey? _open, _cursor, _copied;
+    private object? _open, _cursor;
+    private HistoryKey? _copied;
+    private readonly HistoryRows _rows = new();
+    private readonly Dictionary<DateTime, (int Unread, HistoryFilter Scope, UIElement Heading)> _headings = [];
     private int _shown = Page;
     private (string Text, bool? Ok)? _status;
-    private List<RecentItem> _items = [];
+    private List<HistoryItem> _items = [];
 
     public RecentPanel(AppModel model)
     {
@@ -52,6 +55,7 @@ internal sealed class RecentPanel : DockPanel
         Children.Add(foot);
         Children.Add(_body);
         _model.Changed += Refresh;
+        _model.HistoryPresentation += Fill;
         _model.Undo.Changed += Footer;
         Refresh();
     }
@@ -61,6 +65,7 @@ internal sealed class RecentPanel : DockPanel
     public void Closed()
     {
         _model.Changed -= Refresh;
+        _model.HistoryPresentation -= Fill;
         _model.Undo.Changed -= Footer;
         _statusGone.Stop();
     }
@@ -70,6 +75,7 @@ internal sealed class RecentPanel : DockPanel
     {
         (_unreadOnly, _topic, _search.Value) = (unreadOnly, topic, search);
         _open = open is null ? null : Engine.History.Find(open)?.Key;
+        if (_open is null && Guid.TryParse(open, out var notice)) _open = notice;
         Refresh();
     }
 
@@ -199,53 +205,99 @@ internal sealed class RecentPanel : DockPanel
         var old = _items;
         var fresh = Engine.History.Page(scope, limit: _shown + 1);
         _hasMore = fresh.Count > _shown;
-        _items = [.. fresh.Take(_shown)];
-        if (_open is { } open && !_items.Any(i => i.Key == open))
+        var messages = fresh.Take(_shown).ToList();
+        var boundary = _hasMore ? messages.LastOrDefault()?.Date : null;
+        if (_open is HistoryKey open && !messages.Any(item => item.Key == open)
+            && Engine.History.Find(open.TopicId, open.Id) is { Read: true } kept
+            && scope.UnreadOnly && !scope.Hidden.Contains(open.TopicId))
+            messages.Add(kept);
+
+        _items = HistoryItem.Merge(messages, _model.Notices.Entries, boundary, scope, Engine.Config, inPanel: true);
+        if (_open is { } openKey && !_items.Any(item => Equals(item.Key, openKey))) _open = null;
+        if (_cursor is { } cursor && !_items.Any(item => Equals(item.Key, cursor)))
         {
-            var kept = Engine.History.Find(open.TopicId, open.Id);
-            if (kept is not null && scope.UnreadOnly && kept.Read && !scope.Hidden.Contains(open.TopicId))
-            {
-                var at = _items.FindIndex(i => i.Ntfy.Time <= kept.Ntfy.Time);
-                _items.Insert(at < 0 ? _items.Count : at, kept);
-            }
-            else _open = null;
-        }
-        if (_cursor is { } cursor && !_items.Any(i => i.Key == cursor))
-        {
-            var at = old.FindIndex(i => i.Key == cursor);
-            var kept = _items.Select(i => i.Key).ToHashSet();
-            _cursor = (old.Skip(at + 1).FirstOrDefault(i => kept.Contains(i.Key))
-                ?? old.Take(at).LastOrDefault(i => kept.Contains(i.Key)))?.Key;
+            var at = old.FindIndex(item => Equals(item.Key, cursor));
+            var remaining = _items.Select(item => item.Key).ToHashSet();
+            _cursor = (old.Skip(at + 1).FirstOrDefault(item => remaining.Contains(item.Key))
+                ?? old.Take(Math.Max(0, at)).LastOrDefault(item => remaining.Contains(item.Key)))?.Key;
         }
         Draw();
     }
 
     internal void LoadMore()
     {
-        if (!_hasMore || _items.LastOrDefault(i => !_unreadOnly || !i.Read) is not { } last) return;
-        var next = Engine.History.Page(Scope, last, Page + 1);
-        _hasMore = next.Count > Page;
-        _shown += Math.Min(next.Count, Page);
-        _items.AddRange(next.Take(Page));
-        Draw();
+        if (!_hasMore) return;
+        _shown += Page;
+        Fill();
+    }
+
+    private void ChooseTopic(Guid topic)
+    {
+        _topic = topic;
+        _unreadOnly = false;
+        _search.Value = "";
+        ResetPage();
+        Refresh();
     }
 
     private void Draw()
     {
-        _list.Children.Clear();
-        if (_items.Count == 0) { _list.Children.Add(Empty()); return; }
+        var elements = new List<UIElement>();
+        if (_items.Count == 0) elements.Add(Empty());
         var scope = Scope;
-        foreach (var day in _items.GroupBy(i => i.Date.LocalDateTime.Date))
+        var activeDays = new HashSet<DateTime>();
+        foreach (var day in _items.GroupBy(item => item.Date.LocalDateTime.Date))
         {
-            var start = new DateTimeOffset(day.Key).ToUnixTimeSeconds();
-            var end = new DateTimeOffset(day.Key.AddDays(1)).ToUnixTimeSeconds();
-            var unread = day.Count(i => !i.Read);
-            var title = DayTitle(day.Key, DateTime.Today);
-            _list.Children.Add(new PDHeading(title, unread == 0 ? null
-                : new PDButton("Mark Read", () => _model.MarkRead(scope, (start, end)),
-                    $"Mark what is listed under {title} read", PDButtonKind.Plain, small: true).Named($"Mark Read: {title}")));
-            foreach (var item in day) _list.Children.Add(Row(item));
+            activeDays.Add(day.Key);
+            var unread = day.Count(item => item.Message is { Read: false });
+            if (!_headings.TryGetValue(day.Key, out var heading) || unread != heading.Unread
+                || (scope with { Hidden = heading.Scope.Hidden }) != heading.Scope || !scope.Hidden.SetEquals(heading.Scope.Hidden))
+            {
+                var start = new DateTimeOffset(day.Key).ToUnixTimeSeconds();
+                var end = new DateTimeOffset(day.Key.AddDays(1)).ToUnixTimeSeconds();
+                var title = DayTitle(day.Key, DateTime.Today);
+                heading = (unread, scope, new PDHeading(title, unread == 0 ? null
+                    : new PDButton("Mark Read", () => _model.MarkRead(scope, (start, end)),
+                        $"Mark what is listed under {title} read", PDButtonKind.Plain, small: true).Named($"Mark Read: {title}")));
+                _headings[day.Key] = heading;
+            }
+            elements.Add(heading.Heading);
+            foreach (var item in day)
+            {
+                var open = Equals(_open, item.Key);
+                if (item.Message is { } message)
+                {
+                    var stamp = (message, message.Read, message.Body, message.Path, open, _copied == message.Key,
+                        _model.Label(message.Message), Engine.Config.Publish.Title, Engine.Config.Topic(message.TopicId)?.Popup);
+                    elements.Add(_rows.Row(item.Key, stamp, tail => Row(message, tail), (row, tail) =>
+                    {
+                        PaintSelection(row, item.Key);
+                        tail.Update(row, open ? null : HistoryItem.MessageStatusFor(_model, message), message.Steps, open);
+                    }));
+                }
+                else if (item.Notice is { } notice)
+                {
+                    var topic = HistoryItem.TopicOf(notice);
+                    var stamp = (open, HistoryItem.Title(notice), item.Date, notice.Text, HistoryItem.ButtonKey(_model, notice),
+                        topic is { } id ? Engine.Config.Topic(id)?.DisplayLabel : null);
+                    elements.Add(_rows.Row(item.Key, stamp, tail => HistoryItem.NoticeRow(_model, notice, open, panel: true,
+                        () => Toggle(item.Key), ChooseTopic, () => Delete(item.Key), tail), (row, tail) =>
+                    {
+                        PaintSelection(row, item.Key);
+                        tail.Update(row, open ? null : HistoryItem.NoticeStatus(notice), notice.Steps, open, notice.Kind);
+                    }));
+                }
+            }
         }
+        foreach (var key in _headings.Keys.Where(key => !activeDays.Contains(key)).ToArray()) _headings.Remove(key);
+        _rows.Set(_list, elements, _body.Children.OfType<PDScroll>().FirstOrDefault());
+    }
+
+    private void PaintSelection(PDRow row, object key)
+    {
+        var selected = Equals(key, _cursor);
+        if (row.Selected != selected) row.Selected = selected;
+        row.Padding = selected ? new Thickness(9, 3, 8, 3) : new Thickness(10, 4, 9, 4);
     }
 
     internal static string DayTitle(DateTime day, DateTime today) =>
@@ -269,10 +321,10 @@ internal sealed class RecentPanel : DockPanel
         return new PDEmpty("No messages yet", "Messages from your topics will show up here.", PDGlyph.Inbox, PDRole.News);
     }
 
-    private PDRow Row(RecentItem item)
+    private PDRow Row(RecentItem item, HistoryRowTail tail)
     {
         var m = item.Message.Message;
-        var open = item.Key == _open;
+        var open = Equals(item.Key, _open);
         var isFile = item.Message.Kind is ClipKind.Image or ClipKind.File or ClipKind.ExpiredAttachment;
         var body = item.Text ?? m.Message ?? "";
         // ntfy fills in "You received a file: …" when a file came without words.
@@ -291,36 +343,42 @@ internal sealed class RecentPanel : DockPanel
             var state = item.Message.Kind == ClipKind.ExpiredAttachment ? "no longer on the server" : item.Sent ? "" : item.Path is not null ? "saved" : "not downloaded";
             line.Children.Add(Text(string.Join(" · ", new[] { name, m.Attachment?.Size is { } size and > 0 ? Size(size) : "", state }.Where(w => w.Length > 0)), PDFont.Body, PDColor.SecondaryInk));
             if (body.Length > 0)
-                line.Children.Add(PopupDetails.MessageText(open ? body : OneLine(body), m.IsMarkdown, selectable: open));
+                line.Children.Add(PopupDetails.MessageText(open ? body : OneLine(body), m.IsMarkdown, selectable: open, linkAction: Link));
         }
-        else if (open) line.Children.Add(PopupDetails.MessageText(body, m.IsMarkdown, selectable: true, ink: PDColor.Ink));
-        else if (!untitled) line.Children.Add(PopupDetails.MessageText(body.Trim(), m.IsMarkdown));
+        else if (open) line.Children.Add(PopupDetails.MessageText(body, m.IsMarkdown, selectable: true, ink: PDColor.Ink, linkAction: Link));
+        else if (!untitled) line.Children.Add(PopupDetails.MessageText(body.Trim(), m.IsMarkdown, linkAction: Link));
         else if (m.IsMarkdown)
         {
             line.Children.Add(PopupDetails.MessageText(title, true,
-                font: item.Read ? PDFont.TitleCalm : PDFont.Title, ink: PDColor.Ink));
+                font: item.Read ? PDFont.TitleCalm : PDFont.Title, ink: PDColor.Ink, linkAction: Link));
             title = "";
         }
 
+        var more = PDMenu.Button(() => MenuFor(item), "More: mute, delete, open in History");
+        more.Height = 22;
+        var actions = Actions(item, isFile, open);
         UIElement? facts = null;
         if (open)
         {
             var words = new[] { m.Date.LocalDateTime.ToString("f"), item.OtherTags.Count > 0 ? "tags: " + string.Join(", ", item.OtherTags) : "", m.PriorityValue switch { 5 => "urgent", 4 => "high priority", 2 => "low priority", 1 => "lowest priority", _ => "" } };
-            facts = V(3, item.Link is { } link ? new PDSelectable(link, PDFont.Meta, PDColor.Accent) : null, Text(string.Join(" · ", words.Where(w => w.Length > 0)), PDFont.Small, PDColor.SecondaryInk, wrap: true));
+            facts = V(3, item.Link is { } link ? new PDSelectable(link, PDFont.Meta, PDColor.Accent) : null,
+                Text(string.Join(" · ", words.Where(w => w.Length > 0)), PDFont.Small, PDColor.SecondaryInk, wrap: true),
+                HistoryItem.Buttons(_model, item), PD.Fill(new PDFlow(6, [.. actions]), right: more), tail.TimelineBox);
         }
         // An open message without a title: only its whole text, not its first words twice.
-        var more = PDMenu.Button(() => MenuFor(item), "More: mute, delete, open in History");
-        more.Height = 22;
+        line.Children.Add(tail.StatusBox);
+        tail.Name = string.Join(", ", new[] { item.Read ? "" : "Unread", over, title, body, m.Date.LocalDateTime.ToString("t") }.Where(s => s.Length > 0));
         var row = new PDRow(Sign(item), open && untitled && !isFile ? item.Emoji : title, strong: !item.Read, over: over, when: m.Date.LocalDateTime.ToString("t"), isNew: !item.Read, line: line.Children.Count > 0 ? line : null,
-            actions: Actions(item, isFile), trailing: more, details: facts, titleLines: untitled && !isFile ? 2 : 1)
+            actions: open ? null : actions, trailing: open ? null : more, details: facts, titleLines: untitled && !isFile ? 2 : 1)
         {
-            Toggle = () => Toggle(item),
+            Toggle = () => Toggle(item.Key),
             Menu = () => MenuFor(item),
             Tag = item.Key,
-            Selected = item.Key == _cursor,
+            Key = item.Key,
         };
-        row.Padding = row.Selected ? new Thickness(9, 3, 8, 3) : new Thickness(10, 4, 9, 4);
         return row;
+
+        void Link(PopupContent.Button button) => _model.OpenListLink(item, button);
     }
 
     private static string OneLine(string s) => string.Join(' ', s.Split((char[])['\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
@@ -340,29 +398,30 @@ internal sealed class RecentPanel : DockPanel
         };
     }
 
-    private List<UIElement> Actions(RecentItem item, bool isFile)
+    private List<UIElement> Actions(RecentItem item, bool isFile, bool open)
     {
         List<UIElement> all = [];
         var gone = item.Message.Kind == ClipKind.ExpiredAttachment;
         if (isFile && !gone) all.Add(new PDButton("Open", () => _model.Open(item), item.Path is null ? "Download the file and open it (Enter)" : "Open the file (Enter)", PDButtonKind.Tinted, small: true));
-        else if (item.Link is not null) all.Add(new PDButton("Open", () => _model.Open(item), "Open its page in the browser (Enter)", PDButtonKind.Tinted, small: true));
+        else if (item.Link is not null) all.Add(new PDButton("Open", () => _model.Open(item), "Open its page in the browser" + (AppModel.OwnLink(item) is null ? "" : " (Enter)"), PDButtonKind.Tinted, small: true));
         if (!gone) all.Add(new PDButton(_copied == item.Key ? "Copied ✓" : "Copy", () => Copy(item), isFile ? "Copy the file (C)" : "Copy the message (C)", all.Count == 0 ? PDButtonKind.Tinted : PDButtonKind.Quiet, small: true));
         if (!item.Sent) all.Add(new PDButton(item.Read ? "Mark Unread" : "Mark Read", () => SetRead(item), item.Read ? "Count it as unread again (R)" : "Mark this message read (R)", small: true));
+        if (open && !item.Sent) all.Add(_model.SnoozeButton(item));
         foreach (var button in all.OfType<PDButton>()) button.Height = 22;
         return all;
     }
 
     private IEnumerable<PDMenuEntry?> MenuFor(RecentItem item) =>
-        _model.MessageMenu(item, Scope, inPanel: true, () => Copy(item), () => Delete(item));
+        _model.MessageMenu(item, Scope, inPanel: true, () => Copy(item), () => Delete(item.Key));
 
     // ---- What one does ----
 
-    private void Toggle(RecentItem item)
+    private void Toggle(object key)
     {
-        _cursor = item.Key;
-        _open = _open == item.Key ? null : item.Key;
-        if (_open is not null && !item.Read) Engine.History.SetRead([item], true);
-        else Fill();
+        _cursor = key;
+        _open = Equals(_open, key) ? null : key;
+        if (_open is HistoryKey message && Engine.History.Find(message.TopicId, message.Id) is { } item) _model.SetRead(item, true);
+        Fill();
         Focus();
         Reach();
     }
@@ -378,13 +437,17 @@ internal sealed class RecentPanel : DockPanel
         Fill();
     }
 
-    private void SetRead(RecentItem item) => Engine.History.SetRead([item], !item.Read);
+    private void SetRead(RecentItem item) => _model.SetRead(item, !item.Read);
 
-    private void Delete(RecentItem item)
+    private void Delete(object key)
     {
-        var next = _items.SkipWhile(i => i != item).Skip(1).FirstOrDefault() ?? _items.TakeWhile(i => i != item).LastOrDefault();
-        _cursor = next?.Key;
-        _model.Delete(item);
+        var at = _items.FindIndex(item => Equals(item.Key, key));
+        if (at < 0) return;
+        var selected = _items[at];
+        _cursor = (at + 1 < _items.Count ? _items[at + 1] : at > 0 ? _items[at - 1] : null)?.Key;
+        if (selected.Message is { } message) _model.Delete(message);
+        else if (selected.Notice is { } notice) _model.Notices.Delete(notice, _model.Undo);
+        Fill();
     }
 
     /// <summary>What a send came to, in the footer's place. null: still going on.</summary>
@@ -436,21 +499,23 @@ internal sealed class RecentPanel : DockPanel
         }
         var onButton = Keyboard.FocusedElement is ButtonBase;
         if (onButton && e.Key is Key.Enter or Key.Space) return;
-        var item = _items.FirstOrDefault(i => i.Key == _cursor);
+        var selected = _items.FirstOrDefault(i => Equals(i.Key, _cursor));
+        var item = selected?.Message;
         switch (e.Key)
         {
             case Key.Down: Move(1); break;
             case Key.Up: Move(-1); break;
-            case Key.Space or Key.Right or Key.Left when item is not null:
-                if (e.Key != Key.Space && e.Key == Key.Right == (_open == item.Key)) return;
-                Toggle(item);
+            case Key.Space or Key.Right or Key.Left when selected is not null:
+                if (e.Key != Key.Space && e.Key == Key.Right == Equals(_open, selected.Key)) return;
+                Toggle(selected.Key);
                 break;
             case Key.Enter when item is not null:
-                if (item.Link is not null || item.Message.Kind is ClipKind.Image or ClipKind.File) _model.Open(item); else Toggle(item);
+                if (!_model.OpenListReturn(item)) Toggle(item.Key);
                 break;
             case Key.C when item is not null: Copy(item); break;
             case Key.R when item is { Sent: false }: SetRead(item); break;
-            case Key.Delete or Key.Back when item is not null: Delete(item); break;
+            case Key.Enter when selected is not null: Toggle(selected.Key); break;
+            case Key.Delete or Key.Back when selected is not null: Delete(selected.Key); break;
             default: return;
         }
         e.Handled = true;
@@ -471,7 +536,7 @@ internal sealed class RecentPanel : DockPanel
     private void Move(int step)
     {
         if (_items.Count == 0) return;
-        var at = _items.FindIndex(i => i.Key == _cursor);
+        var at = _items.FindIndex(i => Equals(i.Key, _cursor));
         if (step > 0 && at >= _items.Count - 2 && _hasMore) LoadMore();
         var next = at < 0 ? 0 : Math.Clamp(at + step, 0, _items.Count - 1);
         _cursor = _items[next].Key;
@@ -482,7 +547,7 @@ internal sealed class RecentPanel : DockPanel
 
     private void Reach() => Dispatcher.BeginInvoke(() =>
     {
-        if (_items.Count > 0 && _items[0].Key == _cursor) _body.Offset = 0;  // its heading and the whole header, too
-        else _list.Children.OfType<PDRow>().FirstOrDefault(r => r.Tag is HistoryKey key && key == _cursor)?.BringIntoView();
+        if (_items.Count > 0 && Equals(_items[0].Key, _cursor)) _body.Offset = 0;  // its heading and the whole header, too
+        else _list.Children.OfType<PDRow>().FirstOrDefault(r => Equals(r.Key, _cursor))?.BringIntoView();
     }, System.Windows.Threading.DispatcherPriority.Loaded);
 }

@@ -26,6 +26,7 @@ public sealed class PopupFeed(TimeProvider? clock = null)
     private PopupVisibility _visibility;
     private Entry? _clickedOpen;
 
+    public IEnumerable<Entry> AllEntries => _items.Select(entry => entry);
     public IEnumerable<Entry> Items => _items.Where(IsVisible);
     public IEnumerable<Entry> Rows => Items.Where(e => e.Style != AlertStyle.Thread).Reverse();
     public bool HasEntries => _items.Count > 0;
@@ -134,10 +135,13 @@ public sealed class PopupFeed(TimeProvider? clock = null)
         entry.Held = held;
     }
 
-    public bool Expire()
+    public bool Expire() => Expire(out _);
+
+    public bool Expire(out IReadOnlyList<Entry> ended)
     {
         Sample();
         var expired = Items.Where(e => !e.Held && e.Remaining <= TimeSpan.Zero).ToArray();
+        ended = expired;
         if (expired.Length == 0) return false;
         Drop(expired);
         return true;

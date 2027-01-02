@@ -89,6 +89,13 @@ public sealed partial class Engine
         });
     }
 
+    /// <summary>Serializes edits of app notices with clear, retention and shutdown.</summary>
+    public Task<bool> EditOwnNoticesAsync(Action<NoticeHistory> edit)
+    {
+        lock (_gate)
+            return QueueNoticeEdit(() => { edit(OwnNotices); return Task.CompletedTask; });
+    }
+
     private void MaintainOwnNotices(DateTimeOffset now, bool starting = false)
     {
         if (_lifetime is null || !_validConfig) return;

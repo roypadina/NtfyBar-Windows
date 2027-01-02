@@ -1,4 +1,5 @@
 using NtfyBar.Core;
+using PadinaKit;
 
 namespace NtfyBar.App;
 
@@ -14,6 +15,10 @@ internal interface IPopups
     void Dismiss(string key);
     void DismissAll();
     void Stop() => DismissAll();
+    void ObserveHistory(Action<PopupContent, NoticeStep> step, Action<PopupContent> notBack, Action changed) { }
+    void SnoozeMessage(PopupContent content, AlertStyle style, PopupReplay replay, TimeSpan delay, Func<PopupContent?> fresh) { }
+    DateTimeOffset? SnoozedUntil(Guid topic, string id) => null;
+    bool IsShowing(Guid topic, string id) => false;
     void SetSessionLocked(bool locked) { }
 }
 

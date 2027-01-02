@@ -103,6 +103,19 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
         Edits.Engine = Engine;
         Popups = popups;
         _performer = new(this, popups);
+        var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+        Notices = new(Engine, dispatcher);
+        Popups.ObserveHistory(RecordPopup, PopupNotBack, HistoryPresentationChanged);
+        Engine.History.StepsChanged += HistoryPresentationChanged;
+        Engine.HistoryCleared += _ =>
+        {
+            if (_undo.Current is not { } offer) return;
+            dispatcher.BeginInvoke(() =>
+            {
+                if (!_disposed && ReferenceEquals(_undo.Current, offer)) _undo.Clear();
+            });
+        };
+        Notices.Changed += HistoryPresentationChanged;
         _networkSettled = new PDLater(TimeSpan.FromSeconds(2), () =>
         {
             Log.Info("network changed: reconnecting");
@@ -156,7 +169,7 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
         var valid = Engine.Start();
         if (valid) RestoreDrafts();
         if (Engine.SendShortcutUnplaced && UnplacedShortcutNote is { } note)
-            PostToast(note.Title, note.Body, [new("Settings", SettingsAction)]);
+            PostToast(note.Title, note.Body, [new("Settings", SettingsAction)], notice: AppNotice("history", "A shortcut needs a topic"));
         return valid;
     }
 
@@ -220,7 +233,7 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
         if (_started && !_historyNotePosted && NewHistoryNote is { } note)
         {
             _historyNotePosted = true;
-            PostToast(note.Title, note.Body);
+            PostToast(note.Title, note.Body, notice: AppNotice("history", "NtfyBar started a new message history"));
         }
         var unread = Engine.PanelUnread;
         var count = unread.Sum(row => row.Count);
@@ -254,13 +267,20 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
     internal Func<ToastNotice, bool> Toast { get; init; } = Toasts.Show;
     internal Func<string, bool> Browse { get; init; } = Shell.Browse;
     internal Func<string, bool> StartFile { get; init; } = Shell.Open;
-    internal Action<string> RevealFile { get; init; } = Shell.Reveal;
+    internal Action<string>? RevealFile { get; init; }
+    internal Func<string, bool> OpenFolder { get; init; } = Shell.OpenFolder;
     internal Func<ClipboardContent?> ReadClipboard { get; init; } = ClipboardIO.Read;
     internal Func<string, bool> PutText { get; init; } = ClipboardIO.SetText;
     internal Action<string> PlaySound { get; init; } = Sounds.Play;
     internal bool PostToast(string title, string? body = null, IEnumerable<ToastButtonSpec>? buttons = null,
-        string? tag = null, bool silent = false, string? activation = null, string? activationValue = null) =>
-        Toast(new(title, body, buttons, tag, silent, activation, activationValue));
+        string? tag = null, bool silent = false, string? activation = null, string? activationValue = null,
+        NoticeEntry? notice = null, bool recordNotice = true)
+    {
+        if (!Toast(new(title, body, buttons, tag, silent, activation, activationValue, notice?.Id))) return false;
+        if (recordNotice && notice is not null)
+            Engine.OwnNotices.Present(notice, "banner");
+        return true;
+    }
 
     private void ConfigChanged()
     {
@@ -381,11 +401,12 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
         if ((latest.Message.Kind == ClipKind.TextAttachment && await FetchTextAsync(latest) is null) || _ending)
         {
             if (running) _runningLatest.Remove(topic.Id);
+            else if (!_ending) ActionResult(latest, false, "copied");
             return;
         }
         if (!running)
         {
-            FinishHotkey(HotkeyActions.CopyOutcome(latest, topic.DisplayLabel));
+            FinishHotkey(HotkeyActions.CopyOutcome(latest, topic.DisplayLabel), latest);
             return;
         }
         if (Engine.Config.Topic(topic.Id) is not { Enabled: true })
@@ -397,13 +418,14 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
         {
             _runningLatest.Remove(topic.Id);
             FinishHotkey(HotkeyActions.CommandOutcome(result));
-        }, onDiscarded: () => _runningLatest.Remove(topic.Id));
+        }, onDiscarded: () => _runningLatest.Remove(topic.Id), recordHistory: false);
     }
 
-    private void FinishHotkey(HotkeyActions.Outcome outcome)
+    private void FinishHotkey(HotkeyActions.Outcome outcome, RecentItem? message = null)
     {
         if (_ending) return;
-        if (outcome.Copy is not { } text || CopyText(text)) PostToast(outcome.Feedback);
+        if (outcome.Copy is not { } text || ActionResult(message, CopyText(text), "copied"))
+            PostToast(outcome.Feedback);
     }
 
     /// <summary>While a new shortcut is recorded none of the app's shortcuts fire.</summary>
@@ -456,7 +478,7 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
             if (_warned.TryGetValue(serverId, out var known) && known == about) return;
             _warned[serverId] = about;
             var note = NotificationText.ServerRefuses(status);
-            PostToast(note.Title, note.Body, [new("Settings", ServersAction)], activation: ServersAction);
+            PostToast(note.Title, note.Body, [new("Settings", ServersAction)], activation: ServersAction, notice: AppNotice("server", "NtfyBar can't receive"));
         }
     }
 
@@ -519,10 +541,12 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
         return false;
     }
 
+    internal Func<string, bool, bool>? PutFile { get; init; }
+
     internal bool CopyFile(string path, bool picture)
     {
         // A picture GDI+ can't decode (WebP, HEIC …) still goes on the clipboard, as a file.
-        var ok = (picture && ClipboardIO.SetImageFile(path)) || ClipboardIO.SetFiles(path);
+        var ok = PutFile?.Invoke(path, picture) ?? ((picture && ClipboardIO.SetImageFile(path)) || ClipboardIO.SetFiles(path));
         if (!ok) Log.Warn("clipboard busy: file not copied");
         return ok;
     }
@@ -547,7 +571,7 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
         var copied = _agentCopy.Key == item.Key && Environment.TickCount64 < _agentCopy.Until;
         return new(copied ? AgentCopied : MessageAgentPrompt.Label, () =>
         {
-            if (!CopyForAgent(item, Label(item.Message))) return;
+            if (!ActionResult(item, CopyForAgent(item, Label(item.Message)), "agent")) return;
             _agentCopy = (item.Key, Environment.TickCount64 + 2000);
             Say("Copied. Paste it into an agent's session.", true);
         }, Glyph: copied ? PDGlyph.Check : PDGlyph.Copy);
@@ -565,7 +589,7 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
             copied = await FetchTextAsync(item) is { } text && !_ending && CopyText(text.Length > 0 ? text : item.Message.Message.Title ?? "");
         else copied = await FetchFileAsync(item) is { } path && !_ending && CopyFile(path, item.Message.Kind == ClipKind.Image);
         if (copied && handled) Kit.Handled(item.Message);
-        return copied;
+        return ActionResult(item, copied, item.Message.Kind is ClipKind.Image or ClipKind.File ? "fileCopied" : "copied");
     }
 
     /// <summary>Its page, or its file.</summary>
@@ -574,32 +598,34 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
         Engine.MarkRead(item);
         if (item.Message.Kind is ClipKind.Image or ClipKind.File)
         {
-            if (await FetchFileAsync(item) is { } path && !_ending && OpenFile(path) && handled) Kit.Handled(item.Message);
+            var path = await FetchFileAsync(item);
+            if (!_ending && ActionResult(item, path is not null && OpenFile(path), path is not null && !FileNames.CanOpen(path) ? "folder" : "file")
+                && handled) Kit.Handled(item.Message);
         }
         else if (item.Link is { } link)
         {
-            if (!Browse(link)) Say(NoBrowser, false);
+            if (!ActionResult(item, Browse(link), "opened")) Say(NoBrowser, false);
             else if (handled) Kit.Handled(item.Message);
         }
     }
 
     public async void Reveal(RecentItem item)
     {
-        if (await FetchFileAsync(item) is { } path && !_ending)
-        {
-            RevealFile(path);
-            Kit.Handled(item.Message);
-        }
+        var path = await FetchFileAsync(item);
+        if (!_ending && ActionResult(item, path is not null && RevealPath(path), "folder")) Kit.Handled(item.Message);
+    }
+
+    private bool RevealPath(string path)
+    {
+        if (RevealFile is not { } overrideReveal) return Shell.Reveal(path);
+        overrideReveal(path);
+        return true;
     }
 
     /// <summary>Anyone who may write to a topic can send a file, so only harmless types start here. The others are shown in their folder.</summary>
     private bool OpenFile(string path)
     {
-        if (!FileNames.CanOpen(path))
-        {
-            RevealFile(path);
-            return true;
-        }
+        if (!FileNames.CanOpen(path)) return RevealPath(path);
         if (StartFile(path)) return true;
         PostToast("Couldn't open the file", "Windows has no app for this file type.", [new("Open folder", RevealAction, path)]);
         return false;
@@ -610,6 +636,11 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
         args.TryGetValue(Toasts.ActionKey, out var action);
         args.TryGetValue(Toasts.ValueKey, out var value);
         Log.Info($"notification clicked: {action ?? "(body)"}");
+        if (args.TryGetValue(Toasts.NoticeKey, out var entryId) && Guid.TryParse(entryId, out var noticeId))
+        {
+            await ActivateOwnNotice(noticeId, action, value);
+            return;
+        }
         switch (action)
         {
             case CopyAction or FetchAction or LinkAction or MessageAction or OutputAction or OutputCopyAction or OutputLinkAction:
@@ -628,7 +659,7 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
                     if (action == OpenAction) Open(saved); else Reveal(saved);
                 }
                 else if (action == OpenAction) OpenFile(value);
-                else RevealFile(value);
+                else RevealPath(value);
                 break;
             case OpenAction or RevealAction:
                 Shell.OpenFolder(Engine.Config.DownloadDir);  // the file was moved or deleted
@@ -653,8 +684,12 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
     {
         Engine.MarkRead(item);
         if (handled) Kit.Handled(item.Message);
-        if (SafeOpen.Url(item.Ntfy.Click) is not { } link) ShowRecent(item);
-        else if (!Browse(link.AbsoluteUri)) Say(NoBrowser, false);
+        if (SafeOpen.Url(item.Ntfy.Click) is not { } link)
+        {
+            Record(item, NoticeWhat.Acted, NoticeWho.You, "opened");
+            ShowRecent(item);
+        }
+        else if (!ActionResult(item, Browse(link.AbsoluteUri), "opened")) Say(NoBrowser, false);
     }
 
     private const string NoBrowser = "Windows has no browser to open the link.";
@@ -668,65 +703,92 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
     public void ShowRecent(RecentItem item)
     {
         Engine.MarkRead(item);
-        var topic = Engine.Config.Topic(item.TopicId) ?? item.Message.Topic;
-        _performer.Show(PopupContent.ForMessage(new(item, topic.DisplayLabel, topic.Popup.Settings(topic.Band(item.Priority).TimeoutSec))), reopening: true);
+        _performer.Show(MessagePopup(item), reopening: true);
     }
 
     public async Task<string?> PerformPopup(PopupContent content, PopupContent.Button button)
     {
         const string failure = "Failed";
         if (_ending) return failure;
-        if (content.IsPreview && button.Action is PopupButtonAction.Open) return null;
+        if (content.IsPreview)
+        {
+            if (button.Action is PopupButtonAction.Dismiss) Popups.Dismiss(content.Key);
+            return button.Action is PopupButtonAction.Open or PopupButtonAction.Dismiss ? null : failure;
+        }
+        var item = PopupMessage(content);
+        void Step(string what, string who, string? code = null) =>
+            RecordPopup(content, new(DateTimeOffset.UtcNow, what, who, code));
+        string Failed(string label = failure)
+        {
+            Step(NoticeWhat.Joined, NoticeWho.App, "buttonFailed");
+            return label;
+        }
+
         if (button.Action is not PopupButtonAction.Dismiss && !Engine.CanUsePopup(content))
-            return content.Plugin is null ? failure : "Failed ✗";
-        var item = content.TopicId is { } topicId && content.MessageId is { } id ? Engine.History.Find(topicId, id) : null;
+            return Failed(content.Plugin is null ? failure : "Failed ✗");
+        string? code = null;
         if (button.Action is PopupButtonAction.CopyForAgent(var received))
-            return !content.IsPreview && content.Plugin is null && content.Buttons.Contains(button)
-                && CopyForAgent(item ?? received, content.Header) ? null : failure;
+        {
+            if (content.Plugin is not null || !content.Buttons.Contains(button) || !CopyForAgent(item ?? received, content.Header))
+                return Failed();
+            Step(NoticeWhat.Acted, NoticeWho.You, "agent");
+            return null;
+        }
         switch (button.Action)
         {
             case PopupButtonAction.Open(var url):
-                if (SafeOpen.Url(url.OriginalString) is not { } safe || !Browse(safe.AbsoluteUri)) return failure;
+                if (SafeOpen.Url(url.OriginalString) is not { } safe || !Browse(safe.AbsoluteUri)) return Failed();
+                code = content.Buttons.Contains(button) ? "opened" : "link";
                 ReadAndDismiss();
                 break;
             case PopupButtonAction.Copy(var text):
-                if (!CopyText(text)) return failure;
+                if (!CopyText(text)) return Failed();
+                code = "copied";
                 break;
             case PopupButtonAction.Attachment(var copy) when item is not null:
                 if (item.Message.Kind == ClipKind.TextAttachment && copy)
                 {
-                    if (await FetchTextAsync(item) is not { } full || _ending || !CopyText(full)) return failure;
+                    if (await FetchTextAsync(item) is not { } full || _ending || !CopyText(full)) return Failed();
                 }
                 else if (await FetchFileAsync(item) is not { } path || _ending || copy && !CopyFile(path, item.Message.Kind == ClipKind.Image))
-                    return failure;
+                    return Failed();
+                code = copy ? "fileCopied" : "file";
                 break;
             case PopupButtonAction.AttachmentFolder:
-                if (item?.Path is { } saved && File.Exists(saved)) RevealFile(saved);
-                else Shell.OpenFolder(Engine.Config.DownloadDir);
+                var opened = item?.Path is { } saved && File.Exists(saved) ? RevealPath(saved) : OpenFolder(Engine.Config.DownloadDir);
+                if (!opened) return Failed();
+                code = "folder";
                 break;
             case PopupButtonAction.Plugin(var pluginButton):
                 var result = await Engine.PerformPluginButton(content, pluginButton);
                 if (_ending || !Popups.Contains(content)) return null;
-                if (!result.Succeeded) return "Failed ✗";
+                if (!result.Succeeded) return Failed("Failed ✗");
                 if (result.Content is not { } replacement) ReadAndDismiss();
                 else if (Engine.CanUsePopup(replacement)) _performer.Show(replacement);
-                else return "Failed ✗";
+                else return Failed("Failed ✗");
+                code = "button";
                 break;
             case PopupButtonAction.Dismiss:
                 ReadAndDismiss();
                 break;
+            case PopupButtonAction.ShowPopup when item is not null:
+                ShowRecent(item);
+                return null;
             case PopupButtonAction.ShowHistory:
                 ShowHistory();
                 Popups.Dismiss(content.Key);
+                code = "opened";
                 break;
             case PopupButtonAction.Http(var action):
-                if (!await Track(_downloads, Engine.PerformHttpActionAsync(action, _quit.Token)) || _ending) return failure;
+                if (!await Track(_downloads, Engine.PerformHttpActionAsync(action, _quit.Token)) || _ending) return Failed();
                 if (item is not null) Engine.MarkRead(item);
                 if (button.Clears) Popups.Dismiss(content.Key);
+                code = "button";
                 break;
             default:
-                return failure;
+                return Failed();
         }
+        if (code is not null) Step(NoticeWhat.Acted, NoticeWho.You, code);
         if (item is not null) Kit.Handled(item.Message);
         return null;
 
@@ -902,6 +964,11 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
         }
         _history.Bring();
         if (reveal is not null) _history.View.Reveal(reveal);
+        else if (_revealNotice is { } notice)
+        {
+            _revealNotice = null;
+            _history.View.RevealNotice(notice);
+        }
     });
 
     public void MarkRead(HistoryFilter scope, (long Start, long End)? times = null, RecentItem? olderThan = null)
@@ -925,19 +992,20 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
         var file = item.Message.Kind is ClipKind.Image or ClipKind.File;
         var expired = item.Message.Kind == ClipKind.ExpiredAttachment;
         if (file) yield return new("Open", () => Open(item), "Enter", PDGlyph.Open);
-        else if (item.Link is not null) yield return new("Open Link", () => Open(item), "Enter", PDGlyph.Open);
+        else if (item.Link is not null) yield return new("Open Link", () => Open(item), OwnLink(item) is null ? "" : "Enter", PDGlyph.Open);
         if (file) yield return new("Show in Folder", () => Reveal(item), Glyph: PDGlyph.Folder);
         if (!expired) yield return new(file ? "Copy File" : "Copy Message", copy, inPanel ? "C" : "", PDGlyph.Copy);
-        if (item.Title is { Length: > 0 } title) yield return new("Copy Title", () => CopyText(title));
-        if (item.Link is { } link) yield return new("Copy Link", () => CopyText(link));
+        if (item.Title is { Length: > 0 } title) yield return new("Copy Title", () => ActionResult(item, CopyText(title), "copied"));
+        if (item.Link is { } link) yield return new("Copy Link", () => ActionResult(item, CopyText(link), "copied"));
         if (!item.Sent) yield return AgentCopyEntry(item);
         yield return null;
         if (!item.Sent)
             yield return new(item.Read ? "Mark Unread" : "Mark Read",
-                () => Engine.History.SetRead([item], !item.Read), inPanel ? "R" : "");
+                () => SetRead(item, !item.Read), inPanel ? "R" : "");
         yield return new("Mark Older as Read", () => MarkRead(scope, olderThan: item),
             Enabled: Engine.History.UnreadMatching(scope, item) > 0);
         yield return null;
+        if (!item.Sent) yield return new("Snooze", Glyph: PDGlyph.Clock, Items: PDSnooze.Menu(delay => Snooze(item, delay)));
         yield return new("Show Its Popup Again", () => LeavePanel(() => ShowRecent(item)));
         if (inPanel) yield return new("Show in History", () => ShowHistory(item));
         if (Engine.Config.Topic(item.TopicId) is { } topic)
@@ -1150,6 +1218,8 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
         _networkSettled.Stop();
         _pauseEnds.Stop();
         _undo.Dispose();
+        Notices.Dispose();
+        Engine.History.StepsChanged -= HistoryPresentationChanged;
         _quit.Cancel();
         _publish?.Close();
         ClearHotKeys();

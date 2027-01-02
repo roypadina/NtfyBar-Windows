@@ -1,4 +1,7 @@
+using System.IO;
 using NtfyBar.Core;
+using PadinaKit;
+using static PadinaKit.NoticeWhat;
 using PopupButtonAction = NtfyBar.Core.PopupAction;
 
 namespace NtfyBar.App;
@@ -8,6 +11,9 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
 {
     private readonly FileBurst _burst = new(FileBurst.DefaultWindow);
     private int _burstNumber;
+    private Guid? _fileTopic;
+    private NoticeEntry? _files;
+    private readonly Dictionary<Guid, (Guid? Burst, NoticeEntry Entry, bool PopupShown)> _floods = [];
 
     public void Perform(IReadOnlyList<Effect> effects, bool preview = false)
     {
@@ -41,16 +47,20 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
                     model.PlaySound(name);
                     break;
                 case Effect.SummaryPopup(var topicId, var label, var count) when !preview:
-                    Show(PopupContent.Flood(topicId, label, count), count: false);
+                    Show(PopupContent.Flood(topicId, label, count) with { NoticeId = Flood(topicId).Id }, count: false);
                     break;
-                case Effect.SummaryNotification(_, var label, var count) when !preview:
-                    Post(NotificationText.CatchUp(label, count), silent: true, AppModel.HistoryAction);
+                case Effect.SummaryNotification(var topicId, var label, var count) when !preview:
+                    Post(NotificationText.CatchUp(label, count), silent: true, AppModel.HistoryAction,
+                        notice: AppModel.AppNotice("away", "Messages while away", topicId, count));
                     break;
-                case Effect.FloodNotification(_, var label) when !preview:
-                    Post(NotificationText.Flood(label), silent: true, AppModel.HistoryAction);
+                case Effect.FloodNotification(var topicId, var label) when !preview:
+                    var flood = Flood(topicId);
+                    if (Post(NotificationText.Flood(label), silent: true, AppModel.HistoryAction, notice: flood, recordNotice: false))
+                        model.Engine.OwnNotices.Step(flood.Id, new(DateTimeOffset.UtcNow, Shown, NoticeWho.App, "banner"));
                     break;
                 case Effect.Copy copy when !preview:
-                    model.CopyAutomatically(copy.ArrivalOrder, () => model.CopyText(copy.Text));
+                    if (model.CopyAutomatically(copy.ArrivalOrder, () => model.CopyText(copy.Text)))
+                        model.Record(copy.Source, Acted, NoticeWho.Rule, "copied");
                     break;
                 case Effect.Attachment attachment when !preview:
                     var delivery = attachment.DeliveryId is not null ? attachment : attachment with
@@ -69,13 +79,15 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
                             if (!model.CanPerformEffects || command.Output is null) return;
                             var outcome = command.Output.Result(result, command.Message, command.Label);
                             if (outcome.Copy is { } text)
-                                model.CopyAutomatically(command.Message.ArrivalOrder, () => model.CopyText(text));
+                                if (model.CopyAutomatically(command.Message.ArrivalOrder, () => model.CopyText(text)))
+                                    model.Record(command.Message, Acted, NoticeWho.Rule, "copied");
                             if (outcome.Notification is { } note && !model.AlertsMuted(command.Message.TopicId))
                                 Post(note, Quiet(command.Message), AppModel.OutputAction, command.Message);
                         });
                     break;
-                case Effect.OpenUrl(var url) when !preview:
-                    if (SafeOpen.Url(url.OriginalString) is { } safe) Shell.Browse(safe.AbsoluteUri);
+                case Effect.OpenUrl open when !preview:
+                    if (SafeOpen.Url(open.Url.OriginalString) is { } safe && model.Browse(safe.AbsoluteUri))
+                        model.Record(open.Source, Acted, NoticeWho.Rule, "opened");
                     break;
                 case Effect.Publish publish when !preview:
                     model.PublishEffect(publish);
@@ -86,7 +98,7 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
 
     private static PopupContent Preview(PopupContent content) => content with
     {
-        TopicId = null, MessageId = null, Plugin = null, IsPreview = true,
+        TopicId = null, MessageId = null, Plugin = null, NoticeId = null, IsPreview = true,
         Buttons = content.Buttons.Where(b => b.Action is not PopupButtonAction.CopyForAgent).Select(b => b.Action is PopupButtonAction.Open
             ? b : b with { Action = new PopupButtonAction.Dismiss(), Clears = true }).ToArray(),
     };
@@ -103,7 +115,7 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
     {
         if (content.IsPreview || content.TopicId is not { } topic || content.MessageId is not { } id) return null;
         return new(
-            () => model.Engine.History.Find(topic, id) is { Read: false, Sent: false },
+            () => model.PopupMessage(content) is { Read: false, Sent: false },
             () => model.CanPerformEffects && !model.AlertsMuted(topic) && model.Engine.CanUsePopup(content));
     }
 
@@ -119,20 +131,48 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
         return buttons;
     }
 
-    private void Post(NotificationText text, bool silent = false, string? activation = null, RecentItem? item = null)
+    private bool Post(NotificationText text, bool silent = false, string? activation = null, RecentItem? item = null,
+        NoticeEntry? notice = null, bool recordNotice = true)
     {
-        if (model.CanPerformEffects)
-            model.PostToast(text.Title, Body(text), item is null ? null : Buttons(item, AppModel.OutputLinkAction, AppModel.OutputCopyAction), silent: silent, activation: activation, activationValue: item is null ? null : AppModel.ToastKey(item));
+        if (!model.CanPerformEffects || !model.PostToast(text.Title, Body(text),
+            item is null ? null : Buttons(item, AppModel.OutputLinkAction, AppModel.OutputCopyAction),
+            silent: silent, activation: activation, activationValue: item is null ? null : AppModel.ToastKey(item),
+            notice: notice, recordNotice: recordNotice)) return false;
+        model.Record(item, Joined, NoticeWho.Rule, "output");
+        return true;
+    }
+
+    private NoticeEntry Flood(Guid topic)
+    {
+        var burst = model.Engine.Dispatcher.FloodId(topic);
+        if (_floods.TryGetValue(topic, out var previous) && previous.Burst == burst) return previous.Entry;
+        var entry = AppModel.AppNotice("flood", "Many messages at once", topic);
+        _floods[topic] = (burst, entry, false);
+        model.Engine.OwnNotices.Begin(entry);
+        return entry;
+    }
+
+    internal void RecordOwnPopup(PopupContent content, Guid id, NoticeStep step)
+    {
+        if (step.What == Shown && content.TopicId is { } topic
+            && _floods.TryGetValue(topic, out var flood) && flood.Entry.Id == id)
+        {
+            if (flood.PopupShown) step = step with { What = ShownAgain };
+            _floods[topic] = (flood.Burst, flood.Entry, true);
+        }
+        model.Engine.OwnNotices.Step(id, step);
     }
 
     private static string Body(NotificationText text) =>
         string.Join("\n", new[] { text.Subtitle, text.Body }.Where(line => line.Length > 0));
 
     /// <summary><paramref name="item"/>: the message a click opens; null: the panel.</summary>
-    private bool Deliver(string title, string? body, IEnumerable<ToastButtonSpec>? buttons, RecentItem? item, string? tag = null, bool silent = false)
+    private bool Deliver(string title, string? body, IEnumerable<ToastButtonSpec>? buttons, RecentItem? item, string? tag = null, bool silent = false, NoticeEntry? notice = null, bool recordNotice = true)
     {
         if (!model.CanPerformEffects || !model.PostToast(title, body, buttons, tag, silent,
-            item is null ? null : AppModel.MessageAction, item is null ? null : AppModel.ToastKey(item))) return false;
+            item is null && notice is null ? null : item is null ? AppModel.HistoryAction : AppModel.MessageAction,
+            item is null ? null : AppModel.ToastKey(item), notice, recordNotice)) return false;
+        model.Record(item, Shown, NoticeWho.App, "banner");
         if (model.NotificationsAllowed != false) model.Kit.Delivered();
         return true;
     }
@@ -160,26 +200,61 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
         var started = DateTimeOffset.UtcNow;
         if (item.Message.Kind == ClipKind.TextAttachment)
         {
-            if (await model.FetchTextAsync(item, quiet: !notify) is { } text && after is { } gap
-                && await model.WaitUntil(started.AddSeconds(gap)))
-                model.CopyAutomatically(item.ArrivalOrder, () => model.CopyText(text));
+            var text = await model.FetchTextAsync(item, quiet: !notify);
+            if (!model.CanPerformEffects) return;
+            var textCopied = text is not null && after is { } gap && await model.WaitUntil(started.AddSeconds(gap))
+                && model.CopyAutomatically(item.ArrivalOrder, () => model.CopyText(text));
+            model.Record(item, Joined, NoticeWho.App, text is null ? "fileFailed" : textCopied ? "savedCopied" : "saved");
             return;
         }
-        if (await model.FetchFileAsync(item, quiet: !notify) is not { } path || !model.CanPerformEffects) return;
+        var path = await model.FetchFileAsync(item, quiet: !notify);
+        if (!model.CanPerformEffects) return;
+        if (path is null)
+        {
+            model.Record(item, Joined, NoticeWho.App, "fileFailed");
+            return;
+        }
         var copied = after is { } delay && await model.WaitUntil(started.AddSeconds(delay))
             && model.CopyAutomatically(item.ArrivalOrder, () => model.CopyFile(path, item.Message.Kind == ClipKind.Image));
+        model.Record(item, Joined, NoticeWho.App, copied ? "savedCopied" : "saved");
         if (!notify || model.AlertsMuted(item.TopicId) || !model.CanPerformEffects) return;
         var count = _burst.Add(DateTimeOffset.UtcNow);
-        if (count == 1) _burstNumber++;
+        if (count == 1)
+        {
+            _burstNumber++;
+            _fileTopic = item.TopicId;
+            _files = null;
+        }
+        else if (_fileTopic != item.TopicId) _fileTopic = null;
         var tag = $"files-{_burstNumber}";
         if (count == 1)
         {
             var title = NotificationText.Message(item, model.Label(item.Message)).Title;
             Deliver(title, $"{Path.GetFileName(path)} {(copied ? "saved and copied" : "saved")}",
                 [new("Open", AppModel.OpenAction, path), new("Open folder", AppModel.RevealAction, path)], item, tag, Quiet(item, silent));
+            return;
         }
-        else
-            Deliver($"{count} files saved", copied ? "The last one is on the clipboard." : null,
-                [new("Open folder", AppModel.RevealAction, path)], null, tag, Quiet(item, silent));
+
+        var first = _files is null;
+        var entry = _files ?? AppModel.AppNotice("files", "Files saved", _fileTopic, count);
+        var refs = new Dictionary<string, string>(entry.Refs);
+        if (AppModel.FolderRef(Path.GetDirectoryName(path)) is { } folder) refs["folder"] = folder;
+        if (_fileTopic is null) refs.Remove("topic");
+        var updated = entry with { Refs = refs };
+        if (!Deliver($"{count} files saved", copied ? "The last one is on the clipboard." : null,
+            [new("Open folder", AppModel.RevealAction, path)], null, tag, Quiet(item, silent), updated, recordNotice: first)) return;
+        _files = updated;
+        if (first) return;
+        var step = new NoticeStep(DateTimeOffset.UtcNow, Joined, NoticeWho.App, "saved");
+        _ = model.Notices.Edit(history =>
+        {
+            if (entry.Refs.OrderBy(pair => pair.Key).SequenceEqual(updated.Refs.OrderBy(pair => pair.Key)))
+                history.StepNow(entry.Id, step);
+            else if (history.Remove(candidate => candidate.Id == entry.Id).FirstOrDefault() is { } removed)
+            {
+                try { history.Restore([removed with { Refs = updated.Refs, Steps = [.. removed.Steps, step] }]); }
+                catch (NoticeHistoryException) { history.Restore([removed]); }
+            }
+        });
     }
 }

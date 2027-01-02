@@ -65,7 +65,7 @@ public sealed partial class PluginManager
         var reply = await _engine.OnPluginContext(() =>
         {
             if (!CanBridge()) return PluginBridgeResult.Deny;
-            return PrepareBridge(package, trigger, method, args, preview, token,
+            return PrepareBridge(package, trigger, message, method, args, preview, token,
                 work => offThread = work, send => sending = send, CanBridge);
         }, token).ConfigureAwait(false);
         if (sending is not null)
@@ -83,7 +83,7 @@ public sealed partial class PluginManager
             && (permission is null || Allowed(package, permission));
     }
 
-    private PluginBridgeResult PrepareBridge(PluginPackage package, PluginTrigger trigger, string method, JsonElement args,
+    private PluginBridgeResult PrepareBridge(PluginPackage package, PluginTrigger trigger, RecentItem message, string method, JsonElement args,
         bool preview, CancellationToken token, Action<Func<PluginBridgeResult>> offThread, Action<Task<PublishResult>> send, Func<bool> canCommit)
     {
         if (preview)
@@ -135,12 +135,12 @@ public sealed partial class PluginManager
                 return new(true);
             case "copy":
                 if (arg.Text() is not { } text || Encoding.UTF8.GetByteCount(text) > StorageCap) return PluginBridgeResult.Deny;
-                _engine.EmitPluginEffect(new Effect.Copy(text));
+                _engine.EmitPluginEffect(new Effect.Copy(text) { Source = message });
                 return PluginBridgeResult.Allow(true);
             case "openURL":
                 if (arg.Text() is not { Length: <= 8192 } address || SafeOpen.Url(address) is not { } url
                     || !_open.Allow(package.Id, _engine.PluginNow)) return PluginBridgeResult.Deny;
-                if (!config.IsPaused(_engine.PluginNow)) _engine.EmitPluginEffect(new Effect.OpenUrl(url));
+                if (!config.IsPaused(_engine.PluginNow)) _engine.EmitPluginEffect(new Effect.OpenUrl(url) { Source = message });
                 return PluginBridgeResult.Allow(true);
             case "log":
                 if (arg.Text() is not { Length: <= 1024 }) return PluginBridgeResult.Deny;

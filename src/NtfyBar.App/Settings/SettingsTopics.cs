@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using NtfyBar.Core;
 using PadinaDesign;
 using static PadinaDesign.PD;
@@ -91,6 +92,70 @@ internal sealed partial class SettingsWindow
         _pages.Refresh(fromTop: true);
     }
 
+    private PDGroup TopicHistory(Guid id, TopicConfig draft, Action touch)
+    {
+        var preview = Text("", PDFont.Caption, PDColor.RoleInk(PDRole.Fix), wrap: true).Margin(10, 3, 10, 6);
+        var days = new ContentControl();
+        days.Content = DaysField();
+        var count = new PDStepper("Keep the last", draft.Retention.Count, Math.Min(10, draft.Retention.Count), Retention.MaxCount, 50,
+            n => n == 1 ? "1 message" : $"{n} messages", n => Change(draft.Retention with { Count = n }));
+        var history = new PDGroup("History", "NtfyBar keeps its own notices as long as the topic that keeps messages the longest.",
+            null, count, days, preview);
+        history.Loaded += (_, _) => { Engine.History.Changed += Preview; Preview(); };
+        history.Unloaded += (_, _) => Engine.History.Changed -= Preview;
+        Preview();
+        return history;
+
+        PDNumber DaysField()
+        {
+            var initial = draft.Retention.Days;
+            PDNumber number = null!;
+            number = new("…for at most", initial, 1, Math.Max(365, initial), "", value =>
+            {
+                if (value is not { } requested || requested == draft.Retention.Days) return;
+                var accepted = Math.Min(365, requested);
+                if (requested != accepted) number.Value = accepted;
+                Change(draft.Retention with { Days = accepted });
+                if (initial > 365 && ReferenceEquals(days.Content, number))
+                    days.Dispatcher.BeginInvoke(() =>
+                    {
+                        if (!ReferenceEquals(days.Content, number)) return;
+                        var focused = number.IsKeyboardFocusWithin;
+                        var replacement = DaysField();
+                        days.Content = replacement;
+                        if (focused)
+                            replacement.Dispatcher.BeginInvoke(() =>
+                                replacement.MoveFocus(new System.Windows.Input.TraversalRequest(System.Windows.Input.FocusNavigationDirection.First)),
+                                System.Windows.Threading.DispatcherPriority.Loaded);
+                    }, System.Windows.Threading.DispatcherPriority.Background);
+            }, words: new(Unit: n => n == 1 ? "day" : "days"));
+            return number;
+        }
+
+        void Change(Retention retention)
+        {
+            draft.Retention = retention;
+            touch();
+            Preview();
+        }
+
+        void Preview()
+        {
+            var saved = Engine.Config.Topic(id)?.Retention;
+            var fewer = saved is not null && (draft.Retention.Days < saved.Days || draft.Retention.Count < saved.Count);
+            preview.Text = fewer ? HistoryPurgeWords(Engine.History.PurgeCount(id, draft.Retention.Count, draft.Retention.Days, DateTimeOffset.UtcNow)) : "";
+            preview.Visibility = preview.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
+    }
+
+    internal static string HistoryPurgeWords(int? count) => count switch
+    {
+        null => "Saving may delete older messages from this PC.",
+        0 => "",
+        1 => "Saving deletes 1 message from this PC.",
+        _ => $"Saving deletes {count} messages from this PC.",
+    };
+
     internal UIElement TopicEditor(Guid id, Action fillList)
     {
         var edits = _model.Edits;
@@ -146,11 +211,7 @@ internal sealed partial class SettingsWindow
                 [.. rules.Select(r => new PDLine(r.Name, control: H(6,
                     r.SkipTopicDefaults ? new PDPill("Instead", PDGlyph.Filter, PDRole.Turn) : new PDPill("Also", PDGlyph.Add, PDRole.Quiet),
                     r.Enabled ? null : new PDPill("Off", PDGlyph.Pause, PDRole.Quiet)), said: true))]),
-            new PDGroup("History",
-                new PDStepper("Keep the last", draft.Retention.Count, Math.Min(10, draft.Retention.Count), Retention.MaxCount, 50,
-                    n => $"{n} messages", n => { draft.Retention = draft.Retention with { Count = n }; Touch(); }),
-                new PDStepper("…for at most", draft.Retention.Days, 1, Math.Max(365, draft.Retention.Days), 1,
-                    n => $"{n} days", n => { draft.Retention = draft.Retention with { Days = n }; Touch(); }))
+            TopicHistory(id, draft, Touch)
         ]);
         return Fill(pane, bottom: bar);
 

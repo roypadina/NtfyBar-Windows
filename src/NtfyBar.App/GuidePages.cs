@@ -27,9 +27,13 @@ internal static class GuidePages
         Page("command-line", "Use NtfyBar from a terminal",
             "Run ntfybar --help for commands, or compose to review a message in Publish. General › Command line shows if it works in new terminals and allows protected changes. In Topics › Command line, pick which topics commands can read or send to.",
             "The Command line permission switches in Settings.", CommandLineArt),
-        Page("history", "Your messages are in History",
-            "The bell's panel shows the newest messages, and its History button opens the window with all of them. Pick a topic or search titles and messages, and double-click a message to see its popup again.",
-            "The History window with three messages from the Home, Builds and Alerts topics.", HistoryArt),
+        new()
+        {
+            Id = "history", Introduced = "1.16.0", Title = "Your messages are in History",
+            Updated = "NEXT", Changed = "Click a message to see what happened to it",
+            Text = "The bell's panel shows the newest messages, and its History button opens the window with all of them. Click a message for its buttons and everything that happened to it. Pick a topic or search titles and messages.",
+            Picture = "The History window with three messages from the Home, Builds and Alerts topics.", Art = HistoryArt,
+        },
     ];
 
     public static readonly IReadOnlyList<GuidePage> News =
@@ -47,6 +51,13 @@ internal static class GuidePages
             Text = "Choose when to hear about updates in Settings. Drag a pop-up to move it. Use Snooze to bring an unread message back later.",
             Picture = "A message pop-up with a Snooze button.",
             Art = PopupGuide.SnoozableSample, ShowInGuide = "popup",
+        },
+        new()
+        {
+            Id = "message-steps", Introduced = "NEXT", Title = "See what happened to each message",
+            Text = "Open a message in the bell's panel or in History. It shows when its pop-up came, was snoozed or closed by itself, what you did, or why it was not shown. NtfyBar's own notices are there too.",
+            Picture = "An open message with the steps: shown, snoozed for 15 minutes, shown again, opened.",
+            Art = StepsArt, ShowInGuide = "history",
         },
     ];
 
@@ -142,6 +153,25 @@ internal static class GuidePages
             Make(2, 95, "Backup finished", "1,204 files, no errors.", 2, "floppy_disk", true),
         ]);
         return Fit(Frame(new HistoryView(model) { Width = HistoryWindow.Width0, Height = 275 }));
+    }
+
+    private static FrameworkElement StepsArt()
+    {
+        var shown = new DateTimeOffset(DateTime.Today.AddHours(19).AddMinutes(3));
+        var steps = new NoticeStep[]
+        {
+            new(shown, NoticeWhat.Shown, NoticeWho.App, "popup"),
+            new(shown.AddMinutes(1), NoticeWhat.Snoozed, NoticeWho.You, Until: shown.AddMinutes(16)),
+            new(shown.AddMinutes(16), NoticeWhat.ShownAgain, NoticeWho.App, "popup"),
+            new(shown.AddMinutes(17), NoticeWhat.Acted, NoticeWho.You, "opened"),
+        };
+        var box = Box(V(7, Text("What happened to it", PDFont.BodyStrong),
+            new NoticeTimeline(new() { Kind = "", Title = "", Steps = steps }, step => StepWords.Sentence(step))), PDColor.Soft, PDRadius.Card, 10, 8);
+        var row = new PDRow(new PDSign(Theme.Critical, Theme.OnSignal, PDGlyph.Warning), "Disk almost full", strong: false, over: "Home",
+            when: shown.LocalDateTime.ToString("t"), line: Said("Volume 1 is at 94%.", PDFont.Body, PDColor.SecondaryInk), details: box);
+        var card = Frame(row);
+        card.Width = 400;
+        return Fit(card);
     }
 
     private static AppModel Sample()

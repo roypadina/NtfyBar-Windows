@@ -49,10 +49,26 @@ internal sealed class PopupView(
     }
 
     private ScrollViewer? _scroll;
+    private readonly Dictionary<PopupFeed.Entry, FrameworkElement> _cards = [];
+
+    internal IEnumerable<PopupFeed.Entry> VisibleCards()
+    {
+        foreach (var (entry, card) in _cards)
+        {
+            if (!card.IsLoaded || !card.IsVisible || card.ActualHeight <= 0) continue;
+            if (_scroll is not null && card.IsDescendantOf(_scroll))
+            {
+                var top = card.TransformToAncestor(_scroll).Transform(new()).Y;
+                if (top >= _scroll.ViewportHeight || top + card.ActualHeight <= 0) continue;
+            }
+            yield return entry;
+        }
+    }
 
     internal void Draw(PopupFeed feed, double width, double height, bool compactOpen)
     {
         var offset = _scroll?.VerticalOffset ?? 0;
+        _cards.Clear();
         Width = Math.Max(1, Math.Min(PreferredWidth, width));
         Focusable = false;
         UseLayoutRounding = true;
@@ -88,6 +104,7 @@ internal sealed class PopupView(
                     Actions(entry, includeDismiss: !plain, skip: plain ? QuietCopy(c)?.Id : null));
             }
 
+            _cards[entry] = header;
             header.Margin(13, 7, 10, body is null ? 7 : 4);
             body?.Margin(13, 0, 12, 9);
         }
@@ -206,7 +223,7 @@ internal sealed class PopupView(
         trailing.VerticalAlignment = VerticalAlignment.Top;
         var row = Fill(expansion, right: trailing);
         var inset = toggle ? 17 : 0;
-        return Surface(V(4, row, open ? Details(entry).Margin(inset) : null,
+        return _cards[entry] = Surface(V(4, row, open ? Details(entry).Margin(inset) : null,
             open ? Actions(entry, includeDismiss: false, skipCopy: true)?.Margin(inset, 2) : null),
             PDColor.Surface, PDRadius.Quote, 8, 5);
     }
@@ -280,7 +297,7 @@ internal sealed class PopupView(
                 side.VerticalAlignment = VerticalAlignment.Top;
                 var details = Details(entry);
                 var top = Fill((UIElement?)title ?? details, right: side);
-                result.Children.Add(Surface(V(3, top, title is null ? null : details, Actions(entry, includeDismiss: false,
+                result.Children.Add(_cards[entry] = Surface(V(3, top, title is null ? null : details, Actions(entry, includeDismiss: false,
                     skipCopy: true)?.Margin(0, 4)), mixed ? PDColor.Surface : PDColor.Soft, PDRadius.Quote, 9, 8));
             }
         }

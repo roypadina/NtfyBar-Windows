@@ -505,13 +505,15 @@ public sealed partial class Engine : IDisposable
     }
 
     public void RunCommand(CommandSettings settings, RecentItem message, Action<string>? onFailure = null,
-        Action<CommandResult>? onResult = null, Action? onDiscarded = null)
+        Action<CommandResult>? onResult = null, Action? onDiscarded = null, bool recordHistory = true)
     {
         lock (_gate)
         {
             if (Config.Topic(message.TopicId) is not { } topic) return;
             var ct = _lifetime?.Token ?? CancellationToken.None;
-            Commands.Enqueue(new CommandQueue.Job(topic.Id, () => RunRecordedCommandAsync(settings, message, topic, ct), result =>
+            Commands.Enqueue(new CommandQueue.Job(topic.Id, () => recordHistory
+                ? RunRecordedCommandAsync(settings, message, topic, ct)
+                : _commandRunner.RunAsync(settings, message, topic, ct), result =>
             {
                 onResult?.Invoke(result);
                 if (!result.Succeeded && settings.NotifyOnFailure)
@@ -964,24 +966,14 @@ public sealed partial class Engine : IDisposable
         }
         ScheduleCatchUp();
         if (effects.Count == 0 || _onEffects is null) return;
-        var copied = false;
-        var opened = false;
-        foreach (var effect in effects)
-        {
-            switch (effect)
+        if (effects.Any(e => e is Effect.Copy or Effect.OpenUrl or Effect.Publish))
+            effects = [.. effects.Select(e => e switch
             {
-                case Effect.Copy { Text.Length: > 0 } when !copied:
-                    RecordMessage(item, NoticeWhat.Acted, NoticeWho.Rule, "copied");
-                    copied = true;
-                    break;
-                case Effect.OpenUrl when !opened:
-                    RecordMessage(item, NoticeWhat.Acted, NoticeWho.Rule, "opened");
-                    opened = true;
-                    break;
-            }
-        }
-        if (effects.Any(e => e is Effect.Publish))
-            effects = [.. effects.Select(e => e is Effect.Publish publish ? publish with { Source = item } : e)];
+                Effect.Copy copy => copy with { Source = item },
+                Effect.OpenUrl open => open with { Source = item },
+                Effect.Publish publish => publish with { Source = item },
+                _ => e,
+            })];
         EmitEffects(effects);
     }
 

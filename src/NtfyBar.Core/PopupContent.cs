@@ -81,6 +81,8 @@ public sealed partial record PopupContent
     public bool IsPreview { get; init; }
     public Guid? NoticeId { get; init; }
     internal RecentItem? TriggerItem { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public RecentItem? Source => TriggerItem;
     internal long? TriggerRevision { get; init; }
     public PopupUrgency Urgency => PopupUrgencies.Of(Priority, Accent);
 

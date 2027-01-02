@@ -232,8 +232,7 @@ public class EngineNoticeHistoryTests
             Assert.True(await Wait.Until(() => engine.History.Find(topic.Id, id)?.Steps.Any(s => s.What == RunFailed) == true));
             var steps = engine.History.Find(topic.Id, id)!.Steps;
             Assert.Equal("off", Assert.Single(steps, s => s.What == NotShown).Code);
-            Assert.Contains(new NoticeStep(Now, Acted, NoticeWho.Rule, "copied"), steps);
-            Assert.Contains(new NoticeStep(Now, Acted, NoticeWho.Rule, "opened"), steps);
+            Assert.DoesNotContain(steps, step => step.Code is "copied" or "opened");
             Assert.Contains(new NoticeStep(Now, RunStarted, NoticeWho.Rule, "command"), steps);
             Assert.Contains(new NoticeStep(Now, RunFailed, NoticeWho.Rule, "timeout"), steps);
             Assert.Equal(i == 1, steps.Any(s => s.Code == "forwarded"));
@@ -285,7 +284,7 @@ public class EngineNoticeHistoryTests
         Assert.Equal("new example", Assert.Single(copies));
         var old = engine.History.Find(topic.Id, "old-example")!;
         Assert.Equal((NotShown, "off"), (Assert.Single(old.Steps).What, old.Steps[0].Code));
-        Assert.Contains(engine.History.Find(other.Id, "new-example")!.Steps, step => step is { What: Acted, Code: "copied" });
+        Assert.DoesNotContain(engine.History.Find(other.Id, "new-example")!.Steps, step => step.Code == "copied");
     }
 
     [Fact]

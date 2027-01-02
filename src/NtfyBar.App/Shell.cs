@@ -92,15 +92,22 @@ internal static class Shell
     public static bool Open(string path) => Start(new ProcessStartInfo(path) { UseShellExecute = true });
 
     /// <summary>Explorer with the file selected.</summary>
-    public static void Reveal(string path) => Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\""));
+    public static bool Reveal(string path) => Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\""));
 
     /// <summary>A web page in the browser. The address was checked (<see cref="RecentItem.Link"/>): only http(s) gets here.</summary>
     public static bool Browse(string url) => Start(new ProcessStartInfo(url) { UseShellExecute = true });
 
-    public static void OpenFolder(string dir)
+    public static bool OpenFolder(string dir)
     {
-        Directory.CreateDirectory(dir);
-        Start(new ProcessStartInfo(dir) { UseShellExecute = true });
+        try
+        {
+            Directory.CreateDirectory(dir);
+            return Start(new ProcessStartInfo(dir) { UseShellExecute = true });
+        }
+        catch (Exception error) when (error is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return false;
+        }
     }
 
     /// <summary>

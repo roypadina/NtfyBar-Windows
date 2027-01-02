@@ -11,6 +11,9 @@ internal sealed class PopupInteraction(PopupAction perform)
 
     internal sealed record Result(bool Close = false, string? Label = null, bool Failed = false);
 
+    internal static bool CanRunFromList(PopupContent.Button button) =>
+        button.Action is not (Core.PopupAction.Http or Core.PopupAction.Plugin);
+
     internal static bool CanRun(PopupContent.Button button) => button.Action switch
     {
         Core.PopupAction.Open open => SafeOpen.IsAllowed(open.Url),

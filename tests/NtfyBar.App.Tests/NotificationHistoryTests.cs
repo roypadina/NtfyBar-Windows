@@ -308,9 +308,9 @@ public sealed class NotificationHistoryTests
         Until(() => rig.Toasts.Count == 3, "the saved file toasts");
         Assert.Null(rig.Toasts[0].NoticeId);
         Assert.NotNull(rig.Toasts[1].NoticeId);
-        Assert.Equal(rig.Toasts[1].NoticeId, rig.Toasts[2].NoticeId);
-        Until(() => model.Engine.OwnNotices.LoadNow().Entries.SingleOrDefault()?.Steps.Count == 2, "the file burst update");
+        Until(() => model.Engine.OwnNotices.LoadNow().Entries is [{ Steps.Count: 2 }], "the file burst update");
         var entry = Assert.Single(model.Engine.OwnNotices.LoadNow().Entries);
+        Assert.Equal(rig.Toasts[2].NoticeId, entry.Id);  // the toast that is up now
         Assert.Equal("3 files saved", HistoryItem.Title(entry));
         Assert.False(entry.Refs.ContainsKey("topic"));
         Assert.Equal(AppModel.FolderRef(model.Engine.Config.DownloadDir), entry.Refs["folder"]);
@@ -336,6 +336,10 @@ public sealed class NotificationHistoryTests
         Assert.Empty(rig.Model.Notices.Entries);
         rig.Model.Undo.Undo();
         Assert.Equal(notice.Id, Assert.Single(rig.Model.Notices.Entries).Id);
+        rig.Model.Notices.Delete(notice, rig.Model.Undo);
+        Until(() => rig.Model.Engine.OwnNotices.LoadNow().Entries.Count == 0, "the delete");
+        rig.Model.Engine.OwnNotices.BeginNow(notice);  // the same update, told again
+        Until(() => rig.Model.Notices.Entries.Count == 1, "the same notice again");
         rig.Model.Notices.Delete(notice, rig.Model.Undo);
         var clear = rig.Model.Engine.ClearHistoryAsync();
         Until(() => clear.IsCompleted && rig.Model.Undo.Current is null, "clear invalidating Undo");
@@ -364,6 +368,47 @@ public sealed class NotificationHistoryTests
         Assert.False(rig.Model.OpenListReturn(plain));
         Assert.Single(rig.Browsed);
         Assert.True(rig.Model.OpenListReturn(rig.Add("example-file", file: true)));
+    });
+
+    [Fact]
+    public void AnArrowKeyEndsAWaitingClickAndAnOldMenuSparesANewerMessage() => Run(() =>
+    {
+        using var rig = new HistoryRig();
+        var first = rig.Add("example-first");
+        rig.Add("example-second");
+        var history = new HistoryView(rig.Model);
+        using var scene = new HiddenView(history, HistoryWindow.Width0, HistoryWindow.Height0);
+        var row = Parts<PDRow>(history).Single(row => Equals(row.Key, first.Key));
+        row.Toggle!();
+        typeof(HistoryView).GetMethod("Select", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(history, [Parts<PDRow>(history).First(other => other != row).Key]);
+        Assert.Null(typeof(HistoryView).GetField("_pendingClick", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(history));
+
+        var delete = row.Menu!().Single(entry => entry?.Glyph == PDGlyph.Delete)!;
+        var newer = new RecentItem(first.Message with { ReceivedAt = first.ReceivedAt.AddSeconds(1) });
+        rig.Model.Engine.History.Load([newer]);
+        delete.Run!();
+        Assert.Same(newer, rig.Model.Engine.History.Find(first.TopicId, first.Id));
+    });
+
+    [Fact]
+    public void SnoozingOneCardKeepsTheAlarmOfAnotherAndTheListReplacesBoth() => Run(() =>
+    {
+        using var rig = new HistoryRig(actualPopups: true);
+        var popups = Assert.IsType<Popups>(rig.Model.Popups);
+        var item = rig.Add();
+        var card = rig.Model.MessagePopup(item);
+        var second = card with { Key = card.Key + "-second" };
+        var replay = new PopupReplay(() => !item.Read, () => true);
+        foreach (var (content, time) in new[] { (card, TimeSpan.FromMinutes(15)), (second, TimeSpan.FromHours(1)) })
+        {
+            popups.Show(content, AlertStyle.Thread, GroupRows.ClickToExpand, replay);
+            popups.Snooze(content.Key, time);
+        }
+        Assert.InRange(popups.SnoozedUntil(item.TopicId, item.Id)!.Value, DateTimeOffset.UtcNow.AddMinutes(14), DateTimeOffset.UtcNow.AddMinutes(16));
+        rig.Model.Snooze(item, TimeSpan.FromHours(4));
+        Assert.True(popups.SnoozedUntil(item.TopicId, item.Id) > DateTimeOffset.UtcNow.AddHours(3));
+        popups.Stop();
     });
 
     [Fact]

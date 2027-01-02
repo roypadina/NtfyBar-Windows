@@ -59,6 +59,7 @@ internal sealed class HistoryView : DockPanel
         };
         _rows.Named("History messages");
         _rows.Focusable = true;
+        _rows.GotKeyboardFocus += FocusMoved;
         _click.Interval = TimeSpan.FromMilliseconds(System.Windows.Forms.SystemInformation.DoubleClickTime);
         _click.Tick += (_, _) =>
         {
@@ -305,7 +306,7 @@ internal sealed class HistoryView : DockPanel
             Key = item.Key, Focusable = true,
             Toggle = () => QueueToggle(item.Key),
             Launch = () => Launch(item),
-            Menu = () => _model.MessageMenu(item, Filter, inPanel: false, async () => await _model.CopyAsync(item), () => Delete(item.Key)),
+            Menu = () => _model.MessageMenu(item, Filter, inPanel: false, async () => await _model.CopyAsync(item), () => Delete(item.Key, item)),
             CornerRadius = new CornerRadius(0),
         };
         row.Resources[PDColor.Stroke] = Brushes.Transparent;
@@ -365,20 +366,34 @@ internal sealed class HistoryView : DockPanel
 
     private void Select(object key)
     {
-        _cursor = key;
+        MoveCursor(key);
         foreach (var row in _rows.Children.OfType<PDRow>())
         {
-            PaintSelection(row, row.Key!);
             if (!row.Selected) continue;
             row.Focus();
             row.BringIntoView();
         }
     }
 
-    private void Delete(object key)
+    /// <summary>A click that still waits for its second half must not move the selection back.</summary>
+    private void MoveCursor(object key)
+    {
+        _click.Stop();
+        _pendingClick = null;
+        _cursor = key;
+        foreach (var row in _rows.Children.OfType<PDRow>()) PaintSelection(row, row.Key!);
+    }
+
+    private void FocusMoved(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        foreach (var row in _rows.Children.OfType<PDRow>())
+            if (row.IsKeyboardFocusWithin && !Equals(row.Key, _cursor)) { MoveCursor(row.Key!); return; }
+    }
+
+    private void Delete(object key, RecentItem? expected = null)
     {
         var item = _items.FirstOrDefault(item => Equals(item.Key, key));
-        if (item?.Message is { } message) _model.Delete(message);
+        if (item?.Message is { } message) _model.Delete(expected ?? message);
         else if (item?.Notice is { } entry) _model.Notices.Delete(entry, _model.Undo);
         Refresh();
         if (_cursor is { } cursor) Select(cursor);

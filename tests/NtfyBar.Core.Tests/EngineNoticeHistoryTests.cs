@@ -85,6 +85,30 @@ public class EngineNoticeHistoryTests
         Assert.Equal(new (Guid?, int)[] { (topic.Id, 1), (other.Id, 1), (null, 1) }, clears);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ClearSparesWhatIsShownAfterItWasConfirmed(bool all)
+    {
+        using var dir = new TempDir();
+        var (config, topic, _) = CoreCases.Setup();
+        var store = new ConfigStore(dir.Path);
+        store.SaveConfig(config);
+        using var engine = NewEngine(store);
+        engine.Start();
+        NoticeEntry Notice() => new() { Kind = "server", Title = "Example", Refs = new Dictionary<string, string> { ["topic"] = topic.Id.ToString("D") } };
+        var (before, after) = (Notice(), Notice());
+        engine.OwnNotices.PresentNow(before);
+        using var gate = new ManualResetEventSlim();
+        var earlier = engine.EditOwnNoticesAsync(_ => gate.Wait(TimeSpan.FromSeconds(20)));
+        var clear = engine.ClearHistoryAsync(all ? null : topic.Id);
+        engine.OwnNotices.Present(after, at: DateTimeOffset.UtcNow.AddSeconds(1));
+        gate.Set();
+        Assert.True(await earlier);
+        Assert.True(await clear);
+        Assert.Equal(after.Id, Assert.Single(engine.OwnNotices.LoadNow().Entries).Id);
+    }
+
     [Fact]
     public async Task OwnNoticeClearFailureIsReportedAndMessageClearStillSaves()
     {

@@ -166,6 +166,21 @@ public class NoticeStepsStoreTests
     }
 
     [Fact]
+    public void UndoOfMarkReadGivesAFullTimelineItsDisplacedStepBack()
+    {
+        var (_, topic, _) = CoreCases.Setup();
+        var list = List();
+        var item = CoreCases.Item(topic);
+        Assert.True(list.Insert(item));
+        for (var i = 0; i < 50; i++) list.AddStep(item.Key, Step(Shown, i.ToString()), item);
+        var full = item.Steps.ToArray();
+        var marked = list.MarkRead(new());
+        Assert.Equal(50, item.Steps.Count);
+        Assert.True(list.UndoMarkRead(marked));
+        Assert.Equal(full, item.Steps);
+    }
+
+    [Fact]
     public void DeleteUndoRestoresStepsButClearInvalidatesTheUndo()
     {
         var (_, topic, other) = CoreCases.Setup();

@@ -12,7 +12,7 @@ internal sealed class Popups : IPopups
 {
     private readonly PopupFeed _feed = new();
     private readonly PDSnoozes _snoozes = new();
-    private readonly Dictionary<HistoryKey, (string Key, DateTimeOffset Until, PopupReplay Replay)> _back = [];
+    private readonly Dictionary<string, (HistoryKey Message, DateTimeOffset Until, PopupReplay Replay)> _back = [];  // by the card's key, as _snoozes
     private readonly Dictionary<PopupFeed.Entry, (string What, string Who)> _presentations = [];
     private HashSet<PopupFeed.Entry> _lastDisplayed = [];
     private Action<PopupContent, NoticeStep>? _step;
@@ -101,7 +101,7 @@ internal sealed class Popups : IPopups
         content.TopicId is { } topic && content.MessageId is { } id ? new HistoryKey(topic, id) : null;
 
     public DateTimeOffset? SnoozedUntil(Guid topic, string id) =>
-        _back.TryGetValue(new(topic, id), out var back) && back.Replay.IsUnread() ? back.Until : null;
+        _back.Values.Where(back => back.Message == new HistoryKey(topic, id) && back.Replay.IsUnread()).Min(back => (DateTimeOffset?)back.Until);
 
     public bool IsShowing(Guid topic, string id) =>
         !_sessionLocked && _drawnFeed == _feed && _view is { IsLoaded: true, IsVisible: true }
@@ -133,30 +133,20 @@ internal sealed class Popups : IPopups
     private void Show(PopupContent content, AlertStyle style, GroupRows rows, PopupReplay? replay, bool reopening, bool returning)
     {
         _dispatcher.VerifyAccess();
-        var message = MessageKey(content);
         if (reopening)
         {
             _snoozes.Cancel(content.Key);
-            if (message is { } key && _back.Remove(key, out var prior))
-            {
-                _snoozes.Cancel(prior.Key);
-                HistoryChanged();
-            }
+            if (_back.Remove(content.Key)) HistoryChanged();
         }
-        if (message is { } sleeping && _back.TryGetValue(sleeping, out var scheduled) && !scheduled.Replay.IsUnread())
-        {
-            _back.Remove(sleeping);
-            _snoozes.Cancel(scheduled.Key);
-            HistoryChanged();
-        }
-        if (_snoozes.Contains(content.Key) || message is { } pending && _back.ContainsKey(pending)) return;
+        if (_snoozes.Contains(content.Key)) return;
         _preview = null;
         _feedSpot ??= new();
         var old = _feed.Find(content.Key)?.Content;
         _feed.RowMode = rows;
         var entry = _feed.Add(content, style);
         if (old is null) _announcements.Add((entry, content));
-        if (!content.IsPreview && (old is null || old.NoticeId != content.NoticeId || reopening || returning))
+        if (!content.IsPreview && (old is null || old.NoticeId != content.NoticeId || reopening || returning
+            || old.Source is { } before && content.Source is { } now && before.ReceivedAt != now.ReceivedAt))
             _presentations[entry] = (reopening || returning ? ShownAgain : Shown, reopening ? NoticeWho.You : NoticeWho.App);
         var state = State(entry);
         state.Replay = replay;
@@ -246,6 +236,11 @@ internal sealed class Popups : IPopups
     {
         _dispatcher.VerifyAccess();
         if (MessageKey(content) is not { } message || !replay.IsUnread()) return;
+        foreach (var key in _back.Where(back => back.Value.Message == message).Select(back => back.Key).ToArray())
+        {
+            _snoozes.Cancel(key);
+            _back.Remove(key);
+        }
         ScheduleSnooze(content, style, replay, delay, fresh);
         foreach (var entry in _feed.AllEntries.Where(entry => MessageKey(entry.Content) == message).ToArray())
             Dismiss(entry.Content.Key);
@@ -254,15 +249,10 @@ internal sealed class Popups : IPopups
     private void ScheduleSnooze(PopupContent content, AlertStyle style, PopupReplay replay, TimeSpan delay, Func<PopupContent?> fresh)
     {
         var until = DateTimeOffset.UtcNow + delay;
-        var message = MessageKey(content);
-        if (message is { } key)
-        {
-            if (_back.TryGetValue(key, out var prior)) _snoozes.Cancel(prior.Key);
-            _back[key] = (content.Key, until, replay);
-        }
+        if (MessageKey(content) is { } message) _back[content.Key] = (message, until, replay);
         _snoozes.Later(content.Key, delay, () =>
         {
-            if (message is { } target) _back.Remove(target);
+            _back.Remove(content.Key);
             HistoryChanged();
             if (!replay.IsUnread()) return;
             if (!replay.CanReplay()) { NotBack(content); return; }

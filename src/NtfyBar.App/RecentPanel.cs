@@ -210,7 +210,10 @@ internal sealed class RecentPanel : DockPanel
         if (_open is HistoryKey open && !messages.Any(item => item.Key == open)
             && Engine.History.Find(open.TopicId, open.Id) is { Read: true } kept
             && scope.UnreadOnly && !scope.Hidden.Contains(open.TopicId))
-            messages.Add(kept);
+        {
+            var at = messages.FindIndex(item => item.Ntfy.Time <= kept.Ntfy.Time);
+            messages.Insert(at < 0 ? messages.Count : at, kept);
+        }
 
         _items = HistoryItem.Merge(messages, _model.Notices.Entries, boundary, scope, Engine.Config, inPanel: true);
         if (_open is { } openKey && !_items.Any(item => Equals(item.Key, openKey))) _open = null;
@@ -412,7 +415,7 @@ internal sealed class RecentPanel : DockPanel
     }
 
     private IEnumerable<PDMenuEntry?> MenuFor(RecentItem item) =>
-        _model.MessageMenu(item, Scope, inPanel: true, () => Copy(item), () => Delete(item.Key));
+        _model.MessageMenu(item, Scope, inPanel: true, () => Copy(item), () => Delete(item.Key, item));
 
     // ---- What one does ----
 
@@ -439,13 +442,13 @@ internal sealed class RecentPanel : DockPanel
 
     private void SetRead(RecentItem item) => _model.SetRead(item, !item.Read);
 
-    private void Delete(object key)
+    private void Delete(object key, RecentItem? expected = null)
     {
         var at = _items.FindIndex(item => Equals(item.Key, key));
         if (at < 0) return;
         var selected = _items[at];
         _cursor = (at + 1 < _items.Count ? _items[at + 1] : at > 0 ? _items[at - 1] : null)?.Key;
-        if (selected.Message is { } message) _model.Delete(message);
+        if (selected.Message is { } message) _model.Delete(expected ?? message);
         else if (selected.Notice is { } notice) _model.Notices.Delete(notice, _model.Undo);
         Fill();
     }

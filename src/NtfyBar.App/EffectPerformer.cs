@@ -240,7 +240,9 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
         var refs = new Dictionary<string, string>(entry.Refs);
         if (AppModel.FolderRef(Path.GetDirectoryName(path)) is { } folder) refs["folder"] = folder;
         if (_fileTopic is null) refs.Remove("topic");
-        var updated = entry with { Refs = refs };
+        // Another topic or folder: a new entry takes the place of the old one, which goes only after the new one is saved.
+        var changed = !first && !entry.Refs.OrderBy(pair => pair.Key).SequenceEqual(refs.OrderBy(pair => pair.Key));
+        var updated = entry with { Id = changed ? Guid.NewGuid() : entry.Id, Refs = refs };
         if (!Deliver($"{count} files saved", copied ? "The last one is on the clipboard." : null,
             [new("Open folder", AppModel.RevealAction, path)], null, tag, Quiet(item, silent), updated, recordNotice: first)) return;
         _files = updated;
@@ -248,12 +250,11 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
         var step = new NoticeStep(DateTimeOffset.UtcNow, Joined, NoticeWho.App, "saved");
         _ = model.Notices.Edit(history =>
         {
-            if (entry.Refs.OrderBy(pair => pair.Key).SequenceEqual(updated.Refs.OrderBy(pair => pair.Key)))
-                history.StepNow(entry.Id, step);
-            else if (history.Remove(candidate => candidate.Id == entry.Id).FirstOrDefault() is { } removed)
+            if (!changed) history.StepNow(entry.Id, step);
+            else if (history.LoadNow().Entries.FirstOrDefault(candidate => candidate.Id == entry.Id) is { } old)
             {
-                try { history.Restore([removed with { Refs = updated.Refs, Steps = [.. removed.Steps, step] }]); }
-                catch (NoticeHistoryException) { history.Restore([removed]); }
+                history.Restore([old with { Id = updated.Id, Refs = updated.Refs, Steps = [.. old.Steps, step] }]);
+                history.Remove(candidate => candidate.Id == old.Id);
             }
         });
     }

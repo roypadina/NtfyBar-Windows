@@ -18,6 +18,8 @@ public sealed class RecentItem(IncomingMessage message)
     }
 
     internal NoticeStep? ReadUndoStep { get; set; }
+    /// <summary>The step that made room for <see cref="ReadUndoStep"/>.</summary>
+    internal NoticeStep? ReadUndoRoom { get; set; }
 
     private readonly (IReadOnlyList<string> Emoji, IReadOnlyList<string> OtherTags) _tags = Core.Emoji.Split(message.Message.Tags);
 

@@ -169,26 +169,24 @@ internal sealed partial class AppModel
 
     private async Task ActivateOwnNotice(Guid id, string? action, string? value)
     {
-        var entry = Notices.Entries.FirstOrDefault(entry => entry.Id == id)
-            ?? (await Engine.OwnNotices.Load()).Entries.FirstOrDefault(entry => entry.Id == id);
-        if (_ending) return;
+        // The buttons work from the toast alone. A step for an entry that is gone goes nowhere.
         switch (action)
         {
             case ServersAction:
                 ShowSettings("Servers");
-                if (entry is not null) RecordNoticeAction(id, "opened");
+                RecordNoticeAction(id, "opened");
                 break;
             case SettingsAction:
-                if (entry?.Title == "A shortcut needs a topic") ShowSettings("Topics", "Shortcuts");
-                else ShowSettings();
-                if (entry is not null) RecordNoticeAction(id, "opened");
+                ShowSettings();
+                RecordNoticeAction(id, "opened");
                 break;
-            case RevealAction when entry?.Kind == "files":
-                if (!File.Exists(value)) OpenFolder(Engine.Config.DownloadDir);
-                else if (value is not null && RevealPath(value) && IsNoticeFolder(entry, Path.GetDirectoryName(value)))
-                    RecordNoticeAction(id, "folder");
+            case RevealAction:
+                if (!File.Exists(value) ? OpenFolder(Engine.Config.DownloadDir) : RevealPath(value)) RecordNoticeAction(id, "folder");
                 break;
             default:
+                var entry = Notices.Entries.FirstOrDefault(entry => entry.Id == id)
+                    ?? (await Engine.OwnNotices.Load()).Entries.FirstOrDefault(entry => entry.Id == id);
+                if (_ending) return;
                 if (entry is null) { ShowHistory(); break; }
                 RecordNoticeAction(id, "opened");
                 _revealNotice = id;
@@ -257,10 +255,10 @@ internal sealed class OwnNoticeList : IDisposable
 
     private void Cleared(Guid? topic) => Interlocked.Increment(ref _generation);
 
-    internal async Task Edit(Action<NoticeHistory> edit)
+    internal async Task<bool> Edit(Action<NoticeHistory> edit)
     {
         Interlocked.Increment(ref _editing);
-        try { await _engine.EditOwnNoticesAsync(edit); }
+        try { return await _engine.EditOwnNoticesAsync(edit); }
         finally
         {
             if (Interlocked.Decrement(ref _editing) == 0) Request();
@@ -272,7 +270,7 @@ internal sealed class OwnNoticeList : IDisposable
         if (!_hidden.Add(entry.Id)) return;
         var generation = Volatile.Read(ref _generation);
         IReadOnlyList<NoticeEntry> removed = [];
-        _ = Edit(history => removed = history.Remove(candidate => candidate.Id == entry.Id));
+        _ = Remove();
         Publish();
         undo.Show($"Deleted: {HistoryItem.Title(entry)}", "Restore this notice to History", () =>
         {
@@ -285,6 +283,15 @@ internal sealed class OwnNoticeList : IDisposable
                 if (generation == Volatile.Read(ref _generation) && removed.Count != 0) history.Restore(removed);
             });
         });
+
+        // Hidden only until the file agrees: the same update can be told again later, and a failed delete shows the row again.
+        async Task Remove()
+        {
+            var saved = await Edit(history => removed = history.Remove(candidate => candidate.Id == entry.Id));
+            if (_disposed || !_hidden.Remove(entry.Id)) return;
+            if (saved) _loaded = _loaded.Where(candidate => candidate.Id != entry.Id).ToArray();
+            Publish();
+        }
     }
 
     public void Dispose()

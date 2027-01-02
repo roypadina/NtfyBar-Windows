@@ -80,12 +80,18 @@ public sealed partial class Engine
     private Task<bool> ClearOwnNotices(Guid? topicId)
     {
         if (_lifetime is null) return Task.FromResult(true);
-        return QueueNoticeEdit(async () =>
+        // What is shown after this moment stays, also when an earlier edit still holds up the file.
+        if (topicId is not { } id)
         {
-            if (topicId is { } id)
-                OwnNotices.Remove(entry => entry.Refs.TryGetValue("topic", out var topic) && Guid.TryParse(topic, out var found) && found == id);
-            else
-                await OwnNotices.ClearAsync().ConfigureAwait(false);
+            var clearing = OwnNotices.ClearAsync();
+            return QueueNoticeEdit(() => clearing);
+        }
+        var asked = DateTimeOffset.UtcNow;
+        return QueueNoticeEdit(() =>
+        {
+            OwnNotices.Remove(entry => entry.Refs.TryGetValue("topic", out var topic) && Guid.TryParse(topic, out var found) && found == id
+                && !(entry.LastShown > asked));
+            return Task.CompletedTask;
         });
     }
 

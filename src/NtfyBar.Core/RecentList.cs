@@ -244,6 +244,7 @@ public sealed partial class RecentList(int capacity = 20, bool perTopic = false)
             foreach (var item in changed)
             {
                 item.Read = true;
+                item.ReadUndoRoom = item.Steps.Count < RecentItem.StepLimit ? null : item.Steps[1];
                 AppendStep(item, step);
                 item.ReadUndoStep = step;
             }
@@ -266,7 +267,11 @@ public sealed partial class RecentList(int capacity = 20, bool perTopic = false)
                 item.Read = false;
                 item.ReadUndoStep = null;
                 if (ReferenceEquals(item.Steps.LastOrDefault(), batch.Step))
-                    item.Steps = Array.AsReadOnly(item.Steps.Take(item.Steps.Count - 1).ToArray());
+                {
+                    var steps = item.Steps.Take(item.Steps.Count - 1).ToList();
+                    if (item.ReadUndoRoom is { } room) steps.Insert(1, room);
+                    item.Steps = Array.AsReadOnly(steps.ToArray());
+                }
                 changed = true;
             }
             if (!changed) return true;

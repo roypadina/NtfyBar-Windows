@@ -720,7 +720,7 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
             RecordPopup(content, new(DateTimeOffset.UtcNow, what, who, code));
         string Failed(string label = failure)
         {
-            Step(NoticeWhat.Joined, NoticeWho.App, "buttonFailed");
+            if (!_ending) Step(NoticeWhat.Joined, NoticeWho.App, "buttonFailed");  // the quit stopped it, not a fault
             return label;
         }
 
@@ -979,7 +979,7 @@ internal sealed partial class AppModel : IDisposable, ISettingsHost
 
     public void Delete(RecentItem item)
     {
-        if (Engine.History.Find(item.TopicId, item.Id) is not { } current || !Engine.Delete(current)) return;
+        if (Engine.History.Find(item.TopicId, item.Id) is not { } current || current.ReceivedAt != item.ReceivedAt || !Engine.Delete(current)) return;
         var title = current.Title is { Length: > 0 } name ? name : OneLine(current.Body);
         if (string.IsNullOrWhiteSpace(title)) title = current.Ntfy.Attachment?.Name ?? "Message";
         _undo.Show($"Deleted: {Publisher.Preview(title, RecentItem.LabelChars)}", "Deleted from this PC, not from the server", () => Engine.Restore(current));

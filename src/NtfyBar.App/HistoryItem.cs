@@ -108,15 +108,25 @@ internal sealed record HistoryItem(RecentItem? Message, NoticeEntry? Notice)
         var when = panel ? at.ToString("t") : $"{at:d MMM yyyy} at {at:t}";
         IEnumerable<PDMenuEntry?> Menu() => [new("Delete from History", delete, Glyph: PDGlyph.Delete)];
         var button = NoticeButton(model, entry, choose);
+        var more = PDMenu.Button(Menu, "More");
         var row = new PDRow(new PDSign(PDRole.Quiet, NoticeGlyph(entry.Kind)), title, strong: false, over: source, when: when,
             line: V(3, entry.Text is { Length: > 0 } text ? Said(text, PDFont.Body, wrap: true) : null, tail.StatusBox),
-            details: open ? V(6, button, tail.TimelineBox) : null,
-            actions: open || button is null ? null : [button], trailing: PDMenu.Button(Menu, "More"))
+            details: open ? V(6, Fill(button is null ? new PDFlow(6) : new PDFlow(6, button), right: more), tail.TimelineBox) : null,
+            actions: open || button is null ? null : [button], trailing: open ? null : more)
         {
             Key = entry.Id, Tag = entry.Id, Toggle = toggle, Menu = Menu, Focusable = !panel,
         };
+        if (!panel) Flat(row);
         tail.Name = string.Join(", ", new[] { source, title, entry.Text, when }.Where(word => !string.IsNullOrEmpty(word)));
         return row;
+    }
+
+    /// <summary>A row of the History window: lines between the rows, no card of its own.</summary>
+    internal static void Flat(PDRow row)
+    {
+        row.CornerRadius = new CornerRadius(0);
+        row.Resources[PDColor.Stroke] = System.Windows.Media.Brushes.Transparent;
+        row.Color(Border.BackgroundProperty, PDColor.Window);
     }
 
     internal static string? ButtonKey(AppModel model, NoticeEntry entry)

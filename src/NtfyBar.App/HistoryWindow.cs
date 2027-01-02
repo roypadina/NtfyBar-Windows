@@ -1,7 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
 using System.Windows.Threading;
 using NtfyBar.Core;
 using PadinaDesign;
@@ -307,10 +306,8 @@ internal sealed class HistoryView : DockPanel
             Toggle = () => QueueToggle(item.Key),
             Launch = () => Launch(item),
             Menu = () => _model.MessageMenu(item, Filter, inPanel: false, async () => await _model.CopyAsync(item), () => Delete(item.Key, item)),
-            CornerRadius = new CornerRadius(0),
         };
-        row.Resources[PDColor.Stroke] = Brushes.Transparent;
-        row.Color(Border.BackgroundProperty, PDColor.Window);
+        HistoryItem.Flat(row);
         tail.Name = string.Join(", ", new[] { item.Read ? "" : "Unread", item.Sent ? "" : $"{PopupContent.PriorityInfo(item.Priority).Word} priority",
             over, title, body, when }.Where(s => s.Length > 0));
         return row;

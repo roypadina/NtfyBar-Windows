@@ -112,9 +112,11 @@ internal sealed class PopupDetails(PopupContent content, Action<PopupContent.But
 
         var paragraph = new Paragraph { Margin = new Thickness(0) };
         RenderParts(paragraph.Inlines, parts, plain, plain.Length, linkAction ?? OpenLink, keyboard: true);
-        var document = new FlowDocument(paragraph) { PagePadding = new Thickness(0) };
+        // A document has its own font, and a RichTextBox gives its page 5 points on each side.
+        var document = new FlowDocument(paragraph) { PagePadding = new Thickness(0), FontFamily = type.Family, FontSize = type.Size, FontWeight = type.Weight };
         return new RichTextBox(document)
         {
+            Margin = new Thickness(-5, 0, -5, 0),
             FontFamily = type.Family, FontSize = type.Size, FontWeight = type.Weight,
             FlowDirection = Direction(plain), IsReadOnly = true, IsDocumentEnabled = true,
             Background = Brushes.Transparent, Padding = new Thickness(0), BorderThickness = new Thickness(0),

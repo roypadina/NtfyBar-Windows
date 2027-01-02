@@ -94,7 +94,7 @@ internal sealed partial class SettingsWindow
 
     private PDGroup TopicHistory(Guid id, TopicConfig draft, Action touch)
     {
-        var preview = Text("", PDFont.Caption, PDColor.RoleInk(PDRole.Fix), wrap: true).Margin(10, 3, 10, 6);
+        var preview = Text("", PDFont.Caption, PDColor.RoleInk(PDRole.Fix), wrap: true).Margin(16, 3, 16, 6);
         var days = new ContentControl();
         days.Content = DaysField();
         var count = new PDStepper("Keep the last", draft.Retention.Count, Math.Min(10, draft.Retention.Count), Retention.MaxCount, 50,

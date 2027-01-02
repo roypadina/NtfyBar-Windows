@@ -169,9 +169,8 @@ internal static class GuidePages
             new NoticeTimeline(new() { Kind = "", Title = "", Steps = steps }, step => StepWords.Sentence(step))), PDColor.Soft, PDRadius.Card, 10, 8);
         var row = new PDRow(new PDSign(Theme.Critical, Theme.OnSignal, PDGlyph.Warning), "Disk almost full", strong: false, over: "Home",
             when: shown.LocalDateTime.ToString("t"), line: Said("Volume 1 is at 94%.", PDFont.Body, PDColor.SecondaryInk), details: box);
-        var card = Frame(row);
-        card.Width = 400;
-        return Fit(card);
+        row.Width = 400;
+        return Fit(row);
     }
 
     private static AppModel Sample()

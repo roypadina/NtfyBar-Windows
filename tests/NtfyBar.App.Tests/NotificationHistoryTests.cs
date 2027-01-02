@@ -336,8 +336,12 @@ public sealed class NotificationHistoryTests
         Assert.Empty(rig.Model.Notices.Entries);
         rig.Model.Undo.Undo();
         Assert.Equal(notice.Id, Assert.Single(rig.Model.Notices.Entries).Id);
+        var idle = rig.Model.Engine.EditOwnNoticesAsync(_ => { });
+        Until(() => idle.IsCompleted, "the delete and its Undo");
         rig.Model.Notices.Delete(notice, rig.Model.Undo);
-        Until(() => rig.Model.Engine.OwnNotices.LoadNow().Entries.Count == 0, "the delete");
+        idle = rig.Model.Engine.EditOwnNoticesAsync(_ => { });
+        Until(() => idle.IsCompleted, "the second delete");
+        Assert.Empty(rig.Model.Engine.OwnNotices.LoadNow().Entries);
         rig.Model.Engine.OwnNotices.BeginNow(notice);  // the same update, told again
         Until(() => rig.Model.Notices.Entries.Count == 1, "the same notice again");
         rig.Model.Notices.Delete(notice, rig.Model.Undo);

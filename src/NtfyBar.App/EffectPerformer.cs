@@ -170,8 +170,7 @@ internal sealed class EffectPerformer(AppModel model, IPopups popups)
     private bool Deliver(string title, string? body, IEnumerable<ToastButtonSpec>? buttons, RecentItem? item, string? tag = null, bool silent = false, NoticeEntry? notice = null, bool recordNotice = true)
     {
         if (!model.CanPerformEffects || !model.PostToast(title, body, buttons, tag, silent,
-            item is null && notice is null ? null : item is null ? AppModel.HistoryAction : AppModel.MessageAction,
-            item is null ? null : AppModel.ToastKey(item), notice, recordNotice)) return false;
+            item is null ? null : AppModel.MessageAction, item is null ? null : AppModel.ToastKey(item), notice, recordNotice)) return false;
         model.Record(item, Shown, NoticeWho.App, "banner");
         if (model.NotificationsAllowed != false) model.Kit.Delivered();
         return true;

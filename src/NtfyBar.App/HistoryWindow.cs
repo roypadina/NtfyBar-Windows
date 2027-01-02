@@ -38,7 +38,8 @@ internal sealed class HistoryView : DockPanel
     private List<HistoryItem> _items = [];
     private readonly TextBlock _clearProblem = Text("History could not be cleared.", PDFont.Small, PDColor.RoleInk(PDRole.Fix), wrap: true)
         .Margin(12, 8, 12, 8);
-    private bool _clearing, _closed;
+    private bool _closed;
+    private int _clearing;
     private readonly ContentControl _main = new(), _footer = new();
     private readonly TextBlock _historyNotice = Text("", PDFont.Small, PDColor.SecondaryInk, wrap: true).Margin(12, 8, 12, 8);
     private readonly PDScroll _scroll;
@@ -169,13 +170,12 @@ internal sealed class HistoryView : DockPanel
 
     internal async void ClearHistory(Guid? topic)
     {
-        if (_clearing) return;
-        _clearing = true;
+        _clearing++;
         _clearProblem.Visibility = Visibility.Collapsed;
         var clear = Engine.ClearHistoryAsync(topic);
         Refresh();
         var cleared = await clear;
-        _clearing = false;
+        _clearing--;
         if (_closed) return;
         _clearProblem.Visibility = cleared ? Visibility.Collapsed : Visibility.Visible;
         Refresh();
@@ -231,7 +231,7 @@ internal sealed class HistoryView : DockPanel
             _cursor = _items.Count == 0 ? null : _items[Math.Clamp(at, 0, _items.Count - 1)].Key;
         }
         _mark.IsEnabled = Engine.UnreadCount > 0;
-        _clear.IsEnabled = !_clearing && (Engine.History.Count(_topic) > 0
+        _clear.IsEnabled = _clearing == 0 && (Engine.History.Count(_topic) > 0
             || _model.Notices.Entries.Any(entry => _topic is null || HistoryItem.TopicOf(entry) == _topic));
         _more.Visibility = hasMore ? Visibility.Visible : Visibility.Collapsed;
         var list = new List<UIElement>();

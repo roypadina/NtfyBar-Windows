@@ -128,7 +128,7 @@ internal sealed partial class SettingsWindow
                                 replacement.MoveFocus(new System.Windows.Input.TraversalRequest(System.Windows.Input.FocusNavigationDirection.First)),
                                 System.Windows.Threading.DispatcherPriority.Loaded);
                     }, System.Windows.Threading.DispatcherPriority.Background);
-            }, words: new(Unit: n => n == 1 ? "day" : "days"));
+            }, words: new(Unit: n => n == 1 ? "day" : "days", Increase: "{0}: more", Decrease: "{0}: less"));
             return number;
         }
 

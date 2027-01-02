@@ -173,7 +173,8 @@ internal sealed partial class SettingsWindow
         name = new PDField("Topic", draft.Topic, s => EditName(s), "e.g. ntfybar-k3Xq9Lw2…", mono: true, width: 200,
             button: new PDButton("Random", () => RandomName(), "A long name nobody can guess", small: true));
         label = new PDField("Label", draft.Label, s => EditLabel(s), "Shown in menus and popups", width: 230);
-        test = new PDButton("Send Test Message", () => ChooseTestPriority(), "Run this plan on a local test message", menu: true) { IsEnabled = _host is not null };
+        // Beside Discard Edit the long name leaves no room for Save.
+        test = new PDButton(edit.Dirty && !edit.IsNew ? "Send Test" : "Send Test Message", () => ChooseTestPriority(), "Run this plan on a local test message", menu: true) { IsEnabled = _host is not null };
         bar = new PDSaveBar(
             edit.IsNew ? new PDButton("Cancel", () => RemoveTopic(id), "Drop this new topic (Esc)") { IsCancel = true }
                        : new PDButton("Remove Topic…", () => RemoveTopic(id), "Stop listening to this topic"),

@@ -21,6 +21,7 @@
 ### Fixed
 
 - A message you deleted just before you cleared the history no longer comes back with **Undo**, and Undo of Mark Read no longer changes messages that arrived later.
+- In Settings › Topics, **Save** is no longer cut off when you come back to an unsaved edit.
 - Untagged messages no longer disappear when they match a tagged message you just sent.
 - Old cached messages no longer get mistaken for a message you just sent with the same text.
 - Command output shortens private topic names even when invisible characters hide them in labels or text.

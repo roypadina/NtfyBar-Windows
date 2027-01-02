@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using NtfyBar.Core;
+using PadinaDesign;
 using Pictures;
 using static NtfyBar.App.Tests.Ui;
 
@@ -424,6 +425,10 @@ public class DraftTests
         using var restored = Start(app);
         Assert.True(restored.Edits.HasDraft);
         using var settings = new HiddenView(new SettingsWindow(restored, page), 940, 700);
+        var save = Assert.Single(Parts<Button>(settings.Content), b => b.Content is "Save");
+        var whole = new PDButton("Save", () => { }, "", PDButtonKind.Filled);
+        whole.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        Assert.True(save.ActualWidth >= whole.DesiredSize.Width - 1, $"Save is cut: {save.ActualWidth} of {whole.DesiredSize.Width}");
         Click(settings.Content, "Discard Edit");
         Assert.False(restored.Edits.HasDraft);
         Assert.DoesNotContain(Parts<Button>(settings.Content), b => b.Content is "Discard Edit");

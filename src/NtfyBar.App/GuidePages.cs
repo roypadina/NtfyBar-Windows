@@ -30,7 +30,7 @@ internal static class GuidePages
         new()
         {
             Id = "history", Introduced = "1.16.0", Title = "Your messages are in History",
-            Updated = "NEXT", Changed = "Click a message to see what happened to it",
+            Updated = "1.20.0", Changed = "Click a message to see what happened to it",
             Text = "The bell's panel shows the newest messages, and its History button opens the window with all of them. Click a message for its buttons and everything that happened to it. Pick a topic or search titles and messages.",
             Picture = "The History window with three messages from the Home, Builds and Alerts topics.", Art = HistoryArt,
         },
@@ -40,21 +40,21 @@ internal static class GuidePages
     [
         new()
         {
-            Id = "copy-for-agent", Introduced = "NEXT", Title = "Copy for Agent",
+            Id = "copy-for-agent", Introduced = "1.20.0", Title = "Copy for Agent",
             Text = "Copy a prompt about a received message and paste it into an agent session you already have open. Find Copy for Agent in popups and message menus.",
             Picture = "A received message popup with the Copy for Agent button.",
             Art = PopupGuide.Sample, ShowInGuide = "popup",
         },
         new()
         {
-            Id = "update-notices", Introduced = "NEXT", Title = "Update choices and movable pop-ups",
+            Id = "update-notices", Introduced = "1.20.0", Title = "Update choices and movable pop-ups",
             Text = "Choose when to hear about updates in Settings. Drag a pop-up to move it. Use Snooze to bring an unread message back later.",
             Picture = "A message pop-up with a Snooze button.",
             Art = PopupGuide.SnoozableSample, ShowInGuide = "popup",
         },
         new()
         {
-            Id = "message-steps", Introduced = "NEXT", Title = "See what happened to each message",
+            Id = "message-steps", Introduced = "1.20.0", Title = "See what happened to each message",
             Text = "Open a message in the bell's panel or in History. It shows when its pop-up came, was snoozed or closed by itself, what you did, or why it was not shown. NtfyBar's own notices are there too.",
             Picture = "An open message with the steps: shown, snoozed for 15 minutes, shown again, opened.",
             Art = StepsArt, ShowInGuide = "history",

@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <EmbeddedResource Include="Fixtures/history-*.json" LogicalName="%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../external/NtfyBar/vectors/commands.json" LogicalName="CliVectors.json" />
   </ItemGroup>
 

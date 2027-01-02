@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using PadinaKit;
 
 namespace NtfyBar.Core;
 
@@ -78,6 +79,7 @@ public sealed partial class Engine : IDisposable
         PluginLaunch? pluginProcess = null, TimeProvider? timeProvider = null)
     {
         _store = store;
+        OwnNotices = new NoticeHistory(Path.Combine(store.Directory, "notices.jsonl"));
         _writer = new HistoryWriter(store);
         _log = log ?? NullLog.Instance;
         _timing = timing;
@@ -207,6 +209,9 @@ public sealed partial class Engine : IDisposable
             }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             _missedTimer = new Timer(_ => OnContext(generation, FlushMissed), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             _reconnectTimer = new Timer(_ => OnContext(generation, ReconnectTrailing), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            var started = _clock();
+            History.InterruptOpen(started);
+            MaintainOwnNotices(started, starting: true);
             PruneBookmarks();
             PurgeHistory();
             ResumeDispatch();
@@ -372,6 +377,7 @@ public sealed partial class Engine : IDisposable
     {
         var removed = Config.Topics.Where(t => config.Topic(t.Id) is null).Select(t => t.Id).ToArray();
         var previous = Config;
+        foreach (var id in removed) NotifyHistoryCleared(id);
         Config = config;
         InvalidateChangedTopics(previous, config);
         PruneBookmarks();
@@ -384,6 +390,7 @@ public sealed partial class Engine : IDisposable
         foreach (var id in removed)
         {
             History.RemoveTopic(id);
+            _ = ClearOwnNotices(id);
             Dispatcher.Forget(id);
             if (updateRulesForRemovedTopics) changed |= RulesFile.DetachTopic(id, rules.Rules);
         }
@@ -404,6 +411,12 @@ public sealed partial class Engine : IDisposable
         foreach (var topic in config.Topics) History.RebindTopic(topic);
         if (_lifetime is not null)
         {
+            if (resumeDispatch)
+            {
+                var started = _clock();
+                History.InterruptOpen(started);
+                MaintainOwnNotices(started, starting: true);
+            }
             PurgeHistory();
             if (resumeDispatch) ResumeDispatch();
             ApplyStreams();
@@ -454,20 +467,18 @@ public sealed partial class Engine : IDisposable
         });
     }
 
-    public void MarkAllRead() => History.MarkRead(new());
+    public void MarkAllRead() => MarkRead(new HistoryFilter());
     public IReadOnlyList<RecentItem> MarkRead(HistoryFilter filter, (long Start, long End)? times = null, RecentItem? olderThan = null) =>
-        History.MarkRead(filter, times, olderThan);
+        History.MarkRead(filter, times, olderThan, _clock());
     public void MarkRead(RecentItem message) => History.SetRead([message], true);
     public void MarkUnread(RecentItem message) => History.SetRead([message], false);
-    public void MarkUnread(IEnumerable<RecentItem> messages) => History.SetRead(messages, false);
+    public void MarkUnread(IEnumerable<RecentItem> messages)
+    {
+        if (!History.UndoMarkRead(messages)) History.SetRead(messages, false);
+    }
     public bool Delete(RecentItem message)
     {
         lock (_gate) return History.Delete(message);
-    }
-
-    public void ClearHistory(Guid? topicId = null)
-    {
-        lock (_gate) History.Clear(topicId);
     }
 
     public void Restore(RecentItem message)
@@ -489,6 +500,7 @@ public sealed partial class Engine : IDisposable
             foreach (var topic in Config.Topics)
                 History.Purge(topic.Id, topic.Retention.Count, topic.Retention.Days, now);
             _lastPurge = now;
+            MaintainOwnNotices(now);
         }
     }
 
@@ -499,7 +511,7 @@ public sealed partial class Engine : IDisposable
         {
             if (Config.Topic(message.TopicId) is not { } topic) return;
             var ct = _lifetime?.Token ?? CancellationToken.None;
-            Commands.Enqueue(new CommandQueue.Job(topic.Id, () => _commandRunner.RunAsync(settings, message, topic, ct), result =>
+            Commands.Enqueue(new CommandQueue.Job(topic.Id, () => RunRecordedCommandAsync(settings, message, topic, ct), result =>
             {
                 onResult?.Invoke(result);
                 if (!result.Succeeded && settings.NotifyOnFailure)
@@ -594,6 +606,9 @@ public sealed partial class Engine : IDisposable
         var stopping = Task.Run(async () =>
         {
             var saving = StopCore(sessionEnding);
+            Task noticeEdits;
+            lock (_gate) noticeEdits = _noticeEdits;
+            var notices = FlushOwnNoticesAsync(noticeEdits, deadline);
             try
             {
                 if (dispose)
@@ -603,7 +618,7 @@ public sealed partial class Engine : IDisposable
                 }
                 else Plugins?.Stop();
             }
-            finally { await saving.ConfigureAwait(false); }
+            finally { await Task.WhenAll(saving, notices).ConfigureAwait(false); }
         });
         try { await stopping.WaitAsync(deadline).ConfigureAwait(false); }
         catch (OperationCanceledException) { }
@@ -732,8 +747,12 @@ public sealed partial class Engine : IDisposable
         }
     }
 
-    public Task<PublishResult> PublishAsync(Effect.Publish effect, CancellationToken ct = default) =>
-        PublishAsync(effect.Request, effect.RateKey, ct);
+    public async Task<PublishResult> PublishAsync(Effect.Publish effect, CancellationToken ct = default)
+    {
+        var result = await PublishAsync(effect.Request, effect.RateKey, ct).ConfigureAwait(false);
+        if (result.Ok && effect.Source is { } item) RecordMessage(item, NoticeWhat.Acted, NoticeWho.Rule, "forwarded");
+        return result;
+    }
 
     /// <summary>
     /// Settings → Test connection, with unsaved settings: one authenticated request. With topics it
@@ -944,7 +963,26 @@ public sealed partial class Engine : IDisposable
             }
         }
         ScheduleCatchUp();
-        if (effects.Count > 0) EmitEffects(effects);
+        if (effects.Count == 0 || _onEffects is null) return;
+        var copied = false;
+        var opened = false;
+        foreach (var effect in effects)
+        {
+            switch (effect)
+            {
+                case Effect.Copy { Text.Length: > 0 } when !copied:
+                    RecordMessage(item, NoticeWhat.Acted, NoticeWho.Rule, "copied");
+                    copied = true;
+                    break;
+                case Effect.OpenUrl when !opened:
+                    RecordMessage(item, NoticeWhat.Acted, NoticeWho.Rule, "opened");
+                    opened = true;
+                    break;
+            }
+        }
+        if (effects.Any(e => e is Effect.Publish))
+            effects = [.. effects.Select(e => e is Effect.Publish publish ? publish with { Source = item } : e)];
+        EmitEffects(effects);
     }
 
     private void ScheduleCatchUp()
@@ -1081,9 +1119,10 @@ public sealed partial class Engine : IDisposable
         ScheduleSave();
     }
 
-    private void OnHistoryChanged(Action notify)
+    private void OnHistoryChanged(Action? notify)
     {
         lock (_gate) ScheduleSave();
+        if (notify is null) return;
         if (_context is { } context && context != SynchronizationContext.Current) context.Post(_ => notify(), null);
         else notify();
     }

@@ -1,3 +1,5 @@
+using PadinaKit;
+
 namespace NtfyBar.Core;
 
 public sealed partial class Engine
@@ -131,7 +133,7 @@ public sealed partial class Engine
                 {
                     token.ThrowIfCancellationRequested();
                     if (!_claimedCommands.Remove(id) || !CanRun(command)) throw new OperationCanceledException();
-                    running = _commandRunner.RunAsync(command.Settings, command.Message, Config.Topic(command.Message.TopicId)!, token);
+                    running = RunRecordedCommandAsync(command.Settings, command.Message, Config.Topic(command.Message.TopicId)!, token);
                 }
                 return await running.ConfigureAwait(false);
             }
@@ -249,7 +251,9 @@ public sealed partial class Engine
             if (target != Subscription(Config, request.TopicId)) return new(PublishStatus.InvalidTarget);
             sending = PublishAsync(request, rateKey, ct);
         }
-        return await sending.ConfigureAwait(false);
+        var result = await sending.ConfigureAwait(false);
+        if (result.Ok) RecordMessage(pending.Item, NoticeWhat.Acted, NoticeWho.Rule, "forwarded");
+        return result;
     }
 
     public Task PrepareToStopAsync(CancellationToken deadline)

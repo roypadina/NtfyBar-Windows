@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using PadinaKit;
 
 namespace NtfyBar.Core;
 
@@ -6,6 +8,16 @@ namespace NtfyBar.Core;
 public sealed class RecentItem(IncomingMessage message)
 {
     public const int LabelChars = 60;
+    internal const int StepLimit = 50;
+
+    private volatile IReadOnlyList<NoticeStep> _steps = [];
+    public IReadOnlyList<NoticeStep> Steps
+    {
+        get => _steps;
+        internal set => _steps = value;
+    }
+
+    internal NoticeStep? ReadUndoStep { get; set; }
 
     private readonly (IReadOnlyList<string> Emoji, IReadOnlyList<string> OtherTags) _tags = Core.Emoji.Split(message.Message.Tags);
 
@@ -92,15 +104,28 @@ public sealed class RecentItem(IncomingMessage message)
 /// <summary>A <see cref="RecentItem"/> in <c>recent.dat</c>: the topic by its id, so a new label shows on old messages too.</summary>
 internal sealed record StoredRecent(Guid ServerId, Guid TopicId, NtfyMessage Message, ClipKind Kind, Handling Handling, bool IsCatchUp, DateTimeOffset ReceivedAt, string? Text, string? Path, bool Read, string? Raw = null, long ArrivalOrder = 0, string? ServerAddress = null, string? CommandAddress = null)
 {
-    public static StoredRecent From(RecentItem i) => new(i.Message.ServerId, i.Message.Topic.Id, i.Message.Message, i.Message.Kind, i.Message.Handling, i.Message.IsCatchUp, i.Message.ReceivedAt,
+    [JsonConverter(typeof(StoredStepsConverter))]
+    public StoredStep[]? Steps { get; init; }
+
+    public static StoredRecent From(RecentItem i) => Create(i);
+    internal static StoredRecent WithSteps(RecentItem i) => Create(i) with
+    {
+        Steps = i.Steps is { Count: > 0 } steps ? [.. steps.Select(StoredStep.From)] : null,
+    };
+
+    private static StoredRecent Create(RecentItem i) => new(i.Message.ServerId, i.Message.Topic.Id, i.Message.Message, i.Message.Kind, i.Message.Handling, i.Message.IsCatchUp, i.Message.ReceivedAt,
         i.Message.Kind == ClipKind.TextAttachment ? i.Text : null, i.Path, i.Read, i.StoredRaw, i.ArrivalOrder, i.ServerAddress, i.CommandAddress);
+
+    internal StoredRecent WithoutSteps() => Steps is null ? this : this with { Steps = null };
 
     public RecentItem? ToItem(AppConfig config)
     {
         if (config.Topic(TopicId) is not { } topic || Message is null) return null;
         var item = new RecentItem(new IncomingMessage(ServerId, topic, Message with { RawJson = Raw }, Kind, Handling, IsCatchUp, ReceivedAt)) { Path = Path, Read = Read, ServerAddress = ServerAddress, CommandAddress = CommandAddress };
         item.ArrivalOrder = ArrivalOrder;
+        if (Raw is not null) _ = item.Raw; // Keep a wire record the previous write already chose to save.
         if (Text is not null) item.Text = Text;
+        if (Steps is { Length: > 0 }) item.Steps = Array.AsReadOnly(Steps.Select(step => step.ToStep()).ToArray());
         return item;
     }
 }

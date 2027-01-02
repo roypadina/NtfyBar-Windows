@@ -40,6 +40,7 @@ public abstract record PopupAction
     public sealed record AttachmentFolder : PopupAction;
     public sealed record Dismiss : PopupAction;
     public sealed record ShowHistory : PopupAction;
+    public sealed record ShowPopup : PopupAction;
     public sealed record Plugin(string ButtonId) : PopupAction;
 }
 
@@ -78,6 +79,7 @@ public sealed partial record PopupContent
     public string? CopyText { get; init; }
     public PluginRef? Plugin { get; init; }
     public bool IsPreview { get; init; }
+    public Guid? NoticeId { get; init; }
     internal RecentItem? TriggerItem { get; init; }
     internal long? TriggerRevision { get; init; }
     public PopupUrgency Urgency => PopupUrgencies.Of(Priority, Accent);
@@ -118,6 +120,17 @@ public sealed partial record PopupContent
         }
         var separatorBreak = LineBreak().Matches(text)[separator];
         return separatorBreak.Index + separatorBreak.Length;
+    }
+
+    public PopupContent ForList()
+    {
+        var first = Buttons.TakeWhile(button => !NeedsPopup(button)).Count();
+        if (first == Buttons.Count) return this;
+        var buttons = Buttons.Where(button => !NeedsPopup(button)).ToList();
+        buttons.Insert(first, new("ntfybar.show-popup", "Show Pop-up", new PopupAction.ShowPopup()));
+        return this with { Buttons = buttons.AsReadOnly() };
+
+        static bool NeedsPopup(Button button) => button.Action is PopupAction.Http or PopupAction.Plugin;
     }
 
     public static PopupContent ForMessage(PopupRequest request)

@@ -30,7 +30,10 @@ public abstract record Effect
         internal string? RuleKey { get; init; }
     }
     public sealed record OpenUrl(Uri Url) : Effect;
-    public sealed record Publish(PublishRequest Request, string RateKey = "rules") : Effect;
+    public sealed record Publish(PublishRequest Request, string RateKey = "rules") : Effect
+    {
+        internal RecentItem? Source { get; init; }
+    }
 
     public bool Interrupts => this is not (Copy or Attachment or Publish);
     public bool IsMutable => Interrupts && this is not RunCommand;
@@ -53,6 +56,7 @@ public sealed class FloodGuard(int threshold = 5, TimeSpan? window = null)
         public Queue<DateTimeOffset> Recent { get; } = new();
         public DateTimeOffset Last { get; set; }
         public int Suppressed { get; set; }
+        public Guid? BurstId { get; set; }
     }
 
     private readonly TimeSpan _window = window ?? TimeSpan.FromSeconds(10);
@@ -67,8 +71,12 @@ public sealed class FloodGuard(int threshold = 5, TimeSpan? window = null)
         while (state.Recent.TryPeek(out var time) && now - time >= _window)
             state.Recent.Dequeue();
         state.Recent.Enqueue(now);
-        return state.Recent.Count > threshold ? ++state.Suppressed : null;
+        if (state.Recent.Count <= threshold) return null;
+        state.BurstId = Guid.NewGuid();
+        return ++state.Suppressed;
     }
+
+    public Guid? BurstId(Guid topicId) => _topics.GetValueOrDefault(topicId)?.BurstId;
 
     internal void Forget(Guid topicId) => _topics.Remove(topicId);
 }
@@ -80,20 +88,35 @@ public sealed class MessageDispatcher(RuleEngine? rules = null, FloodGuard? floo
     private readonly Dictionary<Guid, int> _catchUpCounts = [];
     public RuleEngine Rules { get; } = rules ?? new();
 
+    public sealed record Decision(IReadOnlyList<Effect> Effects, string? NotShown);
+
+    public Guid? FloodId(Guid topicId)
+    {
+        lock (_state) return _flood.BurstId(topicId);
+    }
+
+    public Decision Decide(RecentItem message, AppConfig config, DateTimeOffset now) =>
+        CompleteDecision(message, config, now, receivedAt: now);
+
     public bool HasPendingCatchUp { get { lock (_state) return _catchUpCounts.Count != 0; } }
 
     public IReadOnlyList<Effect> Handle(RecentItem message, AppConfig config, DateTimeOffset now) =>
-        Complete(message, config, now, receivedAt: now);
+        Decide(message, config, now).Effects;
 
     internal IReadOnlyList<Effect> Complete(RecentItem message, AppConfig config, DateTimeOffset now,
         List<Effect>? planned = null, bool defaultsOnly = false, DateTimeOffset? receivedAt = null,
+        IReadOnlySet<Guid>? suppressedPublishSteps = null) =>
+        CompleteDecision(message, config, now, planned, defaultsOnly, receivedAt, suppressedPublishSteps).Effects;
+
+    internal Decision CompleteDecision(RecentItem message, AppConfig config, DateTimeOffset now,
+        List<Effect>? planned = null, bool defaultsOnly = false, DateTimeOffset? receivedAt = null,
         IReadOnlySet<Guid>? suppressedPublishSteps = null)
     {
-        if (message.Sent || config.Topic(message.TopicId) is not { Enabled: true } topic) return [];
+        if (message.Sent || config.Topic(message.TopicId) is not { Enabled: true } topic) return new([], null);
         if (IsMissed(message, topic))
         {
             CountMissed(topic.Id);
-            return [];
+            return new([], "away");
         }
         if (planned is null)
         {
@@ -101,7 +124,8 @@ public sealed class MessageDispatcher(RuleEngine? rules = null, FloodGuard? floo
             planned = outcome.SkipTopicDefaults ? [] : Plan(message, topic, config).ToList();
             planned.AddRange(outcome.Effects);
         }
-        return Finish(topic, config, now, receivedAt ?? message.ReceivedAt, planned);
+        var effects = Finish(topic, config, now, receivedAt ?? message.ReceivedAt, planned, out var notShown);
+        return new(effects, notShown);
     }
 
     internal static bool IsMissed(RecentItem message, TopicConfig topic) =>
@@ -165,12 +189,19 @@ public sealed class MessageDispatcher(RuleEngine? rules = null, FloodGuard? floo
         lock (_state) _catchUpCounts[topicId] = _catchUpCounts.GetValueOrDefault(topicId) + 1;
     }
 
-    private IReadOnlyList<Effect> Finish(TopicConfig topic, AppConfig config, DateTimeOffset now, DateTimeOffset receivedAt, List<Effect> effects)
+    private IReadOnlyList<Effect> Finish(TopicConfig topic, AppConfig config, DateTimeOffset now, DateTimeOffset receivedAt, List<Effect> effects) =>
+        Finish(topic, config, now, receivedAt, effects, out _);
+
+    private IReadOnlyList<Effect> Finish(TopicConfig topic, AppConfig config, DateTimeOffset now, DateTimeOffset receivedAt,
+        List<Effect> effects, out string? notShown)
     {
         lock (_state)
         {
-            if (effects.Any(IsAlert) && _flood.Record(topic.Id, receivedAt) is { } collapsed)
+            var hadAlert = effects.Any(IsAlert);
+            notShown = hadAlert ? null : "off";
+            if (hadAlert && _flood.Record(topic.Id, receivedAt) is { } collapsed)
             {
+                notShown = "flood";
                 var hadPopup = effects.Any(e => e is Effect.Popup or Effect.PluginPopup);
                 var hadNotify = effects.Any(e => e is Effect.Notify);
                 effects.RemoveAll(e => IsAlert(e) || e is Effect.PlaySound);
@@ -178,8 +209,15 @@ public sealed class MessageDispatcher(RuleEngine? rules = null, FloodGuard? floo
                 if (hadPopup) effects.Add(new Effect.SummaryPopup(topic.Id, topic.DisplayLabel, collapsed));
             }
 
-            if (topic.IsMuted(now)) effects.RemoveAll(e => e.IsMutable);
-            if (config.IsPaused(now)) effects.RemoveAll(e => e.Interrupts);
+            var muted = topic.IsMuted(now);
+            var paused = config.IsPaused(now);
+            if (muted) effects.RemoveAll(e => e.IsMutable);
+            if (paused) effects.RemoveAll(e => e.Interrupts);
+            if (hadAlert)
+            {
+                if (muted) notShown = "muted";
+                else if (paused) notShown = "paused";
+            }
             return effects;
         }
     }

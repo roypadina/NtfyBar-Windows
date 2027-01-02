@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using PadinaKit;
 
 namespace NtfyBar.Core;
 
@@ -208,8 +209,12 @@ public sealed partial class Engine
                 if (item.IsCatchUp)
                     item.Message = item.Message with { Handling = topic.ProcessMissed ? Handling.Live : Handling.Missed };
                 var defaultsOnly = pending.DefaultsOnly && pending.SuppressedPublishSteps is null;
-                var selected = Dispatcher.Complete(item, Config, _clock(), pending.SkipPlugins ? null : effects, defaultsOnly,
+                var now = _clock();
+                var decision = Dispatcher.CompleteDecision(item, Config, now, pending.SkipPlugins ? null : effects, defaultsOnly,
                     suppressedPublishSteps: pending.SuppressedPublishSteps);
+                if (decision.NotShown is { } code)
+                    Record(new(now, NoticeWhat.NotShown, NoticeWho.App, code), item);
+                var selected = decision.Effects;
                 var revision = _popupRevisions.GetValueOrDefault(item.TopicId);
                 if (selected.Any(effect => effect is Effect.PluginPopup))
                     selected = [.. selected.Select(effect => effect is Effect.PluginPopup popup

@@ -334,24 +334,32 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
         public void Deconstruct(out List<RecentItem> items, out List<DeletedRecent> deleted) => (items, deleted) = (Items, Deleted);
     }
 
+    // The row and its optional steps have separate validation. A deeply nested invalid step
+    // must reach that validation without the JSON reader rejecting the entire file.
+    private static readonly JsonSerializerOptions HistoryJson = new(Json.Compact) { MaxDepth = int.MaxValue };
+
     internal LoadedHistory? ReadHistory(AppConfig config)
     {
         try
         {
             var bytes = File.ReadAllBytes(RecentPath);
-            using var doc = JsonDocument.Parse(protector is null ? bytes : protector.Unprotect(bytes));
+            using var doc = JsonDocument.Parse(protector is null ? bytes : protector.Unprotect(bytes),
+                new JsonDocumentOptions { MaxDepth = HistoryJson.MaxDepth });
             var root = doc.RootElement;
             var legacy = root.ValueKind == JsonValueKind.Array;
             var items = legacy ? root : root.Field("items");
             var deleted = root.Field("deleted");
             if (items.ValueKind != JsonValueKind.Array || !legacy && deleted.ValueKind != JsonValueKind.Array)
                 throw new JsonException();
-            return new([.. ReadEntries<StoredRecent>(items, ValidRow).Select(r => r.ToItem(config)).OfType<RecentItem>()],
+            return new([.. ReadEntries<StoredRecent>(items, ValidRow, HistoryJson).Select(r => r.ToItem(config)).OfType<RecentItem>()],
                 ReadEntries<DeletedRecent>(deleted, d => UsableId(d.Id) && ValidTime(d.Time) && config.Topic(d.TopicId) is not null),
                 ReadEntries<StoredCommand>(root.Field("pendingCommands"), c => c.Id != Guid.Empty
-                    && !string.IsNullOrWhiteSpace(c.Settings?.Command) && ValidRow(c.Message)),
-                ReadEntries<StoredAttachment>(root.Field("pendingAttachments"), a => a.Id != Guid.Empty && ValidRow(a.Message)),
-                ReadEntries<StoredDispatch>(root.Field("pendingDispatches"), p => ValidRow(p.Message)), root.Get("clipboardOrder", 0L));
+                    && !string.IsNullOrWhiteSpace(c.Settings?.Command) && ValidRow(c.Message), HistoryJson)
+                    .ConvertAll(c => c.Message.Steps is null ? c : c with { Message = c.Message.WithoutSteps() }),
+                ReadEntries<StoredAttachment>(root.Field("pendingAttachments"), a => a.Id != Guid.Empty && ValidRow(a.Message), HistoryJson)
+                    .ConvertAll(a => a.Message.Steps is null ? a : a with { Message = a.Message.WithoutSteps() }),
+                ReadEntries<StoredDispatch>(root.Field("pendingDispatches"), p => ValidRow(p.Message), HistoryJson)
+                    .ConvertAll(p => p.Message.Steps is null ? p : p with { Message = p.Message.WithoutSteps() }), root.Get("clipboardOrder", 0L));
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return null; }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or CryptographicException or NotSupportedException)
@@ -363,8 +371,8 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
         }
     }
 
-    private static List<T> ReadEntries<T>(JsonElement array, Func<T, bool> valid) where T : class
-        => ReadEntries<T>(array, element => element.Deserialize<T>(Json.Compact) is { } entry && valid(entry) ? entry : null);
+    private static List<T> ReadEntries<T>(JsonElement array, Func<T, bool> valid, JsonSerializerOptions? options = null) where T : class
+        => ReadEntries<T>(array, element => element.Deserialize<T>(options ?? Json.Compact) is { } entry && valid(entry) ? entry : null);
 
     private static List<T> ReadEntries<T>(JsonElement array, Func<JsonElement, T?> read) where T : class
     {
@@ -390,10 +398,18 @@ public sealed class ConfigStore(string? directory = null, ISecretProtector? prot
         && message.Tags is not null && message.Actions is not null && message.Actions.All(a => a?.Action is not null && a.Label is not null);
 
     public void SaveRecent(IEnumerable<RecentItem> items) =>
-        WriteProtectedHistory(JsonSerializer.SerializeToUtf8Bytes(items.Select(StoredRecent.From).ToList(), Json.Compact));
+        WriteProtectedHistory(JsonSerializer.SerializeToUtf8Bytes(items.Select(StoredRecent.WithSteps).ToList(), Json.Compact));
 
-    internal void SaveHistory(StoredHistory history, Action? beforeCommit = null) =>
+    internal void SaveHistory(StoredHistory history, Action? beforeCommit = null)
+    {
+        if (history.PendingCommands is { } commands && commands.Exists(c => c.Message.Steps is not null))
+            history = history with { PendingCommands = commands.ConvertAll(c => c with { Message = c.Message.WithoutSteps() }) };
+        if (history.PendingAttachments is { } attachments && attachments.Exists(a => a.Message.Steps is not null))
+            history = history with { PendingAttachments = attachments.ConvertAll(a => a with { Message = a.Message.WithoutSteps() }) };
+        if (history.PendingDispatches is { } dispatches && dispatches.Exists(p => p.Message.Steps is not null))
+            history = history with { PendingDispatches = dispatches.ConvertAll(p => p with { Message = p.Message.WithoutSteps() }) };
         WriteProtectedHistory(JsonSerializer.SerializeToUtf8Bytes(history, Json.Compact), beforeCommit);
+    }
 
     private void WriteProtectedHistory(byte[] bytes, Action? beforeCommit = null)
     {
